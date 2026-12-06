@@ -330,7 +330,7 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
 
         captions_without_transcript = client.post(
             f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
-            json={"start_seconds": 0.1, "end_seconds": 0.4, "burn_captions": True, "caption_word_highlight": True},
+            json={"start_seconds": 0.1, "end_seconds": 0.4, "burn_captions": True, "caption_word_highlight": True, "caption_font_size": 72, "caption_position": "top", "caption_color": "#00FF00", "caption_highlight_color": "#FF00FF"},
         )
         assert captions_without_transcript.status_code == 422
 
@@ -465,6 +465,11 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
         export_dir = tmp_path / "exports" / project["id"]
         assert not list(export_dir.glob("*.ass"))
 
+        invalid_caption_color = client.post(
+            f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
+            json={"start_seconds": 0.5, "end_seconds": 1.5, "caption_color": "red"},
+        )
+        assert invalid_caption_color.status_code == 422
         invalid_aspect = client.post(
             f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
             json={"start_seconds": 0.5, "end_seconds": 1.5, "aspect_ratio": "4:3"},
