@@ -111,6 +111,7 @@ class ClipSequenceCreate(BaseModel):
     fit_mode: ClipFitMode = "fit"
     focal_x: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
     focal_y: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
+    burn_captions: bool = False
 
 
 class ClipCreate(BaseModel):
@@ -120,6 +121,7 @@ class ClipCreate(BaseModel):
     fit_mode: ClipFitMode = "fit"
     focal_x: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
     focal_y: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
+    burn_captions: bool = False
 
 
 class ClipRead(BaseModel):
