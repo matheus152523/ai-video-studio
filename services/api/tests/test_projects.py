@@ -140,9 +140,9 @@ def test_project_backup_round_trips_through_restore(tmp_path, monkeypatch):
             connection.execute(
                 """INSERT INTO clips (
                     id, project_id, media_id, start_seconds, end_seconds, aspect_ratio,
-                    output_path, size_bytes, created_at, segments_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                ("roundtrip-clip", project["id"], media["id"], 0.5, 2.0, "9:16",
+                    fit_mode, focal_x, focal_y, output_path, size_bytes, created_at, segments_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                ("roundtrip-clip", project["id"], media["id"], 0.5, 2.0, "9:16", "fill", 0.8, 0.25,
                  str(clip_path), len(clip_bytes), "2026-01-01T00:00:00+00:00", None),
             )
             connection.execute(
@@ -153,9 +153,9 @@ def test_project_backup_round_trips_through_restore(tmp_path, monkeypatch):
                  '[{"start":0.0,"end":1.0,"text":"Restored words","words":[]}]', "2026-01-01T00:00:00+00:00"),
             )
             connection.execute(
-                """INSERT INTO clip_drafts (media_id, start_seconds, end_seconds, aspect_ratio, updated_at)
-                VALUES (?, ?, ?, ?, ?)""",
-                (media["id"], 0.5, 2.0, "9:16", "2026-01-01T00:00:00+00:00"),
+                """INSERT INTO clip_drafts (media_id, start_seconds, end_seconds, aspect_ratio, fit_mode, focal_x, focal_y, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (media["id"], 0.5, 2.0, "9:16", "fill", 0.8, 0.25, "2026-01-01T00:00:00+00:00"),
             )
         backup = client.get(f"/api/v1/projects/{project['id']}/backup")
         assert backup.status_code == 200
@@ -177,13 +177,14 @@ def test_project_backup_round_trips_through_restore(tmp_path, monkeypatch):
         restored_clips = client.get(f"/api/v1/projects/{restored_project['id']}/clips").json()
         assert len(restored_clips) == 1
         assert restored_clips[0]["aspect_ratio"] == "9:16"
+        assert (restored_clips[0]["fit_mode"], restored_clips[0]["focal_x"], restored_clips[0]["focal_y"]) == ("fill", 0.8, 0.25)
         assert client.get(f"/api/v1/clips/{restored_clips[0]['id']}/file").content == clip_bytes
         with database.connect() as connection:
             draft = connection.execute(
-                "SELECT start_seconds, end_seconds, aspect_ratio FROM clip_drafts WHERE media_id = ?",
+                "SELECT start_seconds, end_seconds, aspect_ratio, fit_mode, focal_x, focal_y FROM clip_drafts WHERE media_id = ?",
                 (restored_media["id"],),
             ).fetchone()
-        assert tuple(draft) == (0.5, 2.0, "9:16")
+        assert tuple(draft) == (0.5, 2.0, "9:16", "fill", 0.8, 0.25)
 
 
 def test_project_restore_rejects_unsafe_zip_entries(tmp_path, monkeypatch):
