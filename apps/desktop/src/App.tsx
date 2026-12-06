@@ -1264,7 +1264,6 @@ export default function App() {
                                 disabled={(clipFraming[item.id] ?? DEFAULT_FRAMING).fitMode !== "fill" || (clipAspects[item.id] ?? "original") === "original"}
                                 onChange={(event) => updateClipFraming(item.id, { focalY: Number(event.target.value) })} />
                             </label>
-                            </label>
                             <label>
                               Início (s)
                               <input
