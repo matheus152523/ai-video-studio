@@ -1,17 +1,19 @@
 from __future__ import annotations
 
+import shutil
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Response, status
+from fastapi import FastAPI, File, HTTPException, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from .database import connect, initialize_database
-from .schemas import HealthRead, ProjectCreate, ProjectRead, ProjectRename
+from .database import connect, data_directory, initialize_database
+from .media import save_upload
+from .schemas import HealthRead, MediaRead, ProjectCreate, ProjectRead, ProjectRename
 
 ALLOWED_ORIGINS = {
     "http://localhost:1420",
@@ -44,7 +46,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(
     title="AI Video Studio Local API",
     version="0.1.0",
-    description="Local-first project library API.",
+    description="Local-first project and media library API.",
     lifespan=lifespan,
 )
 
@@ -60,6 +62,22 @@ app.add_middleware(LocalOriginGuard)
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def media_from_row(row) -> MediaRead:
+    return MediaRead(
+        id=row["id"],
+        project_id=row["project_id"],
+        original_name=row["original_name"],
+        size_bytes=row["size_bytes"],
+        sha256=row["sha256"],
+        duration_seconds=row["duration_seconds"],
+        width=row["width"],
+        height=row["height"],
+        video_codec=row["video_codec"],
+        audio_codec=row["audio_codec"],
+        imported_at=row["imported_at"],
+    )
 
 
 @app.get("/api/v1/health", response_model=HealthRead)
@@ -116,10 +134,99 @@ def rename_project(project_id: str, payload: ProjectRename) -> ProjectRead:
     return ProjectRead(**dict(row))
 
 
+@app.get("/api/v1/projects/{project_id}/media", response_model=list[MediaRead])
+def list_project_media(project_id: str) -> list[MediaRead]:
+    with connect() as connection:
+        exists = connection.execute(
+            "SELECT 1 FROM projects WHERE id = ?", (project_id,)
+        ).fetchone()
+        if not exists:
+            raise HTTPException(status_code=404, detail="Project not found")
+        rows = connection.execute(
+            """
+            SELECT id, project_id, original_name, size_bytes, sha256,
+                   duration_seconds, width, height, video_codec, audio_codec, imported_at
+            FROM media WHERE project_id = ? ORDER BY imported_at DESC
+            """,
+            (project_id,),
+        ).fetchall()
+    return [media_from_row(row) for row in rows]
+
+
+@app.post(
+    "/api/v1/projects/{project_id}/media",
+    response_model=MediaRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def import_project_media(
+    project_id: str,
+    file: UploadFile = File(...),
+) -> MediaRead:
+    with connect() as connection:
+        exists = connection.execute(
+            "SELECT 1 FROM projects WHERE id = ?", (project_id,)
+        ).fetchone()
+    if not exists:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    saved = save_upload(file, project_id)
+    imported_at = now_iso()
+    try:
+        with connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO media (
+                    id, project_id, original_name, stored_path, size_bytes, sha256,
+                    duration_seconds, width, height, video_codec, audio_codec, imported_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    saved["id"],
+                    project_id,
+                    saved["original_name"],
+                    saved["stored_path"],
+                    saved["size_bytes"],
+                    saved["sha256"],
+                    saved["duration_seconds"],
+                    saved["width"],
+                    saved["height"],
+                    saved["video_codec"],
+                    saved["audio_codec"],
+                    imported_at,
+                ),
+            )
+            connection.execute(
+                "UPDATE projects SET updated_at = ? WHERE id = ?",
+                (imported_at, project_id),
+            )
+    except Exception:
+        from pathlib import Path
+
+        Path(str(saved["stored_path"])).unlink(missing_ok=True)
+        raise
+
+    return MediaRead(
+        id=str(saved["id"]),
+        project_id=project_id,
+        original_name=str(saved["original_name"]),
+        size_bytes=int(saved["size_bytes"]),
+        sha256=str(saved["sha256"]),
+        duration_seconds=float(saved["duration_seconds"]),
+        width=int(saved["width"]),
+        height=int(saved["height"]),
+        video_codec=str(saved["video_codec"]),
+        audio_codec=(
+            str(saved["audio_codec"]) if saved["audio_codec"] is not None else None
+        ),
+        imported_at=imported_at,
+    )
+
+
 @app.delete("/api/v1/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_project(project_id: str) -> Response:
     with connect() as connection:
         cursor = connection.execute("DELETE FROM projects WHERE id = ?", (project_id,))
     if cursor.rowcount == 0:
         raise HTTPException(status_code=404, detail="Project not found")
+    shutil.rmtree(data_directory() / "media" / project_id, ignore_errors=True)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
