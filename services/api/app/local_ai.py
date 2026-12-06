@@ -207,8 +207,8 @@ def _propose_chunk(chunk: list[dict], model: LocalModel) -> list[dict]:
 
 
 def _is_textual_duplicate(left: str, right: str) -> bool:
-    left_tokens = set(re.findall(r"[^\\W_]+", left.casefold(), flags=re.UNICODE))
-    right_tokens = set(re.findall(r"[^\\W_]+", right.casefold(), flags=re.UNICODE))
+    left_tokens = set(re.findall(r"[^\W_]+", left.casefold(), flags=re.UNICODE))
+    right_tokens = set(re.findall(r"[^\W_]+", right.casefold(), flags=re.UNICODE))
     if not left_tokens or not right_tokens:
         return False
     if left_tokens == right_tokens:
