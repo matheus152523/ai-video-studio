@@ -1381,6 +1381,12 @@ def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
                 or not isinstance(transcripts, list) or len(transcripts) > 5000
                 or not isinstance(drafts, list) or len(drafts) > 5000):
                 raise invalid()
+            tags = project.get("tags", [])
+            is_favorite = project.get("is_favorite", False)
+            if (not isinstance(is_favorite, bool) or not isinstance(tags, list) or len(tags) > 20
+                or any(not isinstance(tag, str) or not tag.strip() or len(tag.strip()) > 32 for tag in tags)
+                or len({tag.strip().casefold() for tag in tags if isinstance(tag, str)}) != len(tags)):
+                raise invalid("The backup contains invalid project organization data.")
 
             expected = {"manifest.json"}
             media_ids: dict[str, str] = {}
@@ -1538,12 +1544,12 @@ def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
             os.replace(staged, target)
             moved.append(target)
 
-        restored = ProjectRead(id=project_id, name=project_name, created_at=now, updated_at=now)
+        restored = ProjectRead(id=project_id, name=project_name, created_at=now, updated_at=now, is_favorite=is_favorite, tags=tags)
         with connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute(
-                "INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
-                (project_id, project_name, now, now),
+                "INSERT INTO projects (id, name, created_at, updated_at, is_favorite, tags_json) VALUES (?, ?, ?, ?, ?, ?)",
+                (project_id, project_name, now, now, int(is_favorite), json.dumps(tags, ensure_ascii=False)),
             )
             for item in media:
                 source_id = item["id"]
@@ -1617,7 +1623,7 @@ def backup_project(project_id: str) -> FileResponse:
     root = data_directory().resolve()
     with connect() as connection:
         project_row = connection.execute(
-            "SELECT id, name, created_at, updated_at FROM projects WHERE id = ?",
+            "SELECT id, name, created_at, updated_at, is_favorite, tags_json FROM projects WHERE id = ?",
             (project_id,),
         ).fetchone()
         if not project_row:
@@ -1684,7 +1690,11 @@ def backup_project(project_id: str) -> FileResponse:
 
     manifest = {
         "format_version": 1,
-        "project": dict(project_row),
+        "project": {
+            **{key: project_row[key] for key in ("id", "name", "created_at", "updated_at")},
+            "is_favorite": bool(project_row["is_favorite"]),
+            "tags": json.loads(project_row["tags_json"]),
+        },
         "media": media_manifest,
         "clips": clip_manifest,
         "transcriptions": [
