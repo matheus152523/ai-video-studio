@@ -483,3 +483,63 @@ def test_restart_marks_unfinished_transcription_as_failed(tmp_path, monkeypatch)
         ).fetchone()
     assert cancelled["status"] == "cancelled"
     assert cancelled["error_message"] is None
+
+
+def test_project_cannot_be_deleted_until_local_task_stops(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 12.5,
+            "width": 1920,
+            "height": 1080,
+            "video_codec": "h264",
+            "audio_codec": "aac",
+        },
+    )
+
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Active task"}).json()
+        imported = client.post(
+            f"/api/v1/projects/{project['id']}/media",
+            files={"file": ("source.mp4", b"local test bytes", "video/mp4")},
+        )
+        assert imported.status_code == 201
+        media = imported.json()
+        task_id = "active-transcription"
+
+        with database.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO tasks (
+                    id, kind, project_id, media_id, status, progress, message,
+                    created_at, updated_at
+                ) VALUES (?, 'transcription', ?, ?, 'running', 20, 'Transcribing', ?, ?)
+                """,
+                (task_id, project["id"], media["id"], "2026-12-06T00:00:00+00:00", "2026-12-06T00:00:00+00:00"),
+            )
+
+        stored = next((tmp_path / "media" / project["id"]).iterdir())
+        assert stored.is_file()
+        blocked = client.delete(f"/api/v1/projects/{project['id']}")
+        assert blocked.status_code == 409
+        assert client.get("/api/v1/projects").json()[0]["id"] == project["id"]
+        assert stored.is_file()
+
+        with database.connect() as connection:
+            connection.execute(
+                "UPDATE tasks SET status = 'cancel_requested' WHERE id = ?",
+                (task_id,),
+            )
+        still_blocked = client.delete(f"/api/v1/projects/{project['id']}")
+        assert still_blocked.status_code == 409
+        assert stored.is_file()
+
+        with database.connect() as connection:
+            connection.execute(
+                "UPDATE tasks SET status = 'cancelled' WHERE id = ?",
+                (task_id,),
+            )
+        deleted = client.delete(f"/api/v1/projects/{project['id']}")
+        assert deleted.status_code == 204
+        assert not (tmp_path / "media" / project["id"]).exists()
