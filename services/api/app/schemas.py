@@ -112,6 +112,7 @@ class ClipSequenceCreate(BaseModel):
     focal_x: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
     focal_y: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
     burn_captions: bool = False
+    caption_word_highlight: bool = False
 
 
 class ClipCreate(BaseModel):
@@ -122,6 +123,7 @@ class ClipCreate(BaseModel):
     focal_x: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
     focal_y: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
     burn_captions: bool = False
+    caption_word_highlight: bool = False
 
 
 class ClipRead(BaseModel):
