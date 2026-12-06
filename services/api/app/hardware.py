@@ -34,6 +34,7 @@ def _detect_nvidia_gpus() -> tuple[bool, list[dict[str, object]]]:
             text=True,
             timeout=2,
             check=False,
+            shell=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return False, []

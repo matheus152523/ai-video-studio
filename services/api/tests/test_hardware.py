@@ -56,5 +56,5 @@ def test_hardware_diagnostics_parse_nvidia_smi_without_shell(monkeypatch):
             "driver_version": "555.1",
         }
     ]
-    assert calls[0][1]["shell"] is not True
+    assert calls[0][1]["shell"] is False
     assert calls[0][1]["timeout"] == 2
