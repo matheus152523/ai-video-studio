@@ -735,6 +735,20 @@ def download_clip(clip_id: str) -> FileResponse:
 @app.delete("/api/v1/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_project(project_id: str) -> Response:
     with connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        active_task = connection.execute(
+            """
+            SELECT 1 FROM tasks
+            WHERE project_id = ? AND status IN ('queued', 'running', 'cancel_requested')
+            LIMIT 1
+            """,
+            (project_id,),
+        ).fetchone()
+        if active_task:
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot delete a project while a local task is active. Cancel it and wait until it stops.",
+            )
         cursor = connection.execute("DELETE FROM projects WHERE id = ?", (project_id,))
     if cursor.rowcount == 0:
         raise HTTPException(status_code=404, detail="Project not found")
