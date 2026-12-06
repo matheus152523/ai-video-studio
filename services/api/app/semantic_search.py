@@ -58,6 +58,12 @@ def run_local_semantic_search(job_id: str) -> None:
         ).fetchone()
         if not job or job["status"] == "cancelled":
             return
+        if job["status"] == "cancel_requested":
+            connection.execute(
+                "UPDATE semantic_search_jobs SET status = 'cancelled', error_message = NULL, updated_at = ? WHERE id = ?",
+                (_now(), job_id),
+            )
+            return
         connection.execute(
             "UPDATE semantic_search_jobs SET status = 'running', progress = 1, updated_at = ? WHERE id = ?",
             (_now(), job_id),

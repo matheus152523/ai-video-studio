@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 from types import SimpleNamespace
 from app import database
@@ -124,3 +125,32 @@ def test_semantic_search_uses_local_embeddings_and_reuses_cache(tmp_path, monkey
         assert len(calls) == 3  # cached segment vectors; only query is embedded again
         with database.connect() as connection:
             assert connection.execute("SELECT COUNT(*) FROM semantic_embeddings").fetchone()[0] == 2
+
+def test_semantic_search_cancel_before_worker_start_is_preserved(tmp_path, monkeypatch):
+    from app.semantic_search import run_local_semantic_search
+
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    with TestClient(app) as client:
+        with database.connect() as connection:
+            connection.execute(
+                """INSERT INTO semantic_search_jobs
+                   (id, query, limit_count, status, progress, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                ("cancel-before-start", "assunto", 10, "running", 1,
+                 "2026-12-06T00:00:00+00:00", "2026-12-06T00:00:00+00:00"),
+            )
+        cancelled = client.post("/api/v1/search/semantic/cancel-before-start/cancel")
+        assert cancelled.status_code == 200
+        assert cancelled.json()["status"] == "cancel_requested"
+        monkeypatch.setattr(
+            "app.semantic_search.local_ai.resolve_embedding_model",
+            lambda: pytest.fail("A cancelled search must not load an embedding model"),
+        )
+
+        run_local_semantic_search("cancel-before-start")
+        result = client.get("/api/v1/search/semantic/cancel-before-start")
+        assert result.status_code == 200
+        assert result.json()["status"] == "cancelled"
+        assert result.json()["results"] == []
+
+
