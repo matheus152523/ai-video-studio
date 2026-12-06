@@ -287,6 +287,7 @@ class LocalHighlight(BaseModel):
     category: HighlightCategory
     score: int = Field(ge=0, le=100)
     rationale: str = Field(min_length=5, max_length=280)
+    duplicate_of_start_seconds: float | None = None
 
 
 class LocalHighlightsRead(BaseModel):
