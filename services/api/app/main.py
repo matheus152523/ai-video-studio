@@ -838,7 +838,9 @@ def edit_transcript_segment(
         segments = json.loads(row["segments_json"])
         if segment_index < 0 or segment_index >= len(segments):
             raise HTTPException(status_code=404, detail="Transcript segment not found")
-        segments[segment_index]["text"] = payload.text
+        if segments[segment_index].get("text") != payload.text:
+            segments[segment_index]["text"] = payload.text
+            segments[segment_index]["words"] = []
         encoded = json.dumps(segments, ensure_ascii=False, separators=(",", ":"))
         connection.execute(
             "UPDATE transcriptions SET segments_json = ? WHERE id = ?",
