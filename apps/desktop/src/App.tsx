@@ -12,6 +12,7 @@ type HardwareReport = {
   nvidia_gpu_detected: boolean;
   gpus: { name: string; memory_total_bytes: number | null; driver_version: string | null }[];
   cuda_runtime_available: boolean | null;
+  ai_task_concurrency_limit: number;
 };
 
 type ClipAspectRatio = "original" | "9:16" | "16:9" | "1:1";
@@ -1020,6 +1021,7 @@ export default function App() {
               <div><dt>Espaço livre no disco de dados</dt><dd>{hardware.data_disk_free_bytes === null ? "Indisponível" : formatBytes(hardware.data_disk_free_bytes)}</dd></div>
               <div><dt>GPU NVIDIA</dt><dd>{hardware.nvidia_gpu_detected ? hardware.gpus.map((gpu) => `${gpu.name}${gpu.memory_total_bytes ? ` (${formatBytes(gpu.memory_total_bytes)})` : ""}`).join(", ") : "Não detectada pelo nvidia-smi"}</dd></div>
               <div><dt>CUDA</dt><dd>{hardware.cuda_runtime_available === null ? "Backend CUDA não verificado; o runtime atual da transcrição usa CPU." : hardware.cuda_runtime_available ? "Disponível" : "Não disponível"}</dd></div>
+              <div><dt>Tarefas de IA simultâneas</dt><dd>{hardware.ai_task_concurrency_limit}</dd></div>
             </dl>
             <p className="muted">Leitura informativa, sem benchmark. Nenhum uso de GPU é iniciado pela consulta.</p>
           </>}
