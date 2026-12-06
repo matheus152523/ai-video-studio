@@ -989,7 +989,7 @@ def list_project_clips(project_id: str) -> list[ClipRead]:
         rows = connection.execute(
             """
             SELECT id, project_id, media_id, start_seconds, end_seconds,
-                   aspect_ratio, output_path, size_bytes, created_at, segments_json
+                   aspect_ratio, fit_mode, focal_x, focal_y, output_path, size_bytes, created_at, segments_json
             FROM clips WHERE project_id = ? ORDER BY created_at DESC
             """,
             (project_id,),
@@ -1003,6 +1003,9 @@ def list_project_clips(project_id: str) -> list[ClipRead]:
             end_seconds=row["end_seconds"],
             duration_seconds=sum(item["end_seconds"] - item["start_seconds"] for item in json.loads(row["segments_json"])) if row["segments_json"] else row["end_seconds"] - row["start_seconds"],
             aspect_ratio=row["aspect_ratio"],
+            fit_mode=row["fit_mode"],
+            focal_x=row["focal_x"],
+            focal_y=row["focal_y"],
             file_name=Path(row["output_path"]).name,
             size_bytes=row["size_bytes"],
             created_at=row["created_at"],
@@ -1021,7 +1024,7 @@ def get_clip_edit_draft(media_id: str) -> ClipDraftRead:
         if not media:
             raise HTTPException(status_code=404, detail="Media not found.")
         draft = connection.execute(
-            "SELECT start_seconds, end_seconds, aspect_ratio, updated_at FROM clip_drafts WHERE media_id = ?",
+            "SELECT start_seconds, end_seconds, aspect_ratio, fit_mode, focal_x, focal_y, updated_at FROM clip_drafts WHERE media_id = ?",
             (media_id,),
         ).fetchone()
     if draft:
@@ -1030,6 +1033,9 @@ def get_clip_edit_draft(media_id: str) -> ClipDraftRead:
             start_seconds=draft["start_seconds"],
             end_seconds=draft["end_seconds"],
             aspect_ratio=draft["aspect_ratio"],
+            fit_mode=draft["fit_mode"],
+            focal_x=draft["focal_x"],
+            focal_y=draft["focal_y"],
             saved=True,
             updated_at=draft["updated_at"],
         )
@@ -1038,6 +1044,9 @@ def get_clip_edit_draft(media_id: str) -> ClipDraftRead:
         start_seconds=0,
         end_seconds=min(float(media["duration_seconds"]), 30),
         aspect_ratio="original",
+        fit_mode="fit",
+        focal_x=0.5,
+        focal_y=0.5,
         saved=False,
         updated_at=None,
     )
@@ -1058,21 +1067,27 @@ def save_clip_edit_draft(media_id: str, payload: ClipDraftUpdate) -> ClipDraftRe
         updated_at = now_iso()
         connection.execute(
             """
-            INSERT INTO clip_drafts (media_id, start_seconds, end_seconds, aspect_ratio, updated_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO clip_drafts (media_id, start_seconds, end_seconds, aspect_ratio, fit_mode, focal_x, focal_y, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(media_id) DO UPDATE SET
                 start_seconds = excluded.start_seconds,
                 end_seconds = excluded.end_seconds,
                 aspect_ratio = excluded.aspect_ratio,
+                fit_mode = excluded.fit_mode,
+                focal_x = excluded.focal_x,
+                focal_y = excluded.focal_y,
                 updated_at = excluded.updated_at
             """,
-            (media_id, payload.start_seconds, payload.end_seconds, payload.aspect_ratio, updated_at),
+            (media_id, payload.start_seconds, payload.end_seconds, payload.aspect_ratio, payload.fit_mode, payload.focal_x, payload.focal_y, updated_at),
         )
     return ClipDraftRead(
         media_id=media_id,
         start_seconds=payload.start_seconds,
         end_seconds=payload.end_seconds,
         aspect_ratio=payload.aspect_ratio,
+        fit_mode=payload.fit_mode,
+        focal_x=payload.focal_x,
+        focal_y=payload.focal_y,
         saved=True,
         updated_at=updated_at,
     )
@@ -1108,6 +1123,9 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
         payload.start_seconds,
         payload.end_seconds,
         payload.aspect_ratio,
+        fit_mode=payload.fit_mode,
+        focal_x=payload.focal_x,
+        focal_y=payload.focal_y,
     )
     created_at = now_iso()
     try:
@@ -1116,8 +1134,8 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
                 """
                 INSERT INTO clips (
                     id, project_id, media_id, start_seconds, end_seconds,
-                    aspect_ratio, output_path, size_bytes, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    aspect_ratio, fit_mode, focal_x, focal_y, output_path, size_bytes, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     clip_id,
@@ -1126,6 +1144,9 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
                     payload.start_seconds,
                     payload.end_seconds,
                     payload.aspect_ratio,
+                    payload.fit_mode,
+                    payload.focal_x,
+                    payload.focal_y,
                     str(output_path),
                     size_bytes,
                     created_at,
@@ -1143,6 +1164,9 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
         end_seconds=payload.end_seconds,
         duration_seconds=payload.end_seconds - payload.start_seconds,
         aspect_ratio=payload.aspect_ratio,
+        fit_mode=payload.fit_mode,
+        focal_x=payload.focal_x,
+        focal_y=payload.focal_y,
         file_name=output_path.name,
         size_bytes=size_bytes,
         created_at=created_at,
@@ -1183,6 +1207,9 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
         normalized,
         payload.aspect_ratio,
         has_audio=source["audio_codec"] is not None,
+        fit_mode=payload.fit_mode,
+        focal_x=payload.focal_x,
+        focal_y=payload.focal_y,
     )
     created_at = now_iso()
     segments_json = json.dumps(normalized, separators=(",", ":"))
@@ -1415,7 +1442,12 @@ def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
                     or not isinstance(start, (int, float)) or not math.isfinite(start)
                     or not isinstance(end, (int, float)) or not math.isfinite(end)
                     or start < 0 or end <= start
-                    or item.get("aspect_ratio") not in {"original", "9:16", "16:9", "1:1"}):
+                    or item.get("aspect_ratio") not in {"original", "9:16", "16:9", "1:1"}
+                    or item.get("fit_mode", "fit") not in {"fit", "fill"}
+                    or not isinstance(item.get("focal_x", 0.5), (int, float))
+                    or not math.isfinite(item.get("focal_x", 0.5)) or not 0 <= item.get("focal_x", 0.5) <= 1
+                    or not isinstance(item.get("focal_y", 0.5), (int, float))
+                    or not math.isfinite(item.get("focal_y", 0.5)) or not 0 <= item.get("focal_y", 0.5) <= 1):
                     raise invalid()
                 if end > media_by_id[media_id]["duration_seconds"]:
                     raise invalid("An exported clip exceeds its source duration.")
@@ -1526,7 +1558,7 @@ def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
                     """INSERT INTO clip_drafts (media_id, start_seconds, end_seconds, aspect_ratio, updated_at)
                     VALUES (?, ?, ?, ?, ?)""",
                     (media_ids[item["media_id"]], item["start_seconds"], item["end_seconds"],
-                     item.get("aspect_ratio", "original"), item.get("updated_at", now)),
+                     item.get("aspect_ratio", "original"), item.get("fit_mode", "fit"),\n                     item.get("focal_x", 0.5), item.get("focal_y", 0.5), item.get("updated_at", now)),
                 )
         return restored
     except HTTPException:
@@ -1574,7 +1606,7 @@ def backup_project(project_id: str) -> FileResponse:
         ).fetchall()
         draft_rows = connection.execute(
             """
-            SELECT d.media_id, d.start_seconds, d.end_seconds, d.aspect_ratio, d.updated_at
+            SELECT d.media_id, d.start_seconds, d.end_seconds, d.aspect_ratio, d.fit_mode, d.focal_x, d.focal_y, d.updated_at
             FROM clip_drafts AS d JOIN media AS m ON m.id = d.media_id
             WHERE m.project_id = ?
             """,
