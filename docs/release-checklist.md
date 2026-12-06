@@ -12,10 +12,12 @@ Este checklist registra itens que precisam estar resolvidos antes de publicar um
 
 ## Dependências e cadeia de distribuição
 
-- [ ] Gerar SBOM e inventário de dependências diretas/transitivas com versão, origem e licença.
+- [ ] Revisar o SBOM CycloneDX produzido pelo workflow [SBOM](../.github/workflows/sbom.yml), incluindo dependências diretas/transitivas, versões, origem e licença.
 - [ ] Fixar e documentar os builds de FFmpeg/ffprobe; revisar configuração, codecs e obrigações de distribuição.
 - [ ] Para cada modelo, registrar origem, checksum, licença, tamanho e restrições. Não incluir pesos sem autorização.
 - [ ] Verificar assinaturas, checksums e processo de atualização dos instaladores.
+
+O workflow SBOM gera um artefato CycloneDX em pushes para `main` e por execução manual. Ele fica disponível por 14 dias; não é enviado automaticamente a releases e ainda precisa de revisão humana antes de servir como inventário aprovado.
 
 ## Verificação
 
@@ -27,4 +29,4 @@ Este checklist registra itens que precisam estar resolvidos antes de publicar um
 
 ## Estado atual
 
-A shell Tauri e o sidecar local da API estão integrados; o CI compila Linux sem gerar instalador. O repositório ainda não está pronto para release binário: faltam validação do instalador Linux, builds/testes de Windows e macOS, licença confirmada e inventário/SBOM. A política inicial está em [SECURITY.md](../SECURITY.md), mas o canal privado de reporte e o processo de resposta ainda precisam ser confirmados. A exportação MP4 depende do FFmpeg instalado no sistema. A transcrição requer modelos locais externos e ainda não foi medida com um modelo real no CI.
+A shell Tauri e o sidecar local da API estão integrados; o CI compila Linux e Windows sem gerar instalador e verifica o runtime de transcrição e a API local. O repositório ainda não está pronto para release binário: faltam validação dos instaladores Linux/Windows/macOS, licença confirmada e revisão do SBOM. A política inicial está em [SECURITY.md](../SECURITY.md), mas o canal privado de reporte e o processo de resposta ainda precisam ser confirmados. A exportação MP4 depende do FFmpeg instalado no sistema. A transcrição requer modelos locais externos e ainda não foi medida com um modelo real no CI.
