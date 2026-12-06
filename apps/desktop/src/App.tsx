@@ -24,6 +24,8 @@ type QueuedClipRange = { key: string; mediaId: string; start: number; end: numbe
 type ClipRange = { start: string; end: string };
 type DraftStatus = "saving" | "saved" | "error";
 
+type Collection = { id: string; name: string; created_at: string; project_ids: string[] };
+
 type Project = {
   id: string;
   name: string;
@@ -164,6 +166,8 @@ function suggestHighlights(segments: Transcript["segments"]): HighlightSuggestio
 
 export default function App() {
   const [projects, setProjects] = useState<Project[]>([]);
+  const [collections, setCollections] = useState<Collection[]>([]);
+  const [selectedCollectionId, setSelectedCollectionId] = useState("");
   const [showArchivedProjects, setShowArchivedProjects] = useState(false);
   const [restoreFile, setRestoreFile] = useState<File | null>(null);
   const [restoringBackup, setRestoringBackup] = useState(false);
@@ -216,6 +220,11 @@ export default function App() {
   const [highlightAnalysisMessage, setHighlightAnalysisMessage] = useState("");
   const [highlightAnalysisErrors, setHighlightAnalysisErrors] = useState<Record<string, string>>({});
 
+  const refreshCollections = useCallback(async () => {
+    const response = await fetch(`${API}/collections`);
+    if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível carregar as coleções."));
+    setCollections(await response.json());
+  }, []);
   const refresh = useCallback(async () => {
     setConnection("checking");
     try {
@@ -234,6 +243,7 @@ export default function App() {
       if (!response.ok) throw new Error(await errorMessage(response, "A API local não respondeu corretamente."));
       const result: Project[] = await response.json();
       setProjects(result);
+      await refreshCollections();
       setApiError("");
       setConnection("online");
       setActiveProject((current) => current ? result.find((item) => item.id === current.id) ?? null : null);
@@ -241,7 +251,7 @@ export default function App() {
       setApiError("API local indisponível. Inicie o serviço para acessar seus projetos.");
       setConnection("offline");
     }
-  }, []);
+  }, [refreshCollections]);
 
   async function searchTranscripts(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -464,6 +474,57 @@ export default function App() {
     }
   }
 
+  async function createCollection() {
+    const name = window.prompt("Nome da coleção");
+    if (name === null || !name.trim()) return;
+    try {
+      const response = await fetch(`${API}/collections`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+      if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível criar a coleção."));
+      const created: Collection = await response.json();
+      await refreshCollections();
+      setSelectedCollectionId(created.id);
+    } catch (error) { setApiError(error instanceof Error ? error.message : "Falha ao criar coleção."); }
+  }
+
+  async function renameSelectedCollection() {
+    const collection = collections.find((item) => item.id === selectedCollectionId);
+    if (!collection) return;
+    const name = window.prompt("Novo nome da coleção", collection.name);
+    if (name === null || !name.trim()) return;
+    try {
+      const response = await fetch(`${API}/collections/${collection.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+      if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível renomear a coleção."));
+      await refreshCollections();
+    } catch (error) { setApiError(error instanceof Error ? error.message : "Falha ao renomear coleção."); }
+  }
+
+  async function deleteSelectedCollection() {
+    const collection = collections.find((item) => item.id === selectedCollectionId);
+    if (!collection || !window.confirm(`Excluir a coleção “${collection.name}”? Os projetos e arquivos serão preservados.`)) return;
+    try {
+      const response = await fetch(`${API}/collections/${collection.id}`, { method: "DELETE" });
+      if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível excluir a coleção."));
+      setSelectedCollectionId("");
+      await refreshCollections();
+    } catch (error) { setApiError(error instanceof Error ? error.message : "Falha ao excluir coleção."); }
+  }
+
+  async function addProjectToCollection(projectId: string, collectionId: string) {
+    if (!collectionId) return;
+    try {
+      const response = await fetch(`${API}/collections/${collectionId}/projects/${projectId}`, { method: "POST" });
+      if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível incluir o projeto."));
+      await refreshCollections();
+    } catch (error) { setApiError(error instanceof Error ? error.message : "Falha ao incluir projeto."); }
+  }
+
+  async function removeProjectFromCollection(projectId: string, collectionId: string) {
+    try {
+      const response = await fetch(`${API}/collections/${collectionId}/projects/${projectId}`, { method: "DELETE" });
+      if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível remover o projeto da coleção."));
+      await refreshCollections();
+    } catch (error) { setApiError(error instanceof Error ? error.message : "Falha ao remover projeto da coleção."); }
+  }
   async function updateProjectOrganization(project: Project, patch: { is_favorite?: boolean; is_archived?: boolean; tags?: string[] }) {
     try {
       const response = await fetch(`${API}/projects/${project.id}`, {
@@ -960,6 +1021,16 @@ export default function App() {
               <h2 id="project-list-title">Projetos recentes</h2>
             </div>
             <label><input type="checkbox" checked={showArchivedProjects} onChange={(event) => setShowArchivedProjects(event.target.checked)} /> Mostrar arquivados</label>
+<label>
+              Coleção
+              <select value={selectedCollectionId} onChange={(event) => setSelectedCollectionId(event.target.value)}>
+                <option value="">Todos os projetos</option>
+                {collections.map((collection) => <option key={collection.id} value={collection.id}>{collection.name}</option>)}
+              </select>
+            </label>
+            <button className="button quiet" type="button" onClick={() => void createCollection()}>Nova coleção</button>
+            <button className="button quiet" type="button" disabled={!selectedCollectionId} onClick={() => void renameSelectedCollection()}>Renomear coleção</button>
+            <button className="button quiet" type="button" disabled={!selectedCollectionId} onClick={() => void deleteSelectedCollection()}>Excluir coleção</button>
             <button className="button quiet" type="button" onClick={() => void refresh()}>Atualizar</button>
           </div>
 
@@ -976,7 +1047,7 @@ export default function App() {
           </form>
           {connection === "checking" && projects.length === 0 ? (
             <div className="empty-state" role="status"><p>Carregando projetos locais…</p></div>
-          ) : projects.filter((project) => showArchivedProjects || !project.is_archived).length === 0 ? (
+          ) : projects.filter((project) => (showArchivedProjects || !project.is_archived) && (!selectedCollectionId || collections.some((collection) => collection.id === selectedCollectionId && collection.project_ids.includes(project.id)))).length === 0 ? (
             <div className="empty-state">
               <div className="empty-icon" aria-hidden="true">＋</div>
               <h3>{projects.length > 0 ? "Nenhum projeto ativo na biblioteca" : "Nenhum projeto por enquanto"}</h3>
@@ -984,17 +1055,19 @@ export default function App() {
             </div>
           ) : (
             <ul className="project-list">
-              {projects.filter((project) => showArchivedProjects || !project.is_archived).map((project) => (
+              {projects.filter((project) => (showArchivedProjects || !project.is_archived) && (!selectedCollectionId || collections.some((collection) => collection.id === selectedCollectionId && collection.project_ids.includes(project.id)))).map((project) => (
                 <li className={`project-card ${activeProject?.id === project.id ? "selected" : ""}`} key={project.id}>
                   <div className="project-icon" aria-hidden="true">▶</div>
                   <div className="project-meta">
                     <h3>{project.name}</h3>
                     <p>Projeto local · atualizado {new Date(project.updated_at).toLocaleString()}{project.is_archived ? " · Arquivado" : ""}</p>
-                    {project.tags.length > 0 && <p className="project-tags">{project.tags.map((tag) => <span key={tag}>{tag}</span>)}</p>}
+                    {project.tags.length > 0 && <p className="project-tags">{project.tags.map((tag) => <span key={tag}>{tag}</span>)}</p>
+                    {collections.some((collection) => collection.project_ids.includes(project.id)) && <div className="project-tags">{collections.filter((collection) => collection.project_ids.includes(project.id)).map((collection) => <span key={collection.id}>{collection.name} <button type="button" className="button quiet" aria-label={`Remover ${project.name} da coleção ${collection.name}`} onClick={() => void removeProjectFromCollection(project.id, collection.id)}>×</button></span>)}</div>}
                   </div>
                   <div className="project-actions">
                     <button className="button quiet" type="button" onClick={() => void updateProjectOrganization(project, { is_favorite: !project.is_favorite })} aria-label={project.is_favorite ? "Remover dos favoritos" : "Adicionar aos favoritos"}>{project.is_favorite ? "★ Favorito" : "☆ Favoritar"}</button>
                     <button className="button quiet" type="button" onClick={() => editProjectTags(project)}>Tags</button>
+                    <select aria-label={`Adicionar ${project.name} a uma coleção`} value="" onChange={(event) => void addProjectToCollection(project.id, event.target.value)}><option value="">Adicionar à coleção…</option>{collections.map((collection) => <option key={collection.id} value={collection.id} disabled={collection.project_ids.includes(project.id)}>{collection.name}</option>)}</select>
                     <button className="button quiet" type="button" onClick={() => void updateProjectOrganization(project, { is_archived: !project.is_archived })}>{project.is_archived ? "Desarquivar" : "Arquivar"}</button>
                     <button className="button quiet" type="button" onClick={() => void openProject(project)}>Abrir</button>
                     <a className="button quiet" href={`${API}/projects/${project.id}/backup`}>Backup ZIP</a>
