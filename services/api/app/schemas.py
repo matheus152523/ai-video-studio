@@ -138,6 +138,10 @@ class ClipSequenceCreate(BaseModel):
     caption_position: ClipCaptionPosition = "bottom"
     caption_color: str = Field(default="#FFFFFF", pattern=r"^#[0-9A-Fa-f]{6}$")
     caption_highlight_color: str = Field(default="#FFFF00", pattern=r"^#[0-9A-Fa-f]{6}$")
+    audio_media_id: str | None = None
+    audio_start_seconds: float = Field(default=0, ge=0, allow_inf_nan=False)
+    audio_gain: float = Field(default=0.5, ge=0, le=2, allow_inf_nan=False)
+    source_audio_gain: float = Field(default=1, ge=0, le=2, allow_inf_nan=False)
 
 
 class ClipCreate(BaseModel):
@@ -153,6 +157,10 @@ class ClipCreate(BaseModel):
     caption_position: ClipCaptionPosition = "bottom"
     caption_color: str = Field(default="#FFFFFF", pattern=r"^#[0-9A-Fa-f]{6}$")
     caption_highlight_color: str = Field(default="#FFFF00", pattern=r"^#[0-9A-Fa-f]{6}$")
+    audio_media_id: str | None = None
+    audio_start_seconds: float = Field(default=0, ge=0, allow_inf_nan=False)
+    audio_gain: float = Field(default=0.5, ge=0, le=2, allow_inf_nan=False)
+    source_audio_gain: float = Field(default=1, ge=0, le=2, allow_inf_nan=False)
 
 
 class ClipRead(BaseModel):
