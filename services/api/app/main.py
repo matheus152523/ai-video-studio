@@ -31,6 +31,7 @@ from .ai_tasks import run_local_highlight_task
 from .media import MAX_UPLOAD_BYTES, render_clip, render_clip_sequence, save_upload
 from .transcription import run_transcription_task, setup_error as transcription_setup_error
 from .semantic_search import run_local_semantic_search
+from .task_scheduler import run_ai_task
 from .schemas import (
     CollectionCreate,
     CollectionRead,
@@ -480,7 +481,7 @@ def start_transcription(
             (task_id, project_id, media_id, timestamp, timestamp),
         )
 
-    background_tasks.add_task(run_transcription_task, task_id)
+    background_tasks.add_task(run_ai_task, run_transcription_task, task_id)
     return TaskRead(
         id=task_id,
         kind="transcription",
@@ -677,7 +678,7 @@ def start_semantic_search(
             """,
             (job_id, payload.query, payload.limit, timestamp, timestamp),
         )
-    background_tasks.add_task(run_local_semantic_search, job_id)
+    background_tasks.add_task(run_ai_task, run_local_semantic_search, job_id)
     return SemanticSearchJobRead(
         id=job_id, status="queued", progress=0, error_message=None, results=[]
     )
@@ -872,7 +873,7 @@ def start_local_highlight_analysis(
             (task_id,),
         ).fetchone()
     if not cached:
-        background_tasks.add_task(run_local_highlight_task, task_id)
+        background_tasks.add_task(run_ai_task, run_local_highlight_task, task_id)
     return TaskRead(**dict(task))
 
 
