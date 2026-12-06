@@ -110,11 +110,11 @@ Não incluir vídeos de usuários, pesos de modelos grandes ou credenciais no Gi
 
 ## 7. Dependências externas e licenças
 
-A licença escolhida para o código original do projeto é **AGPL-3.0-or-later**. Ela atende ao objetivo de compartilhar modificações distribuídas e também código modificado oferecido como serviço de rede. A licença completa está em `LICENSE`. A GNU considera a Apache-2.0 compatível com licenças GNU versão 3 ou posterior, com preservação dos avisos. Essa decisão cobre apenas o código original deste repositório; ela não transforma dependências nem modelos em AGPL.
+A licença escolhida para o código original é **AGPL-3.0-or-later**; o texto completo está em `LICENSE`. A GNU considera Apache-2.0 compatível com licenças GNU versão 3 ou posterior, preservando os avisos correspondentes. Essa licença cobre somente o código original do projeto; cada dependência mantém seus próprios termos.
 
-O [inventário preliminar de terceiros](../THIRD_PARTY_LICENSES.md) registra as licenças declaradas e os itens ainda pendentes. A compatibilidade foi avaliada em nível de dependências diretas. O SBOM CycloneDX resolve versões transitivas, mas ainda precisa de revisão humana específica antes de qualquer release.
+O [inventário preliminar de terceiros](../THIRD_PARTY_LICENSES.md) lista as dependências diretas dos manifests e as licenças upstream identificadas. As versões dos manifests são faixas, e alguns componentes são ferramentas de desenvolvimento ou opcionais. O inventário exato do SBOM de cada build ainda precisa de revisão manual, incluindo dependências transitivas e notices antes de qualquer release.
 
-FFmpeg/ffprobe não são empacotados; configuração, codecs e bibliotecas da instalação externa permanecem sob revisão própria. O sidecar usa PyInstaller (GPL-2.0-or-later com exceção do bootloader); o uso da exceção e os materiais de distribuição ainda devem ser confirmados. faster-whisper e CTranslate2 são MIT. Pesos de modelos têm termos independentes: não presumir que pesos disponíveis sejam open source e não empacotá-los sem registrar licença, origem, tamanho e restrições. Drivers, codecs, fontes, ícones e demais recursos também precisam entrar no inventário.
+FFmpeg/ffprobe são instalados separadamente e não são empacotados. Os termos de distribuição dependem da configuração, codecs e bibliotecas da compilação efetivamente usada. Pesos de modelos também são externos, com licença própria. Não empacotar pesos até registrar origem, checksum, tamanho e condições de uso.
 
 ## 8. Requisitos de hardware iniciais
 
