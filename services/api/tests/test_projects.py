@@ -441,6 +441,16 @@ def test_restart_marks_unfinished_transcription_as_failed(tmp_path, monkeypatch)
             """,
             (task_id, project_id, media_id, timestamp, timestamp),
         )
+        cancel_task_id = str(uuid4())
+        connection.execute(
+            """
+            INSERT INTO tasks (
+                id, kind, project_id, media_id, status, progress, message,
+                created_at, updated_at
+            ) VALUES (?, 'transcription', ?, ?, 'cancel_requested', 20, 'Cancellation requested', ?, ?)
+            """,
+            (cancel_task_id, project_id, media_id, timestamp, timestamp),
+        )
 
     database.initialize_database()
     with database.connect() as connection:
@@ -449,3 +459,9 @@ def test_restart_marks_unfinished_transcription_as_failed(tmp_path, monkeypatch)
         ).fetchone()
     assert task["status"] == "failed"
     assert "restart" in task["error_message"].lower()
+    with database.connect() as connection:
+        cancelled = connection.execute(
+            "SELECT status, error_message FROM tasks WHERE id = ?", (cancel_task_id,)
+        ).fetchone()
+    assert cancelled["status"] == "cancelled"
+    assert cancelled["error_message"] is None
