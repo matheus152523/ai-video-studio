@@ -70,3 +70,16 @@ footer { margin-top: 52px; color: var(--color-text-subtle); font-size: 11px; tex
   .project-meta p { max-width: 195px; }
   .project-actions { width: 100%; justify-content: flex-end; }
 }
+
+.media-panel { margin-top: 28px; padding: 22px; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); }
+.media-panel .section-heading { margin-bottom: 22px; }
+.media-panel .section-heading h2 { margin: 0; }
+.project-card.selected { border-color: var(--color-accent); }
+.import-form { padding: 18px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-canvas); }
+.import-form label { display: block; margin-bottom: 10px; font-size: 13px; font-weight: 600; }
+.import-form input[type="file"] { color: var(--color-text-muted); }
+.import-form p { margin: 10px 0 0; color: var(--color-text-subtle); font-size: 11px; line-height: 1.5; }
+.media-list { margin-top: 16px; }
+.empty-state.compact { padding: 22px; }
+.empty-state.compact p { margin: 0; }
+.media-card { display: flex; align-items: center; gap: 14px; padding: 12px 15px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-raised); }
