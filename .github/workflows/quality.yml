@@ -38,3 +38,23 @@ jobs:
           node-version: "20"
       - run: npm install
       - run: npm run build
+
+  desktop-shell-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - run: npm install
+        working-directory: apps/desktop
+      - run: python -m pip install -e "services/api[desktop]"
+      - run: npm run sidecar:build
+        working-directory: apps/desktop
+      - run: npm run tauri:build -- --no-bundle
+        working-directory: apps/desktop
