@@ -1230,6 +1230,7 @@ export default function App() {
                                                   [key]: event.target.value,
                                                 }))}
                                               />
+                                              <small>A correção remove os timestamps por palavra desta frase. Refaça a transcrição para reativar o destaque palavra por palavra.</small>
                                               <div className="transcript-segment-actions">
                                                 <button
                                                   className="button quiet"
