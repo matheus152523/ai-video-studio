@@ -13,7 +13,7 @@ Plataforma open source e local-first para transformar vídeos autorizados em cor
 - Biblioteca local: favoritos e tags editáveis por projeto, ordenação de favoritos e preservação dos metadados em backups.
 - Reenquadramento manual: saída em modo Ajustar (quadro completo com barras) ou Preencher (recorte por ponto focal horizontal/vertical); a posição é salva no rascunho e usada em cortes e montagens. Não há rastreamento automático de pessoas.
 - Busca de transcrições: modalidade literal sempre local e modalidade semântica opcional com embeddings de um modelo já instalado no Ollama; os vetores ficam em cache local por conteúdo e modelo. Veja [busca semântica](docs/ai/semantic-search.md).
-- Análise de trechos: triagem experimental por regras de texto e ranking contextual opcional com Ollama local instalado. A análise contextual é uma tarefa cancelável, validada e armazenada em cache local. Pontuações são estimativas editoriais, não classificação de viralidade; confira sugestões antes de cortar.
+- Análise de trechos: triagem experimental por regras de texto e ranking contextual opcional com Ollama local instalado. A análise contextual é uma tarefa cancelável, validada e armazenada em cache local. Pontuações são estimativas editoriais, não classificação de viralidade; confira sugestões antes de cortar. A análise também sinaliza texto muito semelhante entre cortes em momentos distintos, sem removê-los automaticamente.
 
 ## Executar
 
