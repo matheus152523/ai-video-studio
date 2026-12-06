@@ -17,6 +17,10 @@ from .media import INPUT_FORMATS
 INFERENCE_LOCK = threading.Lock()
 
 
+class LocalTranscriptionError(RuntimeError):
+    pass
+
+
 def setup_error() -> str | None:
     if importlib.util.find_spec("faster_whisper") is None:
         return 'Local transcription is optional. Install it with: pip install -e ".[transcription]".'
@@ -38,19 +42,19 @@ def transcribe_media(
 ) -> dict[str, object]:
     error = setup_error()
     if error:
-        raise RuntimeError(error)
+        raise LocalTranscriptionError(error)
 
     configured = os.environ.get("AI_VIDEO_STUDIO_WHISPER_MODEL")
     model_path = Path(configured).expanduser()
     ffmpeg_config = os.environ.get("AI_VIDEO_STUDIO_FFMPEG", "ffmpeg")
     ffmpeg = shutil.which(ffmpeg_config)
     if not ffmpeg:
-        raise RuntimeError("FFmpeg was not found. Install it and make ffmpeg available on PATH.")
+        raise LocalTranscriptionError("FFmpeg was not found. Install it and make ffmpeg available on PATH.")
     input_format = INPUT_FORMATS.get(source_path.suffix.lower())
     if not input_format:
-        raise RuntimeError("The source video format is not supported for transcription.")
+        raise LocalTranscriptionError("The source video format is not supported for transcription.")
     if not source_path.is_file():
-        raise RuntimeError("The source video file is missing.")
+        raise LocalTranscriptionError("The source video file is missing.")
 
     temp_directory = data_directory() / ".transcription-tmp"
     temp_directory.mkdir(parents=True, exist_ok=True)
@@ -81,7 +85,7 @@ def transcribe_media(
                 check=False,
             )
             if extract.returncode != 0 or not audio_path.is_file() or audio_path.stat().st_size == 0:
-                raise RuntimeError(
+                raise LocalTranscriptionError(
                     "FFmpeg could not extract an audio track. Check that the source has readable audio."
                 )
 
@@ -131,7 +135,7 @@ def transcribe_media(
                 "segments": result_segments,
             }
     except subprocess.TimeoutExpired as error:
-        raise RuntimeError("Audio extraction exceeded its 15-minute limit.") from error
+        raise LocalTranscriptionError("Audio extraction exceeded its 15-minute limit.") from error
     finally:
         audio_path.unlink(missing_ok=True)
 
@@ -210,7 +214,7 @@ def run_transcription_task(task_id: str) -> None:
                 """,
                 (transcript_id, created_at, task_id),
             )
-    except RuntimeError as error:
+    except LocalTranscriptionError as error:
         message = str(error).strip() or "Local transcription failed."
         message = message[:500]
         with connect() as connection:
