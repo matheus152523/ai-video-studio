@@ -373,6 +373,42 @@ def start_transcription(
     )
 
 
+@app.post("/api/v1/tasks/{task_id}/cancel", response_model=TaskRead)
+def cancel_task(task_id: str) -> TaskRead:
+    with connect() as connection:
+        row = connection.execute(
+            """
+            SELECT id, kind, project_id, media_id, status, progress, message,
+                   error_message, result_id, created_at, updated_at
+            FROM tasks WHERE id = ?
+            """,
+            (task_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Task not found")
+        if row["kind"] != "transcription":
+            raise HTTPException(status_code=409, detail="This task type cannot be cancelled.")
+        if row["status"] in ("queued", "running"):
+            connection.execute(
+                """
+                UPDATE tasks SET status = 'cancelled',
+                    message = 'Cancellation requested.',
+                    error_message = NULL, updated_at = ?
+                WHERE id = ? AND status IN ('queued', 'running')
+                """,
+                (now_iso(), task_id),
+            )
+            row = connection.execute(
+                """
+                SELECT id, kind, project_id, media_id, status, progress, message,
+                       error_message, result_id, created_at, updated_at
+                FROM tasks WHERE id = ?
+                """,
+                (task_id,),
+            ).fetchone()
+    return TaskRead(**dict(row))
+
+
 @app.get("/api/v1/tasks/{task_id}", response_model=TaskRead)
 def get_task(task_id: str) -> TaskRead:
     with connect() as connection:
