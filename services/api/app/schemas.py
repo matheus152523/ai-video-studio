@@ -129,6 +129,10 @@ class ClipCreate(BaseModel):
     focal_y: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
     burn_captions: bool = False
     caption_word_highlight: bool = False
+    caption_font_size: int = Field(default=62, ge=24, le=100)
+    caption_position: ClipCaptionPosition = "bottom"
+    caption_color: str = Field(default="#FFFFFF", pattern=r"^#[0-9A-Fa-f]{6}$")
+    caption_highlight_color: str = Field(default="#FFFF00", pattern=r"^#[0-9A-Fa-f]{6}$")
 
 
 class ClipRead(BaseModel):
