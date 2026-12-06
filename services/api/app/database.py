@@ -45,6 +45,8 @@ def initialize_database() -> None:
         project_columns = {row["name"] for row in connection.execute("PRAGMA table_info(projects)")}
         if "is_favorite" not in project_columns:
             connection.execute("ALTER TABLE projects ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0 CHECK(is_favorite IN (0, 1))")
+        if "is_archived" not in project_columns:
+            connection.execute("ALTER TABLE projects ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0 CHECK(is_archived IN (0, 1))")
         if "tags_json" not in project_columns:
             connection.execute("ALTER TABLE projects ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'")
 
