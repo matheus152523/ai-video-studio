@@ -134,6 +134,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<{ transcription_id: string; media_id: string; media_name: string; project_id: string; project_name: string; language: string | null; start_seconds: number; end_seconds: number; text: string }[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
+  const [searchCompleted, setSearchCompleted] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [hardwareLoading, setHardwareLoading] = useState(false);
   const [hardwareError, setHardwareError] = useState("");
@@ -192,6 +193,7 @@ export default function App() {
       const response = await fetch(`${API}/search?q=${encodeURIComponent(searchQuery.trim())}&limit=100`);
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível pesquisar as transcrições."));
       setSearchResults(await response.json());
+      setSearchCompleted(true);
     } catch (error) {
       setSearchError(error instanceof Error ? error.message : "Falha na busca local.");
     } finally {
@@ -510,13 +512,13 @@ export default function App() {
           <form className="search-form" onSubmit={searchTranscripts}>
             <label htmlFor="transcript-search">Frase ou palavra (mínimo 2 caracteres)</label>
             <div className="form-row">
-              <input id="transcript-search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} maxLength={120} placeholder="Ex.: momento importante" />
+              <input id="transcript-search" value={searchQuery} onChange={(event) => { setSearchQuery(event.target.value); setSearchResults([]); setSearchCompleted(false); setSearchError(""); }} maxLength={120} placeholder="Ex.: momento importante" />
               <button className="button primary" type="submit" disabled={searchLoading || searchQuery.trim().length < 2}>{searchLoading ? "Pesquisando…" : "Pesquisar"}</button>
             </div>
           </form>
           {searchError && <p className="diagnostics-error" role="alert">{searchError}</p>}
-          {searchQuery.trim().length >= 2 && !searchLoading && !searchError && <p className="muted search-summary">{searchResults.length ? `${searchResults.length} resultado(s), no máximo 100.` : "Nenhuma correspondência literal nas transcrições já salvas."}</p>}
-          {searchResults.length > 0 && <ul className="search-results">{searchResults.map((result, index) => <li key={`${result.transcription_id}-${index}`}><div><strong>{result.project_name} · {result.media_name}</strong><p>{result.text}</p></div><time>{formatDuration(result.start_seconds)}–{formatDuration(result.end_seconds)}</time></li>)}</ul>}
+          {searchCompleted && !searchLoading && !searchError && <p className="muted search-summary">{searchResults.length ? `${searchResults.length} resultado(s), no máximo 100.` : "Nenhuma correspondência literal nas transcrições já salvas."}</p>}
+          {searchCompleted && searchResults.length > 0 && <ul className="search-results">{searchResults.map((result, index) => <li key={`${result.transcription_id}-${index}`}><div><strong>{result.project_name} · {result.media_name}</strong><p>{result.text}</p></div><time>{formatDuration(result.start_seconds)}–{formatDuration(result.end_seconds)}</time></li>)}</ul>}
           <p className="muted">Busca literal e semântica ainda não incluída. Usa somente texto local existente; não reanalisa nem envia os vídeos.</p>
         </section>
 
