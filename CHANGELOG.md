@@ -7,7 +7,7 @@ Mudanças relevantes do AI Video Studio.
 ### Adicionado
 - Favoritos e tags locais por projeto, com migração SQLite compatível e preservação em backup/restauração.
 - Prévia do enquadramento antes do render e reordenação de intervalos na fila de montagens.
-- Queima opcional de legendas da transcrição local em cortes MP4 e montagens, com estilo revisável e limpeza do arquivo ASS temporário após a exportação.
+- Queima opcional de legendas da transcrição local em cortes MP4 e montagens, com estilo revisável e limpeza do arquivo ASS temporário após a exportação. O modo de destaque palavra por palavra usa timestamps disponíveis na transcrição e mantém legenda normal como fallback.
 - Reenquadramento manual de cortes e montagens: Ajustar ou Preencher com ponto focal salvo no rascunho e incluído nos backups. Sem rastreamento automático.
 - Busca semântica local opcional com embeddings Ollama em tarefa cancelável, cache por texto/digest e navegação ao timestamp correspondente.
 - Backup e restauração local de projetos por ZIP, incluindo mídia original, exports, transcrições e rascunhos, com validação de checksums, entradas e caminhos.
