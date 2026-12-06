@@ -145,6 +145,34 @@ def transcribe_media(
         audio_path.unlink(missing_ok=True)
 
 
+def finish_transcription_failure(task_id: str, error_message: str) -> None:
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT status FROM tasks WHERE id = ?", (task_id,)
+        ).fetchone()
+        if not row or row["status"] not in ("running", "cancel_requested"):
+            return
+        if row["status"] == "cancel_requested":
+            connection.execute(
+                """
+                UPDATE tasks SET status = 'cancelled',
+                    message = 'Transcription cancelled.',
+                    error_message = NULL, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND status = 'cancel_requested'
+                """,
+                (task_id,),
+            )
+        else:
+            connection.execute(
+                """
+                UPDATE tasks SET status = 'failed', message = 'Transcription failed.',
+                    error_message = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND status = 'running'
+                """,
+                (error_message, task_id),
+            )
+
+
 def run_transcription_task(task_id: str) -> None:
     with connect() as connection:
         task = connection.execute(
@@ -198,6 +226,16 @@ def run_transcription_task(task_id: str) -> None:
                 "SELECT status FROM tasks WHERE id = ?", (task_id,)
             ).fetchone()
             if not current or current["status"] != "running":
+                if current and current["status"] == "cancel_requested":
+                    connection.execute(
+                        """
+                        UPDATE tasks SET status = 'cancelled',
+                            message = 'Transcription cancelled.',
+                            error_message = NULL, updated_at = CURRENT_TIMESTAMP
+                        WHERE id = ? AND status = 'cancel_requested'
+                        """,
+                        (task_id,),
+                    )
                 return
             connection.execute(
                 """
@@ -231,30 +269,13 @@ def run_transcription_task(task_id: str) -> None:
                 """
                 UPDATE tasks SET status = 'cancelled', message = 'Transcription cancelled.',
                     error_message = NULL, updated_at = CURRENT_TIMESTAMP
-                WHERE id = ? AND status IN ('running', 'cancelled')
+                WHERE id = ? AND status IN ('running', 'cancel_requested', 'cancelled')
                 """,
                 (task_id,),
             )
     except LocalTranscriptionError as error:
         message = str(error).strip() or "Local transcription failed."
-        message = message[:500]
-        with connect() as connection:
-            connection.execute(
-                """
-                UPDATE tasks SET status = 'failed', message = 'Transcription failed.',
-                    error_message = ?, updated_at = CURRENT_TIMESTAMP
-                WHERE id = ?
-                """,
-                (message, task_id),
-            )
+        finish_transcription_failure(task_id, message[:500])
     except Exception:
         message = "Transcription failed. Check the local model files and available memory."
-        with connect() as connection:
-            connection.execute(
-                """
-                UPDATE tasks SET status = 'failed', message = 'Transcription failed.',
-                    error_message = ?, updated_at = CURRENT_TIMESTAMP
-                WHERE id = ?
-                """,
-                (message, task_id),
-            )
+        finish_transcription_failure(task_id, message)
