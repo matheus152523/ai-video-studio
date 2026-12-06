@@ -154,6 +154,7 @@ export default function App() {
   const [batchRanges, setBatchRanges] = useState<QueuedClipRange[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
   const [batchProgress, setBatchProgress] = useState(0);
+  const [batchTotal, setBatchTotal] = useState(0);
   const [transcripts, setTranscripts] = useState<Transcript[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [transcribingId, setTranscribingId] = useState<string | null>(null);
@@ -369,6 +370,7 @@ export default function App() {
     const queue = [...batchRanges];
     setBatchBusy(true);
     setBatchProgress(0);
+    setBatchTotal(queue.length);
     setApiError("");
     let completed = 0;
     try {
@@ -381,6 +383,7 @@ export default function App() {
         if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível renderizar um dos cortes."));
         completed += 1;
         setBatchProgress(completed);
+        setBatchRanges((current) => current.filter((entry) => entry.key !== queued.key));
       }
       setBatchRanges([]);
     } catch (error) {
@@ -661,7 +664,7 @@ export default function App() {
 
             {batchRanges.length > 0 && <section className="clip-results batch-panel" aria-labelledby="batch-title">
             <div className="section-heading">
-              <div><h3 id="batch-title">Fila de exportação</h3><p className="muted">{batchBusy ? `Exportando ${batchProgress} de ${batchRanges.length}…` : `${batchRanges.length} intervalo(s) prontos para renderizar em sequência.`}</p></div>
+              <div><h3 id="batch-title">Fila de exportação</h3><p className="muted">{batchBusy ? `Exportando ${batchProgress} de ${batchTotal}…` : `${batchRanges.length} intervalo(s) prontos para renderizar em sequência.`}</p></div>
               <div className="batch-actions">
                 <button className="button primary" type="button" onClick={() => void exportClipBatch()} disabled={batchBusy}>{batchBusy ? "Lote em andamento…" : "Exportar lote"}</button>
                 <button className="button quiet" type="button" onClick={() => setBatchRanges([])} disabled={batchBusy}>Limpar fila</button>
