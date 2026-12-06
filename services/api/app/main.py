@@ -1115,7 +1115,12 @@ def save_clip_edit_draft(media_id: str, payload: ClipDraftUpdate) -> ClipDraftRe
     )
 
 
-def create_ass_caption_file(media_id: str, ranges: list[dict[str, float]], directory: Path) -> Path:
+def create_ass_caption_file(
+    media_id: str,
+    ranges: list[dict[str, float]],
+    directory: Path,
+    highlight_words: bool = False,
+) -> Path:
     with connect() as connection:
         transcript = connection.execute(
             "SELECT segments_json FROM transcriptions WHERE media_id = ? ORDER BY created_at DESC LIMIT 1",
@@ -1138,6 +1143,21 @@ def create_ass_caption_file(media_id: str, ranges: list[dict[str, float]], direc
             if end <= start:
                 continue
             escaped = text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
+            if highlight_words and isinstance(segment.get("words"), list):
+                karaoke_words: list[str] = []
+                for word in segment["words"]:
+                    word_text = " ".join(str(word.get("text", "")).split())
+                    if not word_text:
+                        continue
+                    word_start = max(range_start, float(word.get("start", range_end)))
+                    word_end = min(range_end, float(word.get("end", range_start)))
+                    if word_end <= word_start:
+                        continue
+                    duration_cs = max(1, int((word_end - word_start) * 100 + 0.5))
+                    safe_word = word_text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
+                    karaoke_words.append(f"{{\\k{duration_cs}}}{safe_word}")
+                if karaoke_words:
+                    escaped = " ".join(karaoke_words)
             events.append((offset + start - range_start, offset + end - range_start, escaped))
         offset += range_end - range_start
     if not events:
@@ -1204,6 +1224,7 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
                 media_id,
                 [{"start_seconds": payload.start_seconds, "end_seconds": payload.end_seconds}],
                 output_path.parent,
+                highlight_words=payload.caption_word_highlight,
             )
         size_bytes = render_clip(
             Path(source["stored_path"]),
@@ -1296,7 +1317,12 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
     subtitle_file = None
     try:
         if payload.burn_captions:
-            subtitle_file = create_ass_caption_file(media_id, normalized, output_path.parent)
+            subtitle_file = create_ass_caption_file(
+                media_id,
+                normalized,
+                output_path.parent,
+                highlight_words=payload.caption_word_highlight,
+            )
         size_bytes = render_clip_sequence(
             Path(source["stored_path"]),
             output_path,
