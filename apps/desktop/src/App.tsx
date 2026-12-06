@@ -21,6 +21,18 @@ type Media = {
   imported_at: string;
 };
 
+type Clip = {
+  id: string;
+  project_id: string;
+  media_id: string;
+  start_seconds: number;
+  end_seconds: number;
+  duration_seconds: number;
+  file_name: string;
+  size_bytes: number;
+  created_at: string;
+};
+
 const API = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8765/api/v1";
 
 async function errorMessage(response: Response, fallback: string) {
@@ -59,6 +71,9 @@ export default function App() {
   const [media, setMedia] = useState<Media[]>([]);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [importing, setImporting] = useState(false);
+  const [clips, setClips] = useState<Clip[]>([]);
+  const [clipRanges, setClipRanges] = useState<Record<string, { start: string; end: string }>>({});
+  const [renderingId, setRenderingId] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     setConnection("checking");
@@ -80,6 +95,12 @@ export default function App() {
     const response = await fetch(`${API}/projects/${projectId}/media`);
     if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível carregar a mídia."));
     setMedia(await response.json());
+  }, []);
+
+  const refreshClips = useCallback(async (projectId: string) => {
+    const response = await fetch(`${API}/projects/${projectId}/clips`);
+    if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível carregar os cortes."));
+    setClips(await response.json());
   }, []);
 
   useEffect(() => {
@@ -111,9 +132,10 @@ export default function App() {
   async function openProject(project: Project) {
     setActiveProject(project);
     setMedia([]);
+    setClips([]);
     setApiError("");
     try {
-      await refreshMedia(project.id);
+      await Promise.all([refreshMedia(project.id), refreshClips(project.id)]);
     } catch (error) {
       setApiError(error instanceof Error ? error.message : "Falha ao abrir projeto.");
     }
@@ -144,6 +166,7 @@ export default function App() {
       if (activeProject?.id === project.id) {
         setActiveProject(null);
         setMedia([]);
+        setClips([]);
       }
       await refresh();
     } catch (error) {
@@ -167,11 +190,38 @@ export default function App() {
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível importar o vídeo."));
       setSelectedFile(null);
       await refreshMedia(activeProject.id);
+      await refreshClips(activeProject.id);
       await refresh();
     } catch (error) {
       setApiError(error instanceof Error ? error.message : "Falha ao importar vídeo.");
     } finally {
       setImporting(false);
+    }
+  }
+
+  async function renderClip(item: Media) {
+    if (!activeProject || renderingId) return;
+    const range = clipRanges[item.id] ?? { start: "0", end: String(Math.min(item.duration_seconds, 30)) };
+    const start = Number(range.start);
+    const end = Number(range.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end > item.duration_seconds) {
+      setApiError("Informe um intervalo válido dentro da duração do vídeo.");
+      return;
+    }
+    setRenderingId(item.id);
+    setApiError("");
+    try {
+      const response = await fetch(`${API}/projects/${activeProject.id}/media/${item.id}/clips`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ start_seconds: start, end_seconds: end }),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível renderizar o corte."));
+      await refreshClips(activeProject.id);
+    } catch (error) {
+      setApiError(error instanceof Error ? error.message : "Falha ao renderizar o corte.");
+    } finally {
+      setRenderingId(null);
     }
   }
 
@@ -301,13 +351,85 @@ export default function App() {
                 <div className="empty-state compact"><p>Nenhum vídeo importado neste projeto.</p></div>
               ) : (
                 <ul className="project-list">
-                  {media.map((item) => (
-                    <li className="media-card" key={item.id}>
-                      <div className="project-icon" aria-hidden="true">▶</div>
-                      <div className="project-meta">
-                        <h3>{item.original_name}</h3>
-                        <p>{item.width} × {item.height} · {formatDuration(item.duration_seconds)} · {item.video_codec}{item.audio_codec ? ` / ${item.audio_codec}` : ""} · {formatBytes(item.size_bytes)}</p>
-                      </div>
+                  {media.map((item) => {
+                    const range = clipRanges[item.id] ?? {
+                      start: "0",
+                      end: String(Math.min(item.duration_seconds, 30)),
+                    };
+                    return (
+                      <li className="media-card" key={item.id}>
+                        <div className="project-icon" aria-hidden="true">▶</div>
+                        <div className="media-content">
+                          <div className="project-meta">
+                            <h3>{item.original_name}</h3>
+                            <p>{item.width} × {item.height} · {formatDuration(item.duration_seconds)} · {item.video_codec}{item.audio_codec ? ` / ${item.audio_codec}` : ""} · {formatBytes(item.size_bytes)}</p>
+                          </div>
+                          <video
+                            className="preview-player"
+                            controls
+                            preload="metadata"
+                            crossOrigin="anonymous"
+                            src={`${API}/media/${item.id}/file`}
+                            aria-label={`Prévia de ${item.original_name}`}
+                          />
+                          <div className="trim-controls">
+                            <label>
+                              Início (s)
+                              <input
+                                type="number"
+                                min="0"
+                                max={item.duration_seconds}
+                                step="0.1"
+                                value={range.start}
+                                onChange={(event) => setClipRanges((current) => ({
+                                  ...current,
+                                  [item.id]: { ...range, start: event.target.value },
+                                }))}
+                              />
+                            </label>
+                            <label>
+                              Fim (s)
+                              <input
+                                type="number"
+                                min="0"
+                                max={item.duration_seconds}
+                                step="0.1"
+                                value={range.end}
+                                onChange={(event) => setClipRanges((current) => ({
+                                  ...current,
+                                  [item.id]: { ...range, end: event.target.value },
+                                }))}
+                              />
+                            </label>
+                            <button
+                              className="button primary"
+                              type="button"
+                              disabled={renderingId !== null}
+                              onClick={() => void renderClip(item)}
+                            >
+                              {renderingId === item.id ? "Renderizando…" : "Gerar corte MP4"}
+                            </button>
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+
+            <div className="clip-results">
+              <h3>Cortes exportados</h3>
+              {clips.length === 0 ? (
+                <p className="muted">Os cortes gerados neste projeto aparecerão aqui.</p>
+              ) : (
+                <ul className="clip-list">
+                  {clips.map((clip) => (
+                    <li key={clip.id}>
+                      <span>{formatDuration(clip.duration_seconds)} · {formatBytes(clip.size_bytes)}</span>
+                      <a className="button quiet" href={`${API}/clips/${clip.id}/file`} download={clip.file_name}>
+                        Baixar MP4
+                      </a>
                     </li>
                   ))}
                 </ul>
