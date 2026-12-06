@@ -73,6 +73,9 @@ def initialize_database() -> None:
                 start_seconds REAL NOT NULL CHECK(start_seconds >= 0),
                 end_seconds REAL NOT NULL CHECK(end_seconds > start_seconds),
                 aspect_ratio TEXT NOT NULL DEFAULT 'original' CHECK(aspect_ratio IN ('original', '9:16', '16:9', '1:1')),
+                fit_mode TEXT NOT NULL DEFAULT 'fit' CHECK(fit_mode IN ('fit', 'fill')),
+                focal_x REAL NOT NULL DEFAULT 0.5 CHECK(focal_x >= 0 AND focal_x <= 1),
+                focal_y REAL NOT NULL DEFAULT 0.5 CHECK(focal_y >= 0 AND focal_y <= 1),
                 output_path TEXT NOT NULL UNIQUE,
                 size_bytes INTEGER NOT NULL CHECK(size_bytes > 0),
                 created_at TEXT NOT NULL,
@@ -85,6 +88,12 @@ def initialize_database() -> None:
             connection.execute("ALTER TABLE clips ADD COLUMN aspect_ratio TEXT NOT NULL DEFAULT 'original'")
         if "segments_json" not in clip_columns:
             connection.execute("ALTER TABLE clips ADD COLUMN segments_json TEXT")
+        if "fit_mode" not in clip_columns:
+            connection.execute("ALTER TABLE clips ADD COLUMN fit_mode TEXT NOT NULL DEFAULT 'fit'")
+        if "focal_x" not in clip_columns:
+            connection.execute("ALTER TABLE clips ADD COLUMN focal_x REAL NOT NULL DEFAULT 0.5")
+        if "focal_y" not in clip_columns:
+            connection.execute("ALTER TABLE clips ADD COLUMN focal_y REAL NOT NULL DEFAULT 0.5")
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS clip_drafts (
@@ -92,6 +101,9 @@ def initialize_database() -> None:
                 start_seconds REAL NOT NULL CHECK(start_seconds >= 0),
                 end_seconds REAL NOT NULL CHECK(end_seconds > start_seconds),
                 aspect_ratio TEXT NOT NULL DEFAULT 'original' CHECK(aspect_ratio IN ('original', '9:16', '16:9', '1:1')),
+                fit_mode TEXT NOT NULL DEFAULT 'fit' CHECK(fit_mode IN ('fit', 'fill')),
+                focal_x REAL NOT NULL DEFAULT 0.5 CHECK(focal_x >= 0 AND focal_x <= 1),
+                focal_y REAL NOT NULL DEFAULT 0.5 CHECK(focal_y >= 0 AND focal_y <= 1),
                 updated_at TEXT NOT NULL
             )
             """
@@ -99,6 +111,12 @@ def initialize_database() -> None:
         draft_columns = {row["name"] for row in connection.execute("PRAGMA table_info(clip_drafts)")}
         if "aspect_ratio" not in draft_columns:
             connection.execute("ALTER TABLE clip_drafts ADD COLUMN aspect_ratio TEXT NOT NULL DEFAULT 'original'")
+        if "fit_mode" not in draft_columns:
+            connection.execute("ALTER TABLE clip_drafts ADD COLUMN fit_mode TEXT NOT NULL DEFAULT 'fit'")
+        if "focal_x" not in draft_columns:
+            connection.execute("ALTER TABLE clip_drafts ADD COLUMN focal_x REAL NOT NULL DEFAULT 0.5")
+        if "focal_y" not in draft_columns:
+            connection.execute("ALTER TABLE clip_drafts ADD COLUMN focal_y REAL NOT NULL DEFAULT 0.5")
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_clips_project ON clips(project_id, created_at DESC)"
         )
