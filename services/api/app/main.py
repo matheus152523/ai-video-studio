@@ -401,14 +401,15 @@ def cancel_task(task_id: str) -> TaskRead:
         ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Task not found")
-        if row["kind"] != "transcription":
+        if row["kind"] not in ("transcription", "highlight_analysis"):
             raise HTTPException(status_code=409, detail="This task type cannot be cancelled.")
         if row["status"] in ("queued", "running"):
             next_status = "cancelled" if row["status"] == "queued" else "cancel_requested"
+            task_label = "Analysis" if row["kind"] == "highlight_analysis" else "Transcription"
             next_message = (
-                "Transcription cancelled before it started."
+                f"{task_label} cancelled before it started."
                 if next_status == "cancelled"
-                else "Cancellation requested; waiting for the local worker to stop."
+                else f"Cancellation requested; waiting for the local {task_label.lower()} worker to stop."
             )
             connection.execute(
                 """

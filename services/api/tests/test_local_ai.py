@@ -207,3 +207,33 @@ def test_local_highlight_analysis_requires_a_configured_model(tmp_path, monkeypa
         transcription_id = _test_transcript(client)
         response = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights")
         assert response.status_code == 503
+
+
+def test_queued_local_highlight_task_can_be_cancelled(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {"duration_seconds": 30.0, "width": 1280, "height": 720,
+                "video_codec": "h264", "audio_codec": "aac"},
+    )
+    with TestClient(app) as client:
+        transcription_id = _test_transcript(client)
+        task_id = "queued-highlight-cancel"
+        timestamp = "2026-01-01T00:00:00+00:00"
+        with database.connect() as connection:
+            media_id = connection.execute(
+                "SELECT media_id FROM transcriptions WHERE id=?", (transcription_id,)
+            ).fetchone()["media_id"]
+            project_id = connection.execute(
+                "SELECT project_id FROM media WHERE id=?", (media_id,)
+            ).fetchone()["project_id"]
+            connection.execute(
+                """INSERT INTO tasks (id, kind, project_id, media_id, status, progress,
+                   message, error_message, result_id, created_at, updated_at)
+                   VALUES (?, 'highlight_analysis', ?, ?, 'queued', 0, 'Waiting', NULL, NULL, ?, ?)""",
+                (task_id, project_id, media_id, timestamp, timestamp),
+            )
+        response = client.post(f"/api/v1/tasks/{task_id}/cancel")
+        assert response.status_code == 200
+        assert response.json()["status"] == "cancelled"
+        assert "Analysis cancelled" in response.json()["message"]
