@@ -128,3 +128,5 @@ footer { margin-top: 52px; color: var(--color-text-subtle); font-size: 11px; tex
 .batch-list { display: grid; gap: 6px; margin: 12px 0 0; padding: 0; list-style: none; }
 .batch-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--color-surface-raised); color: var(--color-text-muted); font-size: 12px; }
 @media (max-width: 640px) { .batch-panel .section-heading { display: grid; } .batch-actions { width: 100%; } }
+
+.draft-save-status { flex-basis: 100%; color: var(--color-text-subtle); font-size: 11px; }

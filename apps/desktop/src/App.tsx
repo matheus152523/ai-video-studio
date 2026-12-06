@@ -1,4 +1,4 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 
 type HardwareReport = {
@@ -15,6 +15,8 @@ type HardwareReport = {
 };
 
 type QueuedClipRange = { key: string; mediaId: string; start: number; end: number };
+type ClipRange = { start: string; end: string };
+type DraftStatus = "saving" | "saved" | "error";
 
 type Project = {
   id: string;
@@ -149,7 +151,9 @@ export default function App() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [importing, setImporting] = useState(false);
   const [clips, setClips] = useState<Clip[]>([]);
-  const [clipRanges, setClipRanges] = useState<Record<string, { start: string; end: string }>>({});
+  const [clipRanges, setClipRanges] = useState<Record<string, ClipRange>>({});
+  const [draftSaveStatus, setDraftSaveStatus] = useState<Record<string, DraftStatus>>({});
+  const draftTimers = useRef<Record<string, number>>({});
   const [renderingId, setRenderingId] = useState<string | null>(null);
   const [batchRanges, setBatchRanges] = useState<QueuedClipRange[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
@@ -224,7 +228,24 @@ export default function App() {
   const refreshMedia = useCallback(async (projectId: string) => {
     const response = await fetch(`${API}/projects/${projectId}/media`);
     if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível carregar a mídia."));
-    setMedia(await response.json());
+    const loadedMedia: Media[] = await response.json();
+    const drafts = await Promise.all(loadedMedia.map(async (item) => {
+      const draftResponse = await fetch(`${API}/media/${item.id}/edit-draft`);
+      if (!draftResponse.ok) throw new Error(await errorMessage(draftResponse, "Não foi possível carregar o rascunho de edição."));
+      return await draftResponse.json() as { media_id: string; start_seconds: number; end_seconds: number; saved: boolean };
+    }));
+    setMedia(loadedMedia);
+    setClipRanges((current) => ({
+      ...current,
+      ...Object.fromEntries(drafts.map((draft) => [draft.media_id, {
+        start: String(draft.start_seconds),
+        end: String(draft.end_seconds),
+      }])),
+    }));
+    setDraftSaveStatus((current) => ({
+      ...current,
+      ...Object.fromEntries(drafts.map((draft) => [draft.media_id, draft.saved ? "saved" : undefined])),
+    }));
   }, []);
 
   const refreshClips = useCallback(async (projectId: string) => {
@@ -351,6 +372,39 @@ export default function App() {
       setImporting(false);
     }
   }
+
+  function updateClipRange(mediaId: string, range: ClipRange) {
+    setClipRanges((current) => ({ ...current, [mediaId]: range }));
+    setDraftSaveStatus((current) => ({ ...current, [mediaId]: "saving" }));
+    const pending = draftTimers.current[mediaId];
+    if (pending) window.clearTimeout(pending);
+    draftTimers.current[mediaId] = window.setTimeout(async () => {
+      const start = Number(range.start);
+      const end = Number(range.end);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) {
+        setDraftSaveStatus((current) => ({ ...current, [mediaId]: "error" }));
+        delete draftTimers.current[mediaId];
+        return;
+      }
+      try {
+        const response = await fetch(`${API}/media/${mediaId}/edit-draft`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ start_seconds: start, end_seconds: end }),
+        });
+        if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível salvar o rascunho."));
+        setDraftSaveStatus((current) => ({ ...current, [mediaId]: "saved" }));
+      } catch {
+        setDraftSaveStatus((current) => ({ ...current, [mediaId]: "error" }));
+      } finally {
+        delete draftTimers.current[mediaId];
+      }
+    }, 600);
+  }
+
+  useEffect(() => () => {
+    Object.values(draftTimers.current).forEach((timer) => window.clearTimeout(timer));
+  }, []);
 
   function addClipRangeToBatch(item: Media) {
     const range = clipRanges[item.id] ?? { start: "0", end: String(Math.min(item.duration_seconds, 30)) };
@@ -783,10 +837,7 @@ export default function App() {
                                                 <button
                                                   className="button quiet"
                                                   type="button"
-                                                  onClick={() => setClipRanges((current) => ({
-                                                    ...current,
-                                                    [item.id]: { start: String(segment.start), end: String(segment.end) },
-                                                  }))}
+                                                  onClick={() => updateClipRange(item.id, { start: String(segment.start), end: String(segment.end) })}
                                                 >
                                                   Usar intervalo no corte
                                                 </button>
@@ -835,10 +886,7 @@ export default function App() {
                                 max={item.duration_seconds}
                                 step="0.1"
                                 value={range.start}
-                                onChange={(event) => setClipRanges((current) => ({
-                                  ...current,
-                                  [item.id]: { ...range, start: event.target.value },
-                                }))}
+                                onChange={(event) => updateClipRange(item.id, { ...range, start: event.target.value })}
                               />
                             </label>
                             <label>
@@ -849,10 +897,7 @@ export default function App() {
                                 max={item.duration_seconds}
                                 step="0.1"
                                 value={range.end}
-                                onChange={(event) => setClipRanges((current) => ({
-                                  ...current,
-                                  [item.id]: { ...range, end: event.target.value },
-                                }))}
+                                onChange={(event) => updateClipRange(item.id, { ...range, end: event.target.value })}
                               />
                             </label>
                             <button
@@ -871,6 +916,9 @@ export default function App() {
                             >
                               {renderingId === item.id ? "Renderizando…" : "Gerar corte MP4"}
                             </button>
+                            {draftSaveStatus[item.id] && <span className="draft-save-status" role="status">
+                              {draftSaveStatus[item.id] === "saving" ? "Salvando rascunho…" : draftSaveStatus[item.id] === "saved" ? "Rascunho salvo" : "Não foi possível salvar o rascunho"}
+                            </span>}
                           </div>
                         </div>
                       </li>

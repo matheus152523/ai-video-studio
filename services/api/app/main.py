@@ -22,6 +22,8 @@ from .media import MAX_UPLOAD_BYTES, render_clip, save_upload
 from .transcription import run_transcription_task, setup_error as transcription_setup_error
 from .schemas import (
     ClipCreate,
+    ClipDraftRead,
+    ClipDraftUpdate,
     ClipRead,
     HealthRead,
     HardwareRead,
@@ -699,6 +701,68 @@ def list_project_clips(project_id: str) -> list[ClipRead]:
         )
         for row in rows
     ]
+
+
+@app.get("/api/v1/media/{media_id}/edit-draft", response_model=ClipDraftRead)
+def get_clip_edit_draft(media_id: str) -> ClipDraftRead:
+    with connect() as connection:
+        media = connection.execute(
+            "SELECT duration_seconds FROM media WHERE id = ?", (media_id,)
+        ).fetchone()
+        if not media:
+            raise HTTPException(status_code=404, detail="Media not found.")
+        draft = connection.execute(
+            "SELECT start_seconds, end_seconds, updated_at FROM clip_drafts WHERE media_id = ?",
+            (media_id,),
+        ).fetchone()
+    if draft:
+        return ClipDraftRead(
+            media_id=media_id,
+            start_seconds=draft["start_seconds"],
+            end_seconds=draft["end_seconds"],
+            saved=True,
+            updated_at=draft["updated_at"],
+        )
+    return ClipDraftRead(
+        media_id=media_id,
+        start_seconds=0,
+        end_seconds=min(float(media["duration_seconds"]), 30),
+        saved=False,
+        updated_at=None,
+    )
+
+
+@app.put("/api/v1/media/{media_id}/edit-draft", response_model=ClipDraftRead)
+def save_clip_edit_draft(media_id: str, payload: ClipDraftUpdate) -> ClipDraftRead:
+    with connect() as connection:
+        media = connection.execute(
+            "SELECT duration_seconds FROM media WHERE id = ?", (media_id,)
+        ).fetchone()
+        if not media:
+            raise HTTPException(status_code=404, detail="Media not found.")
+        if payload.end_seconds <= payload.start_seconds:
+            raise HTTPException(status_code=422, detail="Edit end must be greater than its start.")
+        if payload.end_seconds > media["duration_seconds"]:
+            raise HTTPException(status_code=422, detail="Edit end must not exceed the source duration.")
+        updated_at = now_iso()
+        connection.execute(
+            """
+            INSERT INTO clip_drafts (media_id, start_seconds, end_seconds, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(media_id) DO UPDATE SET
+                start_seconds = excluded.start_seconds,
+                end_seconds = excluded.end_seconds,
+                updated_at = excluded.updated_at
+            """,
+            (media_id, payload.start_seconds, payload.end_seconds, updated_at),
+        )
+    return ClipDraftRead(
+        media_id=media_id,
+        start_seconds=payload.start_seconds,
+        end_seconds=payload.end_seconds,
+        saved=True,
+        updated_at=updated_at,
+    )
 
 
 @app.post(

@@ -141,3 +141,16 @@ class TranscriptSearchHit(BaseModel):
     start_seconds: float
     end_seconds: float
     text: str
+
+
+class ClipDraftUpdate(BaseModel):
+    start_seconds: float = Field(ge=0)
+    end_seconds: float = Field(gt=0)
+
+
+class ClipDraftRead(BaseModel):
+    media_id: str
+    start_seconds: float
+    end_seconds: float
+    saved: bool
+    updated_at: str | None
