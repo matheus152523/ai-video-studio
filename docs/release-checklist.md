@@ -27,4 +27,4 @@ Este checklist registra itens que precisam estar resolvidos antes de publicar um
 
 ## Estado atual
 
-O repositório ainda não é pronto para release binário: não há empacotamento desktop integrado, suporte de plataforma validado, licença confirmada ou inventário/SBOM. A política inicial está em [SECURITY.md](../SECURITY.md), mas o canal privado de reporte e o processo de resposta ainda precisam ser confirmados. A exportação MP4 depende do FFmpeg instalado no sistema. A transcrição requer modelos locais externos e ainda não foi medida com um modelo real no CI.
+A shell Tauri e o sidecar local da API estão integrados; o CI compila Linux sem gerar instalador. O repositório ainda não está pronto para release binário: faltam validação do instalador Linux, builds/testes de Windows e macOS, licença confirmada e inventário/SBOM. A política inicial está em [SECURITY.md](../SECURITY.md), mas o canal privado de reporte e o processo de resposta ainda precisam ser confirmados. A exportação MP4 depende do FFmpeg instalado no sistema. A transcrição requer modelos locais externos e ainda não foi medida com um modelo real no CI.
