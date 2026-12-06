@@ -1158,7 +1158,12 @@ def preview_clip(clip_id: str) -> FileResponse:
     path = Path(row["output_path"])
     if not path.is_file():
         raise HTTPException(status_code=410, detail="The rendered clip file is missing.")
-    return FileResponse(path, media_type="video/mp4", content_disposition_type="inline")
+    return FileResponse(
+        path,
+        media_type="video/mp4",
+        filename=path.name,
+        content_disposition_type="inline",
+    )
 
 
 @app.get("/api/v1/clips/{clip_id}/file")
