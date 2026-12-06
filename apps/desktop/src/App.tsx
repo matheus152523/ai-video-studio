@@ -789,13 +789,10 @@ export default function App() {
                                                     <button
                                                       className="button quiet"
                                                       type="button"
-                                                      onClick={() => setClipRanges((current) => ({
-                                                        ...current,
-                                                        [item.id]: {
-                                                          start: String(suggestion.start),
-                                                          end: String(suggestion.end),
-                                                        },
-                                                      }))}
+                                                      onClick={() => updateClipRange(item.id, {
+                                                        start: String(suggestion.start),
+                                                        end: String(suggestion.end),
+                                                      })}
                                                     >
                                                       Usar intervalo no corte
                                                     </button>
