@@ -298,6 +298,56 @@ def test_transcription_requires_a_configured_local_model(tmp_path, monkeypatch):
         assert connection.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 0
 
 
+def test_queued_transcription_can_be_cancelled_without_starting(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 2.0,
+            "width": 160,
+            "height": 90,
+            "video_codec": "h264",
+            "audio_codec": "aac",
+        },
+    )
+
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Cancel test"}).json()
+        imported = client.post(
+            f"/api/v1/projects/{project['id']}/media",
+            files={"file": ("source.mp4", b"local test bytes", "video/mp4")},
+        )
+        media = imported.json()
+        task_id = str(uuid4())
+        timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with database.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO tasks (
+                    id, kind, project_id, media_id, status, progress, message,
+                    created_at, updated_at
+                ) VALUES (?, 'transcription', ?, ?, 'queued', 0, 'Waiting', ?, ?)
+                """,
+                (task_id, project["id"], media["id"], timestamp, timestamp),
+            )
+
+        cancelled = client.post(f"/api/v1/tasks/{task_id}/cancel")
+        assert cancelled.status_code == 200
+        assert cancelled.json()["status"] == "cancelled"
+
+        from app.transcription import run_transcription_task
+
+        run_transcription_task(task_id)
+        with database.connect() as connection:
+            transcript_count = connection.execute(
+                "SELECT COUNT(*) FROM transcriptions"
+            ).fetchone()[0]
+        assert transcript_count == 0
+
+
 def test_restart_marks_unfinished_transcription_as_failed(tmp_path, monkeypatch):
     from datetime import datetime, timezone
     from uuid import uuid4
