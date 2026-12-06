@@ -235,3 +235,84 @@ def test_local_transcription_task_and_saved_transcript(tmp_path, monkeypatch):
         fetched = client.get(f"/api/v1/transcriptions/{task['result_id']}")
         assert fetched.status_code == 200
         assert fetched.json()["model_name"] == "test-local-model"
+
+
+def test_transcription_requires_a_configured_local_model(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 2.0,
+            "width": 160,
+            "height": 90,
+            "video_codec": "h264",
+            "audio_codec": "aac",
+        },
+    )
+    monkeypatch.setattr(
+        "app.main.transcription_setup_error",
+        lambda: "Set AI_VIDEO_STUDIO_WHISPER_MODEL to a local model directory.",
+    )
+
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Offline model"}).json()
+        imported = client.post(
+            f"/api/v1/projects/{project['id']}/media",
+            files={"file": ("source.mp4", b"local test bytes", "video/mp4")},
+        )
+        media = imported.json()
+        response = client.post(
+            f"/api/v1/projects/{project['id']}/media/{media['id']}/transcriptions"
+        )
+        assert response.status_code == 503
+        assert "AI_VIDEO_STUDIO_WHISPER_MODEL" in response.json()["detail"]
+
+    with database.connect() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM tasks").fetchone()[0] == 0
+
+
+def test_restart_marks_unfinished_transcription_as_failed(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    database.initialize_database()
+    project_id = str(uuid4())
+    media_id = str(uuid4())
+    task_id = str(uuid4())
+    timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    with database.connect() as connection:
+        connection.execute(
+            "INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+            (project_id, "Restart", timestamp, timestamp),
+        )
+        connection.execute(
+            """
+            INSERT INTO media (
+                id, project_id, original_name, stored_path, size_bytes, sha256,
+                duration_seconds, width, height, video_codec, audio_codec, imported_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                media_id, project_id, "source.mp4", str(tmp_path / "source.mp4"),
+                10, "0" * 64, 2.0, 160, 90, "h264", "aac", timestamp,
+            ),
+        )
+        connection.execute(
+            """
+            INSERT INTO tasks (
+                id, kind, project_id, media_id, status, progress, message,
+                created_at, updated_at
+            ) VALUES (?, 'transcription', ?, ?, 'running', 20, 'Working', ?, ?)
+            """,
+            (task_id, project_id, media_id, timestamp, timestamp),
+        )
+
+    database.initialize_database()
+    with database.connect() as connection:
+        task = connection.execute(
+            "SELECT status, error_message FROM tasks WHERE id = ?", (task_id,)
+        ).fetchone()
+    assert task["status"] == "failed"
+    assert "restart" in task["error_message"].lower()
