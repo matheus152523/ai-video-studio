@@ -1226,7 +1226,7 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
                 """,
                 (
                     clip_id, project_id, media_id, clip_start, clip_end,
-                    payload.aspect_ratio, str(output_path), size_bytes, created_at, segments_json,
+                    payload.aspect_ratio, payload.fit_mode, payload.focal_x, payload.focal_y, str(output_path), size_bytes, created_at, segments_json,
                 ),
             )
     except Exception:
@@ -1240,6 +1240,9 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
         end_seconds=clip_end,
         duration_seconds=total_duration,
         aspect_ratio=payload.aspect_ratio,
+        fit_mode=payload.fit_mode,
+        focal_x=payload.focal_x,
+        focal_y=payload.focal_y,
         file_name=output_path.name,
         size_bytes=size_bytes,
         created_at=created_at,
@@ -1547,18 +1550,20 @@ def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
                 connection.execute(
                     """INSERT INTO clips (
                         id, project_id, media_id, start_seconds, end_seconds, aspect_ratio,
-                        output_path, size_bytes, created_at, segments_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        fit_mode, focal_x, focal_y, output_path, size_bytes, created_at, segments_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (clip_ids[item["id"]], project_id, media_ids[item["media_id"]],
                      item["start_seconds"], item["end_seconds"], item["aspect_ratio"],
+                     item.get("fit_mode", "fit"), item.get("focal_x", 0.5), item.get("focal_y", 0.5),
                      str(clip_targets[item["id"]]), item["size_bytes"], item.get("created_at", now), segments),
                 )
             for item in drafts:
                 connection.execute(
-                    """INSERT INTO clip_drafts (media_id, start_seconds, end_seconds, aspect_ratio, updated_at)
-                    VALUES (?, ?, ?, ?, ?)""",
+                    """INSERT INTO clip_drafts (media_id, start_seconds, end_seconds, aspect_ratio, fit_mode, focal_x, focal_y, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                     (media_ids[item["media_id"]], item["start_seconds"], item["end_seconds"],
-                     item.get("aspect_ratio", "original"), item.get("fit_mode", "fit"),\n                     item.get("focal_x", 0.5), item.get("focal_y", 0.5), item.get("updated_at", now)),
+                     item.get("aspect_ratio", "original"), item.get("fit_mode", "fit"),
+                     item.get("focal_x", 0.5), item.get("focal_y", 0.5), item.get("updated_at", now)),
                 )
         return restored
     except HTTPException:
@@ -1598,7 +1603,7 @@ def backup_project(project_id: str) -> FileResponse:
         ).fetchall()
         clip_rows = connection.execute(
             """
-            SELECT id, media_id, start_seconds, end_seconds, aspect_ratio,
+            SELECT id, media_id, start_seconds, end_seconds, aspect_ratio, fit_mode, focal_x, focal_y,
                    size_bytes, created_at, segments_json, output_path
             FROM clips WHERE project_id = ? ORDER BY created_at
             """,
