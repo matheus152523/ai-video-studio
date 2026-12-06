@@ -8,7 +8,7 @@ Plataforma open source e local-first para transformar vídeos autorizados em cor
 - Fase 2 — design: [identidade e fluxos](docs/design/phase-2.md); [tokens visuais](apps/desktop/src/styles/tokens.css).
 - Fase 3 — fundação: API local de projetos com SQLite e biblioteca React.
 - Fase 4 — mídia: importação local, pré-visualização, corte manual e exportação MP4.
-- Fase 5 — transcrição: faster-whisper local opcional, timestamps de segmentos e palavras.
+- Fase 5 — transcrição: faster-whisper local opcional, timestamps de segmentos e palavras, cancelamento cooperativo.
 - Fase 6 — revisão: edição do texto por segmento, preenchimento do intervalo de corte a partir dos timestamps e exportação de legendas SRT/VTT.
 - Análise local experimental: destaca até cinco segmentos por sinais textuais explicáveis. Não é classificação de viralidade nem modelo de IA; a pessoa revisa cada sugestão.
 
@@ -36,7 +36,9 @@ Abra o endereço local informado pelo Vite. A API também expõe OpenAPI em `htt
 
 Importa MP4, MKV, MOV, WebM, M4V e AVI, até 5 GiB por arquivo. No projeto, pré-visualize a fonte, transcreva quando um modelo local estiver configurado e gere cortes de até cinco minutos. Exportação de vídeo é local e não destrói a fonte. Tarefas locais em execução não podem ser retomadas após reiniciar o serviço.
 
-Verificações automatizadas: `python -m pytest` em `services/api` e `npm run build` em `apps/desktop`. O workflow [Quality](.github/workflows/quality.yml) executa ambos, incluindo renderização com vídeo sintético, tarefa de transcrição, edição de segmento e exportação SRT/VTT.
+Verificações automatizadas: `python -m pytest` em `services/api` e `npm run build` em `apps/desktop`. O workflow [Quality](.github/workflows/quality.yml) executa ambos, incluindo renderização com vídeo sintético, edição/exportação de legendas e cancelamento de tarefa.
+
+Guias: [contribuição](CONTRIBUTING.md), [segurança](SECURITY.md), [requisitos para integrações oficiais](docs/integrations/README.md) e [checklist de release](docs/release-checklist.md).
 
 ### Transcrição local opcional
 
