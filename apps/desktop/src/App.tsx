@@ -30,6 +30,7 @@ type Project = {
   created_at: string;
   updated_at: string;
   is_favorite: boolean;
+  is_archived: boolean;
   tags: string[];
 };;
 
@@ -163,6 +164,7 @@ function suggestHighlights(segments: Transcript["segments"]): HighlightSuggestio
 
 export default function App() {
   const [projects, setProjects] = useState<Project[]>([]);
+  const [showArchivedProjects, setShowArchivedProjects] = useState(false);
   const [restoreFile, setRestoreFile] = useState<File | null>(null);
   const [restoringBackup, setRestoringBackup] = useState(false);
   const [restoreMessage, setRestoreMessage] = useState("");
@@ -462,7 +464,7 @@ export default function App() {
     }
   }
 
-  async function updateProjectOrganization(project: Project, patch: { is_favorite?: boolean; tags?: string[] }) {
+  async function updateProjectOrganization(project: Project, patch: { is_favorite?: boolean; is_archived?: boolean; tags?: string[] }) {
     try {
       const response = await fetch(`${API}/projects/${project.id}`, {
         method: "PATCH",
@@ -957,6 +959,7 @@ export default function App() {
               <p className="eyebrow">BIBLIOTECA LOCAL</p>
               <h2 id="project-list-title">Projetos recentes</h2>
             </div>
+            <label><input type="checkbox" checked={showArchivedProjects} onChange={(event) => setShowArchivedProjects(event.target.checked)} /> Mostrar arquivados</label>
             <button className="button quiet" type="button" onClick={() => void refresh()}>Atualizar</button>
           </div>
 
@@ -973,25 +976,26 @@ export default function App() {
           </form>
           {connection === "checking" && projects.length === 0 ? (
             <div className="empty-state" role="status"><p>Carregando projetos locais…</p></div>
-          ) : projects.length === 0 ? (
+          ) : projects.filter((project) => showArchivedProjects || !project.is_archived).length === 0 ? (
             <div className="empty-state">
               <div className="empty-icon" aria-hidden="true">＋</div>
-              <h3>Nenhum projeto por enquanto</h3>
-              <p>Crie um projeto acima. A biblioteca mostra somente os dados salvos neste dispositivo.</p>
+              <h3>{projects.length > 0 ? "Nenhum projeto ativo na biblioteca" : "Nenhum projeto por enquanto"}</h3>
+              <p>{projects.length > 0 ? "Ative Mostrar arquivados para restaurar um projeto à biblioteca." : "Crie um projeto acima. A biblioteca mostra somente os dados salvos neste dispositivo."}</p>
             </div>
           ) : (
             <ul className="project-list">
-              {projects.map((project) => (
+              {projects.filter((project) => showArchivedProjects || !project.is_archived).map((project) => (
                 <li className={`project-card ${activeProject?.id === project.id ? "selected" : ""}`} key={project.id}>
                   <div className="project-icon" aria-hidden="true">▶</div>
                   <div className="project-meta">
                     <h3>{project.name}</h3>
-                    <p>Projeto local · atualizado {new Date(project.updated_at).toLocaleString()}</p>
+                    <p>Projeto local · atualizado {new Date(project.updated_at).toLocaleString()}{project.is_archived ? " · Arquivado" : ""}</p>
                     {project.tags.length > 0 && <p className="project-tags">{project.tags.map((tag) => <span key={tag}>{tag}</span>)}</p>}
                   </div>
                   <div className="project-actions">
                     <button className="button quiet" type="button" onClick={() => void updateProjectOrganization(project, { is_favorite: !project.is_favorite })} aria-label={project.is_favorite ? "Remover dos favoritos" : "Adicionar aos favoritos"}>{project.is_favorite ? "★ Favorito" : "☆ Favoritar"}</button>
                     <button className="button quiet" type="button" onClick={() => editProjectTags(project)}>Tags</button>
+                    <button className="button quiet" type="button" onClick={() => void updateProjectOrganization(project, { is_archived: !project.is_archived })}>{project.is_archived ? "Desarquivar" : "Arquivar"}</button>
                     <button className="button quiet" type="button" onClick={() => void openProject(project)}>Abrir</button>
                     <a className="button quiet" href={`${API}/projects/${project.id}/backup`}>Backup ZIP</a>
                     <button className="button quiet" type="button" onClick={() => void renameProject(project)}>Renomear</button>
