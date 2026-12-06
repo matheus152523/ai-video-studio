@@ -5,6 +5,7 @@ Mudanças relevantes do AI Video Studio.
 ## Ainda sem versão publicada — estado atual em desenvolvimento
 
 ### Adicionado
+- Prévia do enquadramento antes do render e reordenação de intervalos na fila de montagens.
 - Reenquadramento manual de cortes e montagens: Ajustar ou Preencher com ponto focal salvo no rascunho e incluído nos backups. Sem rastreamento automático.
 - Busca semântica local opcional com embeddings Ollama em tarefa cancelável, cache por texto/digest e navegação ao timestamp correspondente.
 - Backup e restauração local de projetos por ZIP, incluindo mídia original, exports, transcrições e rascunhos, com validação de checksums, entradas e caminhos.
