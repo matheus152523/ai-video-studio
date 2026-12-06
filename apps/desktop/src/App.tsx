@@ -18,7 +18,7 @@ type ClipAspectRatio = "original" | "9:16" | "16:9" | "1:1";
 type ClipFitMode = "fit" | "fill";
 type ClipFraming = { fitMode: ClipFitMode; focalX: number; focalY: number };
 const DEFAULT_FRAMING: ClipFraming = { fitMode: "fit", focalX: 0.5, focalY: 0.5 };
-type QueuedClipRange = { key: string; mediaId: string; start: number; end: number; aspectRatio: ClipAspectRatio; framing: ClipFraming };
+type QueuedClipRange = { key: string; mediaId: string; start: number; end: number; aspectRatio: ClipAspectRatio; framing: ClipFraming; burnCaptions: boolean };
 type ClipRange = { start: string; end: string };
 type DraftStatus = "saving" | "saved" | "error";
 
@@ -187,6 +187,7 @@ export default function App() {
   const [clipRanges, setClipRanges] = useState<Record<string, ClipRange>>({});
   const [clipAspects, setClipAspects] = useState<Record<string, ClipAspectRatio>>({});
   const [clipFraming, setClipFraming] = useState<Record<string, ClipFraming>>({});
+  const [clipBurnCaptions, setClipBurnCaptions] = useState<Record<string, boolean>>({});
   const [draftSaveStatus, setDraftSaveStatus] = useState<Record<string, DraftStatus | undefined>>({});
   const draftTimers = useRef<Record<string, number>>({});
   const videoPlayers = useRef<Record<string, HTMLVideoElement | null>>({});
@@ -573,7 +574,7 @@ export default function App() {
       setApiError("Informe um intervalo válido dentro da duração do vídeo.");
       return;
     }
-    setBatchRanges((current) => [...current, { key: crypto.randomUUID(), mediaId: item.id, start, end, aspectRatio: clipAspects[item.id] ?? "original", framing: clipFraming[item.id] ?? DEFAULT_FRAMING }]);
+    setBatchRanges((current) => [...current, { key: crypto.randomUUID(), mediaId: item.id, start, end, aspectRatio: clipAspects[item.id] ?? "original", framing: clipFraming[item.id] ?? DEFAULT_FRAMING, burnCaptions: clipBurnCaptions[item.id] ?? false }]);
     setApiError("");
   }
 
@@ -581,7 +582,7 @@ export default function App() {
     if (!activeProject || batchBusy || batchRanges.length < 2) return;
     const queue = [...batchRanges];
     if (new Set(queue.map((entry) => entry.mediaId)).size !== 1 ||
-        queue.some((entry) => entry.aspectRatio !== queue[0].aspectRatio || entry.framing.fitMode !== queue[0].framing.fitMode || entry.framing.focalX !== queue[0].framing.focalX || entry.framing.focalY !== queue[0].framing.focalY)) {
+        queue.some((entry) => entry.aspectRatio !== queue[0].aspectRatio || entry.framing.fitMode !== queue[0].framing.fitMode || entry.framing.focalX !== queue[0].framing.focalX || entry.framing.focalY !== queue[0].framing.focalY || entry.burnCaptions !== queue[0].burnCaptions)) {
       setApiError("Para combinar, use intervalos do mesmo vídeo e do mesmo formato de saída.");
       return;
     }
@@ -601,6 +602,7 @@ export default function App() {
           fit_mode: queue[0].framing.fitMode,
           focal_x: queue[0].framing.focalX,
           focal_y: queue[0].framing.focalY,
+          burn_captions: queue[0].burnCaptions,
         }),
       });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível combinar os intervalos."));
@@ -672,7 +674,7 @@ export default function App() {
       const response = await fetch(`${API}/projects/${activeProject.id}/media/${item.id}/clips`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ start_seconds: start, end_seconds: end, aspect_ratio: clipAspects[item.id] ?? "original", fit_mode: (clipFraming[item.id] ?? DEFAULT_FRAMING).fitMode, focal_x: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalX, focal_y: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalY }),
+        body: JSON.stringify({ start_seconds: start, end_seconds: end, aspect_ratio: clipAspects[item.id] ?? "original", fit_mode: (clipFraming[item.id] ?? DEFAULT_FRAMING).fitMode, focal_x: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalX, focal_y: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalY, burn_captions: clipBurnCaptions[item.id] ?? false }),
       });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível renderizar o corte."));
       await refreshClips(activeProject.id);
@@ -1318,6 +1320,12 @@ export default function App() {
                               <input type="range" min="0" max="1" step="0.01" value={(clipFraming[item.id] ?? DEFAULT_FRAMING).focalY}
                                 disabled={(clipFraming[item.id] ?? DEFAULT_FRAMING).fitMode !== "fill" || (clipAspects[item.id] ?? "original") === "original"}
                                 onChange={(event) => updateClipFraming(item.id, { focalY: Number(event.target.value) })} />
+                            </label>
+                            <label className="caption-export-toggle">
+                              <input type="checkbox" checked={clipBurnCaptions[item.id] ?? false}
+                                onChange={(event) => setClipBurnCaptions((current) => ({ ...current, [item.id]: event.target.checked }))} />
+                              Queimar legendas no MP4
+                              <span>Usa a transcrição local salva, com texto branco e contorno escuro.</span>
                             </label>
                             <label>
                               Início (s)
