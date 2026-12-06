@@ -1146,6 +1146,8 @@ def create_ass_caption_file(
             if highlight_words and isinstance(segment.get("words"), list):
                 karaoke_words: list[str] = []
                 for word in segment["words"]:
+                    if not isinstance(word, dict):
+                        continue
                     word_text = " ".join(str(word.get("text", "")).split())
                     if not word_text:
                         continue
