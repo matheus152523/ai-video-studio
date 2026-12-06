@@ -14,7 +14,7 @@ Mudanças relevantes do AI Video Studio.
 - Builds CI dos instaladores Debian, MSI e DMG, com verificação de pacote.
 - Análise contextual opcional de transcrições com Ollama local, tarefas canceláveis e cache reutilizável sem o modelo ativo.
 - Exportação SRT/VTT alinhada ao intervalo e ao tempo de cada corte.
-- Montagem de até 30 intervalos de um mesmo vídeo em um MP4, preservando a ordem escolhida e rebaseando as legendas.
+- Seleção de trechos de transcrição/sugestões para a fila e montagem de até 30 intervalos de um mesmo vídeo em MP4, preservando a ordem e rebaseando as legendas.
 
 ### Limitações conhecidas
 - Formatos diferentes do original usam ajuste central proporcional com barras pretas; não há rastreamento de rosto nem reposicionamento inteligente.

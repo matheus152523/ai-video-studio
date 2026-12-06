@@ -441,10 +441,10 @@ export default function App() {
     Object.values(draftTimers.current).forEach((timer) => window.clearTimeout(timer));
   }, []);
 
-  function addClipRangeToBatch(item: Media) {
+  function addClipRangeToBatch(item: Media, override?: { start: number; end: number }) {
     const range = clipRanges[item.id] ?? { start: "0", end: String(Math.min(item.duration_seconds, 30)) };
-    const start = Number(range.start);
-    const end = Number(range.end);
+    const start = override?.start ?? Number(range.start);
+    const end = override?.end ?? Number(range.end);
     if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end > item.duration_seconds) {
       setApiError("Informe um intervalo válido dentro da duração do vídeo.");
       return;
@@ -952,6 +952,13 @@ export default function App() {
                                                     >
                                                       Conferir trecho no editor
                                                     </button>
+                                                    <button
+                                                      className="button quiet"
+                                                      type="button"
+                                                      onClick={() => addClipRangeToBatch(item, { start: suggestion.start_seconds, end: suggestion.end_seconds })}
+                                                    >
+                                                      Adicionar à sequência
+                                                    </button>
                                                   </div>
                                                 </li>
                                               ))}
@@ -982,6 +989,13 @@ export default function App() {
                                                       onClick={() => selectClipRange(item.id, suggestion.start, suggestion.end)}
                                                     >
                                                       Usar intervalo no corte
+                                                    </button>
+                                                    <button
+                                                      className="button quiet"
+                                                      type="button"
+                                                      onClick={() => addClipRangeToBatch(item, { start: suggestion.start, end: suggestion.end })}
+                                                    >
+                                                      Adicionar à sequência
                                                     </button>
                                                   </div>
                                                 </li>
@@ -1024,6 +1038,13 @@ export default function App() {
                                                   onClick={() => selectClipRange(item.id, segment.start, segment.end)}
                                                 >
                                                   Usar intervalo no corte
+                                                </button>
+                                                <button
+                                                  className="button quiet"
+                                                  type="button"
+                                                  onClick={() => addClipRangeToBatch(item, { start: segment.start, end: segment.end })}
+                                                >
+                                                  Adicionar à sequência
                                                 </button>
                                               </div>
                                             </div>
