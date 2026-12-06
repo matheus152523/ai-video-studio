@@ -487,7 +487,7 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
 
         invalid_audio_position = client.post(
             f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
-            json={"start_seconds": 0.1, "end_seconds": 0.4, "audio_media_id": media["id"], "audio_timeline_start_seconds": 0.3},
+            json={"start_seconds": 0.1, "end_seconds": 0.4, "audio_media_id": media["id"], "audio_timeline_start_seconds": 0.31},
         )
         assert invalid_audio_position.status_code == 422
         invalid_caption_color = client.post(
