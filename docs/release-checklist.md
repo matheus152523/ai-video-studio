@@ -21,7 +21,7 @@ O workflow SBOM resolve dependências Python, Node e Rust e exige mais de um com
 
 ## Verificação
 
-- [ ] Passar workflow [Quality](../.github/workflows/quality.yml) em cada plataforma alvo.
+- [x] Passar workflow [Quality](../.github/workflows/quality.yml) em cada plataforma alvo no CI. Run 173 validou API, desktop, Debian, DMG e MSI; inclui corte vertical com ponto focal no modo Preencher.
 - [ ] Testar importação, renderização, interrupção e recuperação com mídia sintética e casos autorizados.
 - [ ] Executar transcrição real com modelos locais identificados e registrar requisitos medidos de RAM/tempo.
 - [ ] Validar diagnóstico de hardware em máquinas reais, incluindo GPU não NVIDIA, disponibilidade de CUDA e armazenamento restrito; o relatório atual é informativo e não ajusta paralelismo ou uso de GPU.
