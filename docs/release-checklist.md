@@ -5,7 +5,7 @@ Este checklist registra itens que precisam estar resolvidos antes de publicar um
 ## Produto
 
 - [ ] Confirmar nome do produto com a comunidade e revisar disponibilidade de marca/domínio.
-- [ ] Escolher e confirmar a licença do repositório antes de adicionar o arquivo `LICENSE`.
+- [x] Escolher a licença AGPL-3.0-or-later e adicionar seu texto ao repositório; revisar o inventário transitivo do SBOM antes de cada release.
 - [ ] Definir plataformas e versões suportadas com base em builds e testes reais.
 - [ ] Documentar instalação, diretório de dados, backup, exclusão e recuperação.
 - [ ] Revisar acessibilidade, teclado, telas estreitas e estados de erro no runtime empacotado.
@@ -30,4 +30,4 @@ O workflow SBOM resolve dependências Python, Node e Rust e exige mais de um com
 
 ## Estado atual
 
-A shell Tauri e o sidecar local da API estão integrados. A CI Quality constrói e instala/remove o pacote Debian e constrói/verifica/monta o MSI Windows e o DMG macOS; também valida o runtime de transcrição empacotado e a API local em cada sistema. Isso valida os artefatos, não uma execução GUI instalada. O repositório ainda não está pronto para release binário: falta licença confirmada e revisão do SBOM. A política inicial está em [SECURITY.md](../SECURITY.md), mas o canal privado de reporte e o processo de resposta ainda precisam ser confirmados. A exportação MP4 depende do FFmpeg instalado no sistema. A transcrição requer modelos locais externos e ainda não foi medida com um modelo real no CI.
+A shell Tauri e o sidecar local da API estão integrados. A CI Quality constrói e instala/remove o pacote Debian e constrói/verifica/monta o MSI Windows e o DMG macOS; também valida o runtime de transcrição empacotado e a API local em cada sistema. Isso valida os artefatos, não uma execução GUI instalada. O repositório ainda não está pronto para release binário: a licença AGPL-3.0-or-later está registrada; a revisão humana de cada SBOM de release continua pendente. A política inicial está em [SECURITY.md](../SECURITY.md), mas o canal privado de reporte e o processo de resposta ainda precisam ser confirmados. A exportação MP4 depende do FFmpeg instalado no sistema. A transcrição requer modelos locais externos e ainda não foi medida com um modelo real no CI.

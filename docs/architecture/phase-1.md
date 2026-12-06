@@ -110,7 +110,7 @@ Não incluir vídeos de usuários, pesos de modelos grandes ou credenciais no Gi
 
 ## 7. Dependências externas e licenças
 
-A recomendação inicial é **AGPL-3.0-or-later** para o código do projeto, sujeita a revisão jurídica e confirmação antes de publicar `LICENSE`. Ela combina com a meta de que modificações disponibilizadas como serviço permaneçam compartilhadas. Cada dependência terá inventário com versão, licença, origem e distribuição (incluída, baixada ou opcional).
+A licença escolhida para o código original do projeto é **AGPL-3.0-or-later**. Ela atende ao objetivo de compartilhar modificações distribuídas e também código modificado oferecido como serviço de rede. A licença completa está em `LICENSE`. A compatibilidade foi revisada preliminarmente para as dependências diretas atualmente declaradas; a revisão do SBOM transitivo continua obrigatória antes de cada release.
 
 Licenças a confirmar nas versões realmente selecionadas:
 
@@ -121,7 +121,7 @@ Licenças a confirmar nas versões realmente selecionadas:
 - Cada modelo/peso tem licença própria. Não presumir que pesos disponíveis são open source. Não empacotar modelo até registrar licença, origem, tamanho e restrições de uso.
 - Drivers, codecs, fontes e recursos visuais também precisam de inventário.
 
-Antes de qualquer release, gerar SBOM/inventário e revisar compatibilidade do conjunto distribuído com AGPL-3.0. Dependências incompatíveis ou com termos incertos ficam opcionais ou são substituídas.
+A decisão não cobre componentes baixados ou instalados separadamente. FFmpeg/ffprobe não são empacotados; suas compilações e codecs permanecem sob revisão própria. faster-whisper e CTranslate2 são MIT; React/FastAPI são MIT; Tauri oferece MIT/Apache-2.0; a Apache-2.0 é compatível com licenças GNU v3, mantendo seus avisos. PyInstaller é GPL-2.0-or-later com exceção específica para o bootloader; o SBOM e o modo de distribuição do sidecar precisam continuar sob revisão. Pesos de modelos têm termos independentes. O SBOM CycloneDX gerado no CI é uma evidência de inventário, não uma aprovação automática de todas as licenças transitivas.
 
 ## 8. Requisitos de hardware iniciais
 

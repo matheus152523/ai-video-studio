@@ -74,3 +74,8 @@ O CI compila a shell e o sidecar em Linux sem gerar instalador. Builds e instala
 - Projetos e edições são preservados em armazenamento local.
 
 O repositório está em desenvolvimento; capacidades ainda não implementadas são descritas como planejadas, não como disponíveis.
+
+
+## Licença
+
+O código original deste projeto está licenciado sob GNU AGPL-3.0-or-later; consulte [LICENSE](LICENSE). Dependências, FFmpeg e pesos de modelos podem ter licenças próprias. Consulte o [checklist de release](docs/release-checklist.md) e revise o SBOM antes de redistribuir binários.
