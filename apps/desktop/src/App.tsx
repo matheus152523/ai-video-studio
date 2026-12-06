@@ -999,13 +999,30 @@ export default function App() {
               <div><h3 id="batch-title">Fila de exportação</h3><p className="muted">{batchBusy ? `Exportando ${batchProgress} de ${batchTotal}…` : `${batchRanges.length} intervalo(s) na fila · combine de 2 a 30 intervalos do mesmo vídeo/formato, até 5 minutos.`}</p></div>
               <div className="batch-actions">
                 <button className="button primary" type="button" onClick={() => void exportClipBatch()} disabled={batchBusy}>{batchBusy ? "Lote em andamento…" : "Exportar cada corte"}</button>
-                <button className="button quiet" type="button" onClick={() => void exportMontageBatch()} disabled={batchBusy || batchRanges.length < 2 || batchRanges.length > 30 || batchRanges.reduce((sum, entry) => sum + entry.end - entry.start, 0) > 300 || new Set(batchRanges.map((entry) => entry.mediaId)).size !== 1 || batchRanges.some((entry) => entry.aspectRatio !== batchRanges[0].aspectRatio)}>Combinar em um MP4</button>
+                <button className="button quiet" type="button" onClick={() => void exportMontageBatch()} disabled={batchBusy || batchRanges.length < 2 || batchRanges.length > 30 || batchRanges.reduce((sum, entry) => sum + entry.end - entry.start, 0) > 300 || new Set(batchRanges.map((entry) => entry.mediaId)).size !== 1 || batchRanges.some((entry) => entry.aspectRatio !== batchRanges[0].aspectRatio || entry.framing.fitMode !== batchRanges[0].framing.fitMode || entry.framing.focalX !== batchRanges[0].framing.focalX || entry.framing.focalY !== batchRanges[0].framing.focalY)}>Combinar em um MP4</button>
                 <button className="button quiet" type="button" onClick={() => setBatchRanges([])} disabled={batchBusy}>Limpar fila</button>
               </div>
             </div>
             <ol className="batch-list">{batchRanges.map((queued, index) => {
               const source = media.find((entry) => entry.id === queued.mediaId);
-              return <li key={queued.key}><span>{index + 1}. {source?.original_name ?? "Mídia"} · {formatDuration(queued.start)}–{formatDuration(queued.end)}</span><button className="button quiet" type="button" onClick={() => setBatchRanges((current) => current.filter((entry) => entry.key !== queued.key))} disabled={batchBusy} aria-label={`Remover intervalo ${index + 1}`}>Remover</button></li>;
+              return <li key={queued.key}>
+                <span>{index + 1}. {source?.original_name ?? "Mídia"} · {formatDuration(queued.start)}–{formatDuration(queued.end)}</span>
+                <div>
+                  <button className="button quiet" type="button" onClick={() => setBatchRanges((current) => {
+                    if (index < 1) return current;
+                    const next = [...current];
+                    [next[index - 1], next[index]] = [next[index], next[index - 1]];
+                    return next;
+                  })} disabled={batchBusy || index === 0} aria-label={`Mover intervalo ${index + 1} para cima`}>↑</button>
+                  <button className="button quiet" type="button" onClick={() => setBatchRanges((current) => {
+                    if (index >= current.length - 1) return current;
+                    const next = [...current];
+                    [next[index], next[index + 1]] = [next[index + 1], next[index]];
+                    return next;
+                  })} disabled={batchBusy || index === batchRanges.length - 1} aria-label={`Mover intervalo ${index + 1} para baixo`}>↓</button>
+                  <button className="button quiet" type="button" onClick={() => setBatchRanges((current) => current.filter((entry) => entry.key !== queued.key))} disabled={batchBusy} aria-label={`Remover intervalo ${index + 1}`}>Remover</button>
+                </div>
+              </li>;
             })}</ol>
           </section>}
 
