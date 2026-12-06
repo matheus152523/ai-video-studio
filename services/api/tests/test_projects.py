@@ -110,3 +110,58 @@ def test_media_request_limit_rejects_oversized_content_length(tmp_path, monkeypa
             headers={"content-length": str(MAX_UPLOAD_BYTES + 1024 * 1024 + 1)},
         )
     assert response.status_code == 413
+
+
+def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+
+    import pytest
+
+    ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        pytest.skip("FFmpeg and ffprobe are required for the media integration check.")
+
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    source = tmp_path / "synthetic.mp4"
+    subprocess.run(
+        [
+            ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "color=c=blue:s=160x90:r=12:d=2",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=2",
+            "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", str(source),
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Render test"}).json()
+        imported = client.post(
+            f"/api/v1/projects/{project['id']}/media",
+            files={"file": ("synthetic.mp4", source.read_bytes(), "video/mp4")},
+        )
+        assert imported.status_code == 201
+        media = imported.json()
+
+        preview = client.get(f"/api/v1/media/{media['id']}/file")
+        assert preview.status_code == 200
+        assert len(preview.content) > 0
+
+        exported = client.post(
+            f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
+            json={"start_seconds": 0.5, "end_seconds": 1.5},
+        )
+        assert exported.status_code == 201, exported.text
+        clip = exported.json()
+        assert clip["duration_seconds"] == 1.0
+        assert clip["size_bytes"] > 0
+
+        listed = client.get(f"/api/v1/projects/{project['id']}/clips")
+        assert [item["id"] for item in listed.json()] == [clip["id"]]
+
+        download = client.get(f"/api/v1/clips/{clip['id']}/file")
+        assert download.status_code == 200
+        assert len(download.content) == clip["size_bytes"]
