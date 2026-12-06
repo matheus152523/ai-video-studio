@@ -18,3 +18,6 @@ Local imports accept MP4, MKV, MOV, WebM, M4V, and AVI files up to 5 GiB. `ffpro
 A source can be previewed from the project library. Manual exports accept a start and end time within the source duration and are re-encoded to H.264/AAC MP4. A clip is limited to 5 minutes; FFmpeg rendering runs synchronously and has a 15-minute timeout. No source media is modified. Deleting a project removes its imported sources and generated exports.
 
 Run the project lifecycle and synthetic-media checks with `python -m pytest`.
+
+
+The read-only `GET /api/v1/hardware` endpoint reports the operating system, processor, logical CPU count, memory, and free space on the local data volume. When `nvidia-smi` is available, it also reports detected NVIDIA devices and driver details using a two-second, shell-free probe. The diagnostic runs only when requested, performs no benchmark, and sends no hardware details over the network. CUDA inference support remains unverified; current local transcription is configured for CPU.
