@@ -377,6 +377,9 @@ def test_queued_transcription_can_be_cancelled_without_starting(tmp_path, monkey
         cancelled = client.post(f"/api/v1/tasks/{task_id}/cancel")
         assert cancelled.status_code == 200
         assert cancelled.json()["status"] == "cancelled"
+        listed = client.get(f"/api/v1/projects/{project['id']}/tasks")
+        assert listed.status_code == 200
+        assert any(task["id"] == task_id and task["status"] == "cancelled" for task in listed.json())
 
         from app.transcription import run_transcription_task
 
