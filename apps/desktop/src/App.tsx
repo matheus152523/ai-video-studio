@@ -1135,12 +1135,18 @@ export default function App() {
                       <a className="button quiet" href={`${API}/clips/${clip.id}/file`} download={clip.file_name}>
                         Baixar MP4
                       </a>
-                      <a className="button quiet" href={`${API}/clips/${clip.id}/subtitles?format=srt`} download>
-                        SRT do corte
-                      </a>
-                      <a className="button quiet" href={`${API}/clips/${clip.id}/subtitles?format=vtt`} download>
-                        VTT do corte
-                      </a>
+                      {transcripts.some((transcript) => transcript.media_id === clip.media_id) ? (
+                        <>
+                          <a className="button quiet" href={`${API}/clips/${clip.id}/subtitles?format=srt`} download>
+                            SRT do corte
+                          </a>
+                          <a className="button quiet" href={`${API}/clips/${clip.id}/subtitles?format=vtt`} download>
+                            VTT do corte
+                          </a>
+                        </>
+                      ) : (
+                        <span className="muted">Transcreva a mídia para exportar as legendas deste corte.</span>
+                      )}
                     </li>
                   ))}
                 </ul>
