@@ -110,3 +110,22 @@ class TranscriptSegmentEdit(BaseModel):
         if not value:
             raise ValueError("Transcript text cannot be blank")
         return value
+
+
+class HardwareGpuRead(BaseModel):
+    name: str
+    memory_total_bytes: int | None
+    driver_version: str | None
+
+
+class HardwareRead(BaseModel):
+    operating_system: str
+    architecture: str
+    processor: str
+    logical_cpu_count: int
+    memory_total_bytes: int
+    memory_available_bytes: int
+    data_disk_free_bytes: int | None
+    nvidia_gpu_detected: bool
+    gpus: list[HardwareGpuRead]
+    cuda_runtime_available: bool | None

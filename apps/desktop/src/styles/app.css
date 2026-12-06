@@ -103,3 +103,11 @@ footer { margin-top: 52px; color: var(--color-text-subtle); font-size: 11px; tex
 .transcript-segments { display: grid; gap: 8px; max-height: 260px; overflow: auto; margin: 0; padding: 0 13px 13px; list-style: none; }
 .transcript-segments li { display: grid; grid-template-columns: 52px 1fr; gap: 10px; color: var(--color-text); font-size: 12px; line-height: 1.5; }
 .transcript-segments time { color: var(--color-text-subtle); font-variant-numeric: tabular-nums; }
+
+.diagnostics-panel { margin-top: 34px; padding: 22px; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); }
+.diagnostics-panel .section-heading { margin-bottom: 14px; }
+.diagnostics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 9px; margin: 0 0 12px; }
+.diagnostics-grid > div { min-width: 0; padding: 12px; border-radius: var(--radius-sm); background: var(--color-surface-raised); }
+.diagnostics-grid dt { margin-bottom: 6px; color: var(--color-text-subtle); font-size: 11px; }
+.diagnostics-grid dd { margin: 0; overflow-wrap: anywhere; color: var(--color-text); font-size: 12px; line-height: 1.5; }
+.diagnostics-error { color: var(--color-warning); font-size: 13px; }

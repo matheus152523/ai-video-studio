@@ -1,6 +1,19 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 
+type HardwareReport = {
+  operating_system: string;
+  architecture: string;
+  processor: string;
+  logical_cpu_count: number;
+  memory_total_bytes: number;
+  memory_available_bytes: number;
+  data_disk_free_bytes: number | null;
+  nvidia_gpu_detected: boolean;
+  gpus: { name: string; memory_total_bytes: number | null; driver_version: string | null }[];
+  cuda_runtime_available: boolean | null;
+};
+
 type Project = {
   id: string;
   name: string;
@@ -117,6 +130,9 @@ function suggestHighlights(segments: Transcript["segments"]): HighlightSuggestio
 
 export default function App() {
   const [projects, setProjects] = useState<Project[]>([]);
+  const [hardware, setHardware] = useState<HardwareReport | null>(null);
+  const [hardwareLoading, setHardwareLoading] = useState(false);
+  const [hardwareError, setHardwareError] = useState("");
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [apiError, setApiError] = useState("");
@@ -160,6 +176,20 @@ export default function App() {
     } catch {
       setApiError("API local indisponível. Inicie o serviço para acessar seus projetos.");
       setConnection("offline");
+    }
+  }, []);
+
+  const refreshHardware = useCallback(async () => {
+    setHardwareLoading(true);
+    setHardwareError("");
+    try {
+      const response = await fetch(`${API}/hardware`);
+      if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível consultar o hardware."));
+      setHardware(await response.json());
+    } catch (error) {
+      setHardwareError(error instanceof Error ? error.message : "Falha ao consultar recursos locais.");
+    } finally {
+      setHardwareLoading(false);
     }
   }, []);
 
@@ -407,6 +437,7 @@ export default function App() {
         <nav>
           <a className="nav-link active" href="#overview" aria-current="page">Visão geral</a>
           <a className="nav-link" href="#library">Biblioteca</a>
+          <a className="nav-link" href="#diagnostics">Diagnóstico</a>
         </nav>
       </aside>
 
@@ -446,6 +477,31 @@ export default function App() {
               </button>
             </div>
           </form>
+        </section>
+
+        <section className="diagnostics-panel" id="diagnostics" aria-labelledby="diagnostics-title">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">RECURSOS DESTE DISPOSITIVO</p>
+              <h2 id="diagnostics-title">Diagnóstico do sistema</h2>
+            </div>
+            <button className="button quiet" type="button" onClick={() => void refreshHardware()} disabled={hardwareLoading}>
+              {hardwareLoading ? "Consultando…" : hardware ? "Atualizar diagnóstico" : "Consultar recursos"}
+            </button>
+          </div>
+          {hardwareError && <p className="diagnostics-error" role="alert">{hardwareError}</p>}
+          {!hardware && !hardwareError && <p className="muted">A consulta é local e só ocorre quando você solicita. Não executa benchmark nem envia dados.</p>}
+          {hardware && <>
+            <dl className="diagnostics-grid">
+              <div><dt>Sistema</dt><dd>{hardware.operating_system} · {hardware.architecture}</dd></div>
+              <div><dt>Processador</dt><dd>{hardware.processor} · {hardware.logical_cpu_count} núcleos lógicos</dd></div>
+              <div><dt>Memória disponível</dt><dd>{formatBytes(hardware.memory_available_bytes)} de {formatBytes(hardware.memory_total_bytes)}</dd></div>
+              <div><dt>Espaço livre no disco de dados</dt><dd>{hardware.data_disk_free_bytes === null ? "Indisponível" : formatBytes(hardware.data_disk_free_bytes)}</dd></div>
+              <div><dt>GPU NVIDIA</dt><dd>{hardware.nvidia_gpu_detected ? hardware.gpus.map((gpu) => `${gpu.name}${gpu.memory_total_bytes ? ` (${formatBytes(gpu.memory_total_bytes)})` : ""}`).join(", ") : "Não detectada pelo nvidia-smi"}</dd></div>
+              <div><dt>CUDA</dt><dd>{hardware.cuda_runtime_available === null ? "Backend CUDA não verificado; o runtime atual da transcrição usa CPU." : hardware.cuda_runtime_available ? "Disponível" : "Não disponível"}</dd></div>
+            </dl>
+            <p className="muted">Leitura informativa, sem benchmark. Nenhum uso de GPU é iniciado pela consulta.</p>
+          </>}
         </section>
 
         <section className="project-section" id="library" aria-labelledby="project-list-title">

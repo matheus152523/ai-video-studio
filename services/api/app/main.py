@@ -16,12 +16,14 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from .database import connect, data_directory, initialize_database
+from .hardware import collect_hardware
 from .media import MAX_UPLOAD_BYTES, render_clip, save_upload
 from .transcription import run_transcription_task, setup_error as transcription_setup_error
 from .schemas import (
     ClipCreate,
     ClipRead,
     HealthRead,
+    HardwareRead,
     MediaRead,
     ProjectCreate,
     ProjectRead,
@@ -150,6 +152,12 @@ def media_from_row(row) -> MediaRead:
         audio_codec=row["audio_codec"],
         imported_at=row["imported_at"],
     )
+
+
+@app.get("/api/v1/hardware", response_model=HardwareRead)
+def hardware_diagnostics() -> HardwareRead:
+    """Return local resource details without transmitting them outside this device."""
+    return HardwareRead(**collect_hardware())
 
 
 @app.get("/api/v1/health", response_model=HealthRead)
