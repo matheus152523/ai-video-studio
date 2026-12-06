@@ -63,3 +63,21 @@ def initialize_database() -> None:
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_media_project ON media(project_id, imported_at DESC)"
         )
+
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS clips (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+                start_seconds REAL NOT NULL CHECK(start_seconds >= 0),
+                end_seconds REAL NOT NULL CHECK(end_seconds > start_seconds),
+                output_path TEXT NOT NULL UNIQUE,
+                size_bytes INTEGER NOT NULL CHECK(size_bytes > 0),
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_clips_project ON clips(project_id, created_at DESC)"
+        )
