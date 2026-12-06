@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 type Project = {
   id: string;
@@ -14,15 +14,19 @@ export default function App() {
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [apiError, setApiError] = useState("");
+  const [connection, setConnection] = useState<"checking" | "online" | "offline">("checking");
 
   const refresh = useCallback(async () => {
+    setConnection("checking");
     try {
       const response = await fetch(`${API}/projects`);
       if (!response.ok) throw new Error("A API local não respondeu corretamente.");
       setProjects(await response.json());
       setApiError("");
+      setConnection("online");
     } catch {
       setApiError("API local indisponível. Inicie o serviço para acessar seus projetos.");
+      setConnection("offline");
     }
   }, []);
 
@@ -46,6 +50,7 @@ export default function App() {
       await refresh();
     } catch (error) {
       setApiError(error instanceof Error ? error.message : "Falha ao criar projeto.");
+      setConnection("offline");
     } finally {
       setBusy(false);
     }
@@ -59,8 +64,15 @@ export default function App() {
       await refresh();
     } catch (error) {
       setApiError(error instanceof Error ? error.message : "Falha ao excluir projeto.");
+      setConnection("offline");
     }
   }
+
+  const connectionLabel = {
+    checking: "Verificando API…",
+    online: "API conectada",
+    offline: "API desconectada",
+  }[connection];
 
   return (
     <div className="app-shell">
@@ -83,9 +95,9 @@ export default function App() {
             <p className="eyebrow">ESTÚDIO LOCAL</p>
             <h1>Seus projetos</h1>
           </div>
-          <span className={apiError ? "connection offline" : "connection"} role="status">
+          <span className={`connection ${connection === "offline" ? "offline" : ""}`} role="status">
             <span className="status-dot" aria-hidden="true" />
-            {apiError ? "API desconectada" : "API conectada"}
+            {connectionLabel}
           </span>
         </header>
 
@@ -124,7 +136,9 @@ export default function App() {
             <button className="button quiet" type="button" onClick={() => void refresh()}>Atualizar</button>
           </div>
 
-          {projects.length === 0 ? (
+          {connection === "checking" && projects.length === 0 ? (
+            <div className="empty-state" role="status"><p>Carregando projetos locais…</p></div>
+          ) : projects.length === 0 ? (
             <div className="empty-state">
               <div className="empty-icon" aria-hidden="true">＋</div>
               <h3>Nenhum projeto por enquanto</h3>
