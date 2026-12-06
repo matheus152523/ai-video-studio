@@ -28,6 +28,8 @@ type Project = {
   created_at: string;
   updated_at: string;
 };
+  is_favorite: boolean;
+  tags: string[];
 
 type Media = {
   id: string;
@@ -454,6 +456,26 @@ export default function App() {
     }
   }
 
+  async function updateProjectOrganization(project: Project, patch: { is_favorite?: boolean; tags?: string[] }) {
+    try {
+      const response = await fetch(`${API}/projects/${project.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível atualizar o projeto."));
+      await refresh();
+    } catch (error) {
+      setApiError(error instanceof Error ? error.message : "Falha ao atualizar projeto.");
+      setConnection("offline");
+    }
+  }
+
+  function editProjectTags(project: Project) {
+    const value = window.prompt("Tags do projeto, separadas por vírgulas", project.tags.join(", "));
+    if (value === null) return;
+    void updateProjectOrganization(project, { tags: value.split(",").map((tag) => tag.trim()).filter(Boolean) });
+  }
   async function deleteProject(project: Project) {
     if (!window.confirm(`Excluir o projeto “${project.name}” e a mídia importada? Essa ação não pode ser desfeita.`)) return;
     try {
@@ -953,8 +975,11 @@ export default function App() {
                   <div className="project-meta">
                     <h3>{project.name}</h3>
                     <p>Projeto local · atualizado {new Date(project.updated_at).toLocaleString()}</p>
+                    {project.tags.length > 0 && <p className="project-tags">{project.tags.map((tag) => <span key={tag}>{tag}</span>)}</p>}
                   </div>
                   <div className="project-actions">
+                    <button className="button quiet" type="button" onClick={() => void updateProjectOrganization(project, { is_favorite: !project.is_favorite })} aria-label={project.is_favorite ? "Remover dos favoritos" : "Adicionar aos favoritos"}>{project.is_favorite ? "★ Favorito" : "☆ Favoritar"}</button>
+                    <button className="button quiet" type="button" onClick={() => editProjectTags(project)}>Tags</button>
                     <button className="button quiet" type="button" onClick={() => void openProject(project)}>Abrir</button>
                     <a className="button quiet" href={`${API}/projects/${project.id}/backup`}>Backup ZIP</a>
                     <button className="button quiet" type="button" onClick={() => void renameProject(project)}>Renomear</button>
