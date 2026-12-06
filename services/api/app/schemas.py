@@ -140,6 +140,10 @@ class ClipSequenceCreate(BaseModel):
     caption_highlight_color: str = Field(default="#FFFF00", pattern=r"^#[0-9A-Fa-f]{6}$")
     audio_media_id: str | None = None
     audio_start_seconds: float = Field(default=0, ge=0, allow_inf_nan=False)
+    audio_timeline_start_seconds: float = Field(default=0, ge=0, allow_inf_nan=False)
+    audio_duration_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    audio_fade_in_seconds: float = Field(default=0, ge=0, le=60, allow_inf_nan=False)
+    audio_fade_out_seconds: float = Field(default=0, ge=0, le=60, allow_inf_nan=False)
     audio_gain: float = Field(default=0.5, ge=0, le=2, allow_inf_nan=False)
     source_audio_gain: float = Field(default=1, ge=0, le=2, allow_inf_nan=False)
 
@@ -159,6 +163,10 @@ class ClipCreate(BaseModel):
     caption_highlight_color: str = Field(default="#FFFF00", pattern=r"^#[0-9A-Fa-f]{6}$")
     audio_media_id: str | None = None
     audio_start_seconds: float = Field(default=0, ge=0, allow_inf_nan=False)
+    audio_timeline_start_seconds: float = Field(default=0, ge=0, allow_inf_nan=False)
+    audio_duration_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    audio_fade_in_seconds: float = Field(default=0, ge=0, le=60, allow_inf_nan=False)
+    audio_fade_out_seconds: float = Field(default=0, ge=0, le=60, allow_inf_nan=False)
     audio_gain: float = Field(default=0.5, ge=0, le=2, allow_inf_nan=False)
     source_audio_gain: float = Field(default=1, ge=0, le=2, allow_inf_nan=False)
 
