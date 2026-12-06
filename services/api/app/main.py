@@ -1584,7 +1584,7 @@ def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
             is_favorite = project.get("is_favorite", False)
             is_archived = project.get("is_archived", False)
             collection_names = project.get("collections", [])
-            if (not isinstance(is_favorite, bool) or not isinstance(is_archived, bool) or not isinstance(collection_names, list) or len(collection_names) > 50
+            if (not isinstance(is_favorite, bool) or not isinstance(is_archived, bool) or not isinstance(collection_names, list)
                 or any(not isinstance(name, str) or not name.strip() or len(name.strip()) > 120 for name in collection_names)
                 or len({name.strip().casefold() for name in collection_names if isinstance(name, str)}) != len(collection_names)
                 or not isinstance(tags, list) or len(tags) > 20
