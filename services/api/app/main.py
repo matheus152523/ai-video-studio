@@ -1341,6 +1341,10 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
             audio_start_seconds=payload.audio_start_seconds,
             audio_gain=payload.audio_gain,
             source_audio_gain=payload.source_audio_gain,
+            audio_timeline_start_seconds=payload.audio_timeline_start_seconds,
+            audio_duration_seconds=payload.audio_duration_seconds,
+            audio_fade_in_seconds=payload.audio_fade_in_seconds,
+            audio_fade_out_seconds=payload.audio_fade_out_seconds,
             source_has_audio=source["audio_codec"] is not None,
         )
     finally:
@@ -1457,6 +1461,10 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
             audio_start_seconds=payload.audio_start_seconds,
             audio_gain=payload.audio_gain,
             source_audio_gain=payload.source_audio_gain,
+            audio_timeline_start_seconds=payload.audio_timeline_start_seconds,
+            audio_duration_seconds=payload.audio_duration_seconds,
+            audio_fade_in_seconds=payload.audio_fade_in_seconds,
+            audio_fade_out_seconds=payload.audio_fade_out_seconds,
         )
     finally:
         if subtitle_file:
