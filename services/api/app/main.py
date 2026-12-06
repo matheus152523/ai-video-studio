@@ -1115,6 +1115,64 @@ def save_clip_edit_draft(media_id: str, payload: ClipDraftUpdate) -> ClipDraftRe
     )
 
 
+def create_ass_caption_file(media_id: str, ranges: list[dict[str, float]], directory: Path) -> Path:
+    with connect() as connection:
+        transcript = connection.execute(
+            "SELECT segments_json FROM transcriptions WHERE media_id = ? ORDER BY created_at DESC LIMIT 1",
+            (media_id,),
+        ).fetchone()
+    if not transcript:
+        raise HTTPException(status_code=422, detail="Transcribe this video before burning captions into the export.")
+    source_segments = json.loads(transcript["segments_json"])
+    events: list[tuple[float, float, str]] = []
+    offset = 0.0
+    for item in ranges:
+        range_start = float(item["start_seconds"])
+        range_end = float(item["end_seconds"])
+        for segment in source_segments:
+            text = " ".join(str(segment.get("text", "")).split())
+            if not text:
+                continue
+            start = max(range_start, float(segment["start"]))
+            end = min(range_end, float(segment["end"]))
+            if end <= start:
+                continue
+            escaped = text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
+            events.append((offset + start - range_start, offset + end - range_start, escaped))
+        offset += range_end - range_start
+    if not events:
+        raise HTTPException(status_code=422, detail="The selected range contains no caption text.")
+
+    def timestamp(seconds: float) -> str:
+        total = max(0, int(seconds * 100 + 0.5))
+        hours, remainder = divmod(total, 360000)
+        minutes, remainder = divmod(remainder, 6000)
+        whole_seconds, centiseconds = divmod(remainder, 100)
+        return f"{hours}:{minutes:02}:{whole_seconds:02}.{centiseconds:02}"
+
+    header = """[Script Info]
+ScriptType: v4.00+
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+PlayResX: 1920
+PlayResY: 1080
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,62,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,-1,0,1,4,1,2,80,80,70,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"""
+    lines = [header]
+    for start, end, text in events:
+        if end <= start:
+            continue
+        lines.append(f"Dialogue: 0,{timestamp(start)},{timestamp(end)},Default,,0,0,0,,{text}")
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f".captions-{uuid4()}.ass"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
 @app.post(
     "/api/v1/projects/{project_id}/media/{media_id}/clips",
     response_model=ClipRead,
@@ -1139,16 +1197,28 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
 
     clip_id = str(uuid4())
     output_path = data_directory() / "exports" / project_id / f"{clip_id}.mp4"
-    size_bytes = render_clip(
-        Path(source["stored_path"]),
-        output_path,
-        payload.start_seconds,
-        payload.end_seconds,
-        payload.aspect_ratio,
-        fit_mode=payload.fit_mode,
-        focal_x=payload.focal_x,
-        focal_y=payload.focal_y,
-    )
+    subtitle_file = None
+    try:
+        if payload.burn_captions:
+            subtitle_file = create_ass_caption_file(
+                media_id,
+                [{"start_seconds": payload.start_seconds, "end_seconds": payload.end_seconds}],
+                output_path.parent,
+            )
+        size_bytes = render_clip(
+            Path(source["stored_path"]),
+            output_path,
+            payload.start_seconds,
+            payload.end_seconds,
+            payload.aspect_ratio,
+            fit_mode=payload.fit_mode,
+            focal_x=payload.focal_x,
+            focal_y=payload.focal_y,
+            subtitle_file=subtitle_file,
+        )
+    finally:
+        if subtitle_file:
+            subtitle_file.unlink(missing_ok=True)
     created_at = now_iso()
     try:
         with connect() as connection:
@@ -1223,16 +1293,24 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
 
     clip_id = str(uuid4())
     output_path = data_directory() / "exports" / project_id / f"{clip_id}.mp4"
-    size_bytes = render_clip_sequence(
-        Path(source["stored_path"]),
-        output_path,
-        normalized,
-        payload.aspect_ratio,
-        has_audio=source["audio_codec"] is not None,
-        fit_mode=payload.fit_mode,
-        focal_x=payload.focal_x,
-        focal_y=payload.focal_y,
-    )
+    subtitle_file = None
+    try:
+        if payload.burn_captions:
+            subtitle_file = create_ass_caption_file(media_id, normalized, output_path.parent)
+        size_bytes = render_clip_sequence(
+            Path(source["stored_path"]),
+            output_path,
+            normalized,
+            payload.aspect_ratio,
+            has_audio=source["audio_codec"] is not None,
+            fit_mode=payload.fit_mode,
+            focal_x=payload.focal_x,
+            focal_y=payload.focal_y,
+            subtitle_file=subtitle_file,
+        )
+    finally:
+        if subtitle_file:
+            subtitle_file.unlink(missing_ok=True)
     created_at = now_iso()
     segments_json = json.dumps(normalized, separators=(",", ":"))
     clip_start = min(item["start_seconds"] for item in normalized)
