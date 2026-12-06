@@ -237,3 +237,39 @@ def test_queued_local_highlight_task_can_be_cancelled(tmp_path, monkeypatch):
         assert response.status_code == 200
         assert response.json()["status"] == "cancelled"
         assert "Analysis cancelled" in response.json()["message"]
+
+
+def test_clip_subtitles_are_clipped_and_rebased_to_export_time(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {"duration_seconds": 30.0, "width": 1280, "height": 720,
+                "video_codec": "h264", "audio_codec": "aac"},
+    )
+    with TestClient(app) as client:
+        transcription_id = _test_transcript(client)
+        clip_id = "caption-export-test"
+        timestamp = "2026-01-01T00:00:00+00:00"
+        with database.connect() as connection:
+            transcript = connection.execute(
+                "SELECT media_id FROM transcriptions WHERE id=?", (transcription_id,)
+            ).fetchone()
+            media = connection.execute(
+                "SELECT project_id FROM media WHERE id=?", (transcript["media_id"],)
+            ).fetchone()
+            connection.execute(
+                """INSERT INTO clips (id, project_id, media_id, start_seconds, end_seconds,
+                   aspect_ratio, output_path, size_bytes, created_at)
+                   VALUES (?, ?, ?, 2.5, 5.5, 'original', 'clip.mp4', 10, ?)""",
+                (clip_id, media["project_id"], transcript["media_id"], timestamp),
+            )
+        srt = client.get(f"/api/v1/clips/{clip_id}/subtitles?format=srt")
+        assert srt.status_code == 200
+        assert "00:00:00,000 --> 00:00:00,500" in srt.text
+        assert "00:00:00,500 --> 00:00:02,500" in srt.text
+        assert "00:00:02,500 --> 00:00:03,000" in srt.text
+        assert srt.text.count("--> ") == 3
+        vtt = client.get(f"/api/v1/clips/{clip_id}/subtitles?format=vtt")
+        assert vtt.status_code == 200
+        assert vtt.text.startswith("WEBVTT")
+        assert "00:00:00.000 --> 00:00:00.500" in vtt.text

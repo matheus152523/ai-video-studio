@@ -795,6 +795,60 @@ def download_subtitles(
     )
 
 
+@app.get("/api/v1/clips/{clip_id}/subtitles")
+def download_clip_subtitles(
+    clip_id: str,
+    format: Literal["srt", "vtt"] = "srt",
+) -> Response:
+    with connect() as connection:
+        clip = connection.execute(
+            """
+            SELECT c.media_id, c.start_seconds, c.end_seconds, t.segments_json
+            FROM clips AS c
+            LEFT JOIN transcriptions AS t ON t.media_id = c.media_id
+            WHERE c.id = ?
+            ORDER BY t.created_at DESC
+            LIMIT 1
+            """,
+            (clip_id,),
+        ).fetchone()
+    if not clip:
+        raise HTTPException(status_code=404, detail="Clip not found")
+    if clip["segments_json"] is None:
+        raise HTTPException(status_code=404, detail="No transcript is available for this clip.")
+
+    blocks: list[str] = []
+    clip_start = float(clip["start_seconds"])
+    clip_end = float(clip["end_seconds"])
+    for segment in json.loads(clip["segments_json"]):
+        text = str(segment.get("text", "")).strip()
+        if not text:
+            continue
+        start = max(clip_start, float(segment["start"]))
+        end = min(clip_end, float(segment["end"]))
+        if end <= start:
+            continue
+        separator = "," if format == "srt" else "."
+        blocks.append(
+            f"{subtitle_timestamp(start - clip_start, separator)} --> "
+            f"{subtitle_timestamp(end - clip_start, separator)}\n{text}"
+        )
+
+    if format == "vtt":
+        body = "WEBVTT\n\n" + "\n\n".join(blocks)
+        media_type = "text/vtt; charset=utf-8"
+    else:
+        body = "\n\n".join(
+            f"{index}\n{block}" for index, block in enumerate(blocks, start=1)
+        )
+        media_type = "application/x-subrip; charset=utf-8"
+    return Response(
+        content=body,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="clip-{clip_id}.{format}"'},
+    )
+
+
 @app.get("/api/v1/media/{media_id}/file")
 def preview_media(media_id: str) -> FileResponse:
     with connect() as connection:

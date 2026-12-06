@@ -1135,6 +1135,12 @@ export default function App() {
                       <a className="button quiet" href={`${API}/clips/${clip.id}/file`} download={clip.file_name}>
                         Baixar MP4
                       </a>
+                      <a className="button quiet" href={`${API}/clips/${clip.id}/subtitles?format=srt`} download>
+                        SRT do corte
+                      </a>
+                      <a className="button quiet" href={`${API}/clips/${clip.id}/subtitles?format=vtt`} download>
+                        VTT do corte
+                      </a>
                     </li>
                   ))}
                 </ul>
