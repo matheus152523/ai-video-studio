@@ -301,9 +301,11 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
     subprocess.run(
         [
             ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-            "-f", "lavfi", "-i", "color=c=blue:s=160x90:r=12:d=2",
+            "-f", "lavfi", "-i", "color=c=red:s=80x90:r=12:d=2",
+            "-f", "lavfi", "-i", "color=c=blue:s=80x90:r=12:d=2",
             "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=2",
-            "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            "-filter_complex", "[0:v][1:v]hstack=inputs=2[v]",
+            "-map", "[v]", "-map", "2:a:0", "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p",
             "-c:a", "aac", str(source),
         ],
         check=True,
@@ -360,6 +362,29 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
             filled_row = connection.execute("SELECT output_path FROM clips WHERE id = ?", (filled.json()["id"],)).fetchone()
         filled_meta = probe_video(Path(filled_row["output_path"]))
         assert (filled_meta["width"], filled_meta["height"]) == (720, 1280)
+        filled_left = client.post(
+            f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
+            json={"start_seconds": 0.5, "end_seconds": 1.5, "aspect_ratio": "9:16", "fit_mode": "fill", "focal_x": 0, "focal_y": 0.25},
+        )
+        assert filled_left.status_code == 201, filled_left.text
+
+        def center_pixel(clip_id):
+            row = database.connect().__enter__()
+            try:
+                path = row.execute("SELECT output_path FROM clips WHERE id = ?", (clip_id,)).fetchone()["output_path"]
+            finally:
+                row.close()
+            return subprocess.run(
+                [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-i", path,
+                 "-vf", "crop=1:1:360:640", "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"],
+                check=True, capture_output=True,
+            ).stdout
+
+        left_rgb = center_pixel(filled_left.json()["id"])
+        right_rgb = center_pixel(filled.json()["id"])
+        assert len(left_rgb) == 3 and len(right_rgb) == 3
+        assert left_rgb[0] > left_rgb[2] + 100
+        assert right_rgb[2] > right_rgb[0] + 100
         montage = client.post(
             f"/api/v1/projects/{project['id']}/media/{media['id']}/montages",
             json={
