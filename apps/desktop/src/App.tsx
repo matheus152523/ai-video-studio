@@ -1048,7 +1048,8 @@ export default function App() {
                               crossOrigin="anonymous"
                               src={`${API}/media/${item.id}/file`}
                               aria-label={`Prévia de ${item.original_name}`} />
-                          </div>                          {transcripts.find((transcript) => transcript.media_id === item.id) && (
+                          </div>
+                          {transcripts.find((transcript) => transcript.media_id === item.id) && (
                             <details className="transcript-details">
                               <summary>
                                 Transcrição · {transcripts.find((transcript) => transcript.media_id === item.id)?.language ?? "idioma não detectado"} · {transcripts.find((transcript) => transcript.media_id === item.id)?.segments.length ?? 0} segmentos
