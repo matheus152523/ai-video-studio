@@ -88,6 +88,7 @@ export default function App() {
   const [transcribingId, setTranscribingId] = useState<string | null>(null);
   const [transcriptionProgress, setTranscriptionProgress] = useState(0);
   const [transcriptionMessage, setTranscriptionMessage] = useState("");
+  const [transcriptDrafts, setTranscriptDrafts] = useState<Record<string, string>>({});
 
   const refresh = useCallback(async () => {
     setConnection("checking");
@@ -249,6 +250,28 @@ export default function App() {
       setApiError(error instanceof Error ? error.message : "Falha ao renderizar o corte.");
     } finally {
       setRenderingId(null);
+    }
+  }
+
+  async function saveTranscriptSegment(transcriptId: string, segmentIndex: number) {
+    const key = `${transcriptId}:${segmentIndex}`;
+    const text = transcriptDrafts[key];
+    if (text === undefined || !activeProject) return;
+    try {
+      const response = await fetch(`${API}/transcriptions/${transcriptId}/segments/${segmentIndex}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível salvar o texto."));
+      await refreshTranscriptions(activeProject.id);
+      setTranscriptDrafts((current) => {
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
+    } catch (error) {
+      setApiError(error instanceof Error ? error.message : "Falha ao salvar o texto.");
     }
   }
 
@@ -438,14 +461,61 @@ export default function App() {
                               <summary>
                                 Transcrição · {transcripts.find((transcript) => transcript.media_id === item.id)?.language ?? "idioma não detectado"} · {transcripts.find((transcript) => transcript.media_id === item.id)?.segments.length ?? 0} segmentos
                               </summary>
-                              <ol className="transcript-segments">
-                                {transcripts.find((transcript) => transcript.media_id === item.id)?.segments.map((segment, index) => (
-                                  <li key={index}>
-                                    <time>{formatDuration(segment.start)}</time>
-                                    <span>{segment.text}</span>
-                                  </li>
-                                ))}
-                              </ol>
+                              {(() => {
+                                const transcript = transcripts.find((entry) => entry.media_id === item.id);
+                                if (!transcript) return null;
+                                return (
+                                  <>
+                                    <div className="subtitle-actions">
+                                      <a className="button quiet" href={`${API}/transcriptions/${transcript.id}/subtitles?format=srt`}>Baixar SRT</a>
+                                      <a className="button quiet" href={`${API}/transcriptions/${transcript.id}/subtitles?format=vtt`}>Baixar VTT</a>
+                                    </div>
+                                    <ol className="transcript-segments">
+                                      {transcript.segments.map((segment, index) => {
+                                        const key = `${transcript.id}:${index}`;
+                                        const draft = transcriptDrafts[key];
+                                        return (
+                                          <li key={index}>
+                                            <time>{formatDuration(segment.start)}</time>
+                                            <div className="transcript-segment-content">
+                                              <textarea
+                                                rows={2}
+                                                maxLength={500}
+                                                aria-label={`Texto da legenda em ${formatDuration(segment.start)}`}
+                                                value={draft ?? segment.text}
+                                                onChange={(event) => setTranscriptDrafts((current) => ({
+                                                  ...current,
+                                                  [key]: event.target.value,
+                                                }))}
+                                              />
+                                              <div className="transcript-segment-actions">
+                                                <button
+                                                  className="button quiet"
+                                                  type="button"
+                                                  disabled={draft === undefined || draft.trim() === segment.text}
+                                                  onClick={() => void saveTranscriptSegment(transcript.id, index)}
+                                                >
+                                                  Salvar texto
+                                                </button>
+                                                <button
+                                                  className="button quiet"
+                                                  type="button"
+                                                  onClick={() => setClipRanges((current) => ({
+                                                    ...current,
+                                                    [item.id]: { start: String(segment.start), end: String(segment.end) },
+                                                  }))}
+                                                >
+                                                  Usar intervalo no corte
+                                                </button>
+                                              </div>
+                                            </div>
+                                          </li>
+                                        );
+                                      })}
+                                    </ol>
+                                  </>
+                                );
+                              })()}
                             </details>
                           )}
                           <div className="transcription-action">
