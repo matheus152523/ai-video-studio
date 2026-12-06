@@ -99,7 +99,8 @@ def test_import_rejects_unsupported_extension(tmp_path, monkeypatch):
     assert response.status_code == 415
 
 
-def test_media_request_limit_rejects_oversized_content_length():
+def test_media_request_limit_rejects_oversized_content_length(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
     from app.media import MAX_UPLOAD_BYTES
 
     with TestClient(app) as client:
