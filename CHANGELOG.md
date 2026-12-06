@@ -12,6 +12,7 @@ Mudanças relevantes do AI Video Studio.
 - Edição textual local da transcrição com invalidação dos timestamps por palavra afetados e da análise contextual em cache.
 - Arquivamento reversível de projetos na biblioteca, com restauração e preservação do estado em backups ZIP.
 - Coleções locais com associação de vários projetos, filtro da biblioteca, edição de nomes e preservação das associações em backup/restauração.
+- Faixa de áudio local adicional em cortes e montagens, com início e volume próprios e mixagem com o áudio da fonte.
 - Análise local sinaliza sugestões com texto altamente semelhante em momentos distintos para revisão, sem descartar cortes automaticamente.
 - Busca semântica local opcional com embeddings Ollama em tarefa cancelável, cache por texto/digest e navegação ao timestamp correspondente.
 - Backup e restauração local de projetos por ZIP, incluindo mídia original, exports, transcrições e rascunhos, com validação de checksums, entradas e caminhos.
