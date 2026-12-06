@@ -852,6 +852,7 @@ export default function App() {
                   </div>
                   <div className="project-actions">
                     <button className="button quiet" type="button" onClick={() => void openProject(project)}>Abrir</button>
+                    <a className="button quiet" href={`${API}/projects/${project.id}/backup`}>Backup ZIP</a>
                     <button className="button quiet" type="button" onClick={() => void renameProject(project)}>Renomear</button>
                     <button className="button danger-quiet" type="button" onClick={() => void deleteProject(project)}>Excluir</button>
                   </div>

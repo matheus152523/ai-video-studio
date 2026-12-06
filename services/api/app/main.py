@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import mimetypes
 import shutil
+import tempfile
+import zipfile
 from pathlib import Path
 from typing import Literal
 from contextlib import asynccontextmanager
@@ -12,6 +14,7 @@ from uuid import uuid4
 from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.background import BackgroundTask
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -1182,6 +1185,107 @@ def download_clip(clip_id: str) -> FileResponse:
         media_type="video/mp4",
         filename=path.name,
         content_disposition_type="attachment",
+    )
+
+
+@app.get("/api/v1/projects/{project_id}/backup")
+def backup_project(project_id: str) -> FileResponse:
+    root = data_directory().resolve()
+    with connect() as connection:
+        project_row = connection.execute(
+            "SELECT id, name, created_at, updated_at FROM projects WHERE id = ?",
+            (project_id,),
+        ).fetchone()
+        if not project_row:
+            raise HTTPException(status_code=404, detail="Project not found")
+        media_rows = connection.execute(
+            """
+            SELECT id, original_name, size_bytes, sha256, duration_seconds,
+                   width, height, video_codec, audio_codec, imported_at, stored_path
+            FROM media WHERE project_id = ? ORDER BY imported_at
+            """,
+            (project_id,),
+        ).fetchall()
+        clip_rows = connection.execute(
+            """
+            SELECT id, media_id, start_seconds, end_seconds, aspect_ratio,
+                   size_bytes, created_at, segments_json, output_path
+            FROM clips WHERE project_id = ? ORDER BY created_at
+            """,
+            (project_id,),
+        ).fetchall()
+        transcription_rows = connection.execute(
+            """
+            SELECT t.id, t.media_id, t.language, t.language_probability,
+                   t.model_name, t.segments_json, t.created_at
+            FROM transcriptions AS t JOIN media AS m ON m.id = t.media_id
+            WHERE m.project_id = ? ORDER BY t.created_at
+            """,
+            (project_id,),
+        ).fetchall()
+
+    archive_files: list[tuple[str, Path]] = []
+    media_manifest = []
+    for row in media_rows:
+        item = dict(row)
+        source_path = Path(item.pop("stored_path")).resolve()
+        if not source_path.is_relative_to(root):
+            raise HTTPException(status_code=409, detail="A media file is outside the local data directory.")
+        if not source_path.is_file():
+            raise HTTPException(status_code=409, detail="A media file is missing; the project cannot be backed up.")
+        safe_name = item["original_name"].replace("\\", "/").split("/")[-1]
+        if safe_name in ("", ".", ".."):
+            safe_name = "source-video"
+        archive_files.append((f"media/{item['id']}/{safe_name}", source_path))
+        media_manifest.append(item)
+
+    clip_manifest = []
+    for row in clip_rows:
+        item = dict(row)
+        output_path = Path(item.pop("output_path")).resolve()
+        if not output_path.is_relative_to(root):
+            raise HTTPException(status_code=409, detail="An export is outside the local data directory.")
+        if not output_path.is_file():
+            raise HTTPException(status_code=409, detail="An exported clip is missing; the project cannot be backed up.")
+        archive_files.append((f"clips/{item['id']}.mp4", output_path))
+        clip_manifest.append(item)
+
+    manifest = {
+        "format_version": 1,
+        "project": dict(project_row),
+        "media": media_manifest,
+        "clips": clip_manifest,
+        "transcriptions": [
+            {
+                **{key: row[key] for key in ("id", "media_id", "language", "language_probability", "model_name", "created_at")},
+                "segments": json.loads(row["segments_json"]),
+            }
+            for row in transcription_rows
+        ],
+        "notes": "Local project backup. Original media and exports are included when present.",
+    }
+
+    backup_directory = root / "backups"
+    backup_directory.mkdir(parents=True, exist_ok=True)
+    handle = tempfile.NamedTemporaryFile(
+        prefix=f"project-{project_id}-", suffix=".zip", dir=backup_directory, delete=False
+    )
+    archive_path = Path(handle.name)
+    handle.close()
+    try:
+        with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_STORED) as archive:
+            archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+            for archive_name, source_path in archive_files:
+                archive.write(source_path, archive_name)
+    except Exception:
+        archive_path.unlink(missing_ok=True)
+        raise
+
+    return FileResponse(
+        archive_path,
+        media_type="application/zip",
+        filename=f"ai-video-studio-project-{project_id}.zip",
+        background=BackgroundTask(archive_path.unlink, missing_ok=True),
     )
 
 

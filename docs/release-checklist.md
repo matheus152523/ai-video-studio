@@ -7,7 +7,7 @@ Este checklist registra itens que precisam estar resolvidos antes de publicar um
 - [ ] Confirmar nome do produto com a comunidade e revisar disponibilidade de marca/domínio.
 - [x] Escolher a licença AGPL-3.0-or-later e adicionar seu texto ao repositório; revisar o inventário transitivo do SBOM antes de cada release.
 - [ ] Definir plataformas e versões suportadas com base em builds e testes reais.
-- [ ] Documentar instalação, diretório de dados, backup, exclusão e recuperação.
+- [ ] Documentar instalação, diretório de dados, backup, exclusão e recuperação. O download de backup ZIP por projeto já está implementado; resta validar restauração e recuperação completa.
 - [ ] Revisar acessibilidade, teclado, telas estreitas e estados de erro no runtime empacotado.
 
 ## Dependências e cadeia de distribuição

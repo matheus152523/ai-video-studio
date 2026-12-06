@@ -33,6 +33,86 @@ def test_project_lifecycle(tmp_path, monkeypatch):
         assert client.get("/api/v1/projects").json() == []
 
 
+def test_project_backup_contains_local_media_and_manifest(tmp_path, monkeypatch):
+    import io
+    import json
+    import zipfile
+
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 4.0,
+            "width": 640,
+            "height": 360,
+            "video_codec": "h264",
+            "audio_codec": "aac",
+        },
+    )
+
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Backup test"}).json()
+        imported = client.post(
+            f"/api/v1/projects/{project['id']}/media",
+            files={"file": ("source.mp4", b"authorized local media", "video/mp4")},
+        )
+        assert imported.status_code == 201
+        media = imported.json()
+        with database.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO transcriptions (
+                    id, media_id, language, language_probability, model_name, segments_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    "backup-transcript", media["id"], "en", 0.99, "local-test",
+                    '[{"start":0.0,"end":1.0,"text":"Local words","words":[]}]',
+                    "2026-01-01T00:00:00+00:00",
+                ),
+            )
+
+        response = client.get(f"/api/v1/projects/{project['id']}/backup")
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("application/zip")
+        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+            names = archive.namelist()
+            assert any(name.startswith(f"media/{media['id']}/") for name in names)
+            manifest = json.loads(archive.read("manifest.json"))
+            assert manifest["project"]["name"] == "Backup test"
+            assert manifest["media"][0]["sha256"] == media["sha256"]
+            assert manifest["transcriptions"][0]["segments"][0]["text"] == "Local words"
+            assert str(tmp_path) not in archive.read("manifest.json").decode("utf-8")
+
+
+def test_project_backup_rejects_paths_outside_local_data(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 4.0,
+            "width": 640,
+            "height": 360,
+            "video_codec": "h264",
+            "audio_codec": "aac",
+        },
+    )
+
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Unsafe path"}).json()
+        imported = client.post(
+            f"/api/v1/projects/{project['id']}/media",
+            files={"file": ("source.mp4", b"local media", "video/mp4")},
+        ).json()
+        with database.connect() as connection:
+            connection.execute(
+                "UPDATE media SET stored_path = ? WHERE id = ?",
+                (str(tmp_path.parent / "outside.mp4"), imported["id"]),
+            )
+        response = client.get(f"/api/v1/projects/{project['id']}/backup")
+        assert response.status_code == 409
+
+
 def test_blank_project_name_is_rejected(tmp_path, monkeypatch):
     monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
     with TestClient(app) as client:
