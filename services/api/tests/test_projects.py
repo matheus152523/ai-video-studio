@@ -236,6 +236,33 @@ def test_local_transcription_task_and_saved_transcript(tmp_path, monkeypatch):
         assert fetched.status_code == 200
         assert fetched.json()["model_name"] == "test-local-model"
 
+        edited = client.patch(
+            f"/api/v1/transcriptions/{task['result_id']}/segments/0",
+            json={"text": "Bom dia."},
+        )
+        assert edited.status_code == 200
+        assert edited.json()["segments"][0]["text"] == "Bom dia."
+
+        srt = client.get(
+            f"/api/v1/transcriptions/{task['result_id']}/subtitles?format=srt"
+        )
+        assert srt.status_code == 200
+        assert "00:00:00,000 --> 00:00:01,000" in srt.text
+        assert "Bom dia." in srt.text
+
+        vtt = client.get(
+            f"/api/v1/transcriptions/{task['result_id']}/subtitles?format=vtt"
+        )
+        assert vtt.status_code == 200
+        assert vtt.text.startswith("WEBVTT\\n")
+        assert "00:00:00.000 --> 00:00:01.000" in vtt.text
+
+        blank_edit = client.patch(
+            f"/api/v1/transcriptions/{task['result_id']}/segments/0",
+            json={"text": "   "},
+        )
+        assert blank_edit.status_code == 422
+
 
 def test_transcription_requires_a_configured_local_model(tmp_path, monkeypatch):
     monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
