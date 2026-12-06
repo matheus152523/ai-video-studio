@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Response, UploadFile, status
+from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -31,6 +31,7 @@ from .schemas import (
     TaskRead,
     TranscriptRead,
     TranscriptSegmentEdit,
+    TranscriptSearchHit,
 )
 
 ALLOWED_ORIGINS = {
@@ -481,6 +482,52 @@ def list_project_transcriptions(project_id: str) -> list[TranscriptRead]:
             (project_id,),
         ).fetchall()
     return [transcript_from_row(row) for row in rows]
+
+
+@app.get("/api/v1/search", response_model=list[TranscriptSearchHit])
+def search_transcripts(
+    q: str = Query(min_length=2, max_length=120),
+    limit: int = Query(default=100, ge=1, le=250),
+) -> list[TranscriptSearchHit]:
+    """Search saved transcript text locally; this is literal matching, not semantic ranking."""
+    needle = q.strip().casefold()
+    if len(needle) < 2:
+        raise HTTPException(status_code=422, detail="Search text must contain at least two characters.")
+    with connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT t.id AS transcription_id, t.media_id, m.original_name,
+                   p.id AS project_id, p.name AS project_name, t.language,
+                   t.segments_json
+            FROM transcriptions AS t
+            JOIN media AS m ON m.id = t.media_id
+            JOIN projects AS p ON p.id = m.project_id
+            ORDER BY t.created_at DESC
+            """
+        ).fetchall()
+
+    matches: list[TranscriptSearchHit] = []
+    for row in rows:
+        for segment in json.loads(row["segments_json"]):
+            text = str(segment.get("text", ""))
+            if needle not in text.casefold():
+                continue
+            matches.append(
+                TranscriptSearchHit(
+                    transcription_id=row["transcription_id"],
+                    media_id=row["media_id"],
+                    media_name=row["original_name"],
+                    project_id=row["project_id"],
+                    project_name=row["project_name"],
+                    language=row["language"],
+                    start_seconds=float(segment["start"]),
+                    end_seconds=float(segment["end"]),
+                    text=text,
+                )
+            )
+            if len(matches) >= limit:
+                return matches
+    return matches
 
 
 @app.get("/api/v1/transcriptions/{transcription_id}", response_model=TranscriptRead)

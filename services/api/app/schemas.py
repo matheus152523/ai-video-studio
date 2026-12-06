@@ -129,3 +129,15 @@ class HardwareRead(BaseModel):
     nvidia_gpu_detected: bool
     gpus: list[HardwareGpuRead]
     cuda_runtime_available: bool | None
+
+
+class TranscriptSearchHit(BaseModel):
+    transcription_id: str
+    media_id: str
+    media_name: str
+    project_id: str
+    project_name: str
+    language: str | None
+    start_seconds: float
+    end_seconds: float
+    text: str

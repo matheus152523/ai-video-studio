@@ -131,6 +131,10 @@ function suggestHighlights(segments: Transcript["segments"]): HighlightSuggestio
 export default function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [hardware, setHardware] = useState<HardwareReport | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<{ transcription_id: string; media_id: string; media_name: string; project_id: string; project_name: string; language: string | null; start_seconds: number; end_seconds: number; text: string }[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState("");
   const [hardwareLoading, setHardwareLoading] = useState(false);
   const [hardwareError, setHardwareError] = useState("");
   const [name, setName] = useState("");
@@ -178,6 +182,22 @@ export default function App() {
       setConnection("offline");
     }
   }, []);
+
+  async function searchTranscripts(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (searchQuery.trim().length < 2 || searchLoading) return;
+    setSearchLoading(true);
+    setSearchError("");
+    try {
+      const response = await fetch(`${API}/search?q=${encodeURIComponent(searchQuery.trim())}&limit=100`);
+      if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível pesquisar as transcrições."));
+      setSearchResults(await response.json());
+    } catch (error) {
+      setSearchError(error instanceof Error ? error.message : "Falha na busca local.");
+    } finally {
+      setSearchLoading(false);
+    }
+  }
 
   const refreshHardware = useCallback(async () => {
     setHardwareLoading(true);
@@ -437,6 +457,7 @@ export default function App() {
         <nav>
           <a className="nav-link active" href="#overview" aria-current="page">Visão geral</a>
           <a className="nav-link" href="#library">Biblioteca</a>
+          <a className="nav-link" href="#search">Busca</a>
           <a className="nav-link" href="#diagnostics">Diagnóstico</a>
         </nav>
       </aside>
@@ -477,6 +498,26 @@ export default function App() {
               </button>
             </div>
           </form>
+        </section>
+
+        <section className="diagnostics-panel" id="search" aria-labelledby="search-title">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">TRANSCRIÇÕES SALVAS</p>
+              <h2 id="search-title">Busca local por frase</h2>
+            </div>
+          </div>
+          <form className="search-form" onSubmit={searchTranscripts}>
+            <label htmlFor="transcript-search">Frase ou palavra (mínimo 2 caracteres)</label>
+            <div className="form-row">
+              <input id="transcript-search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} maxLength={120} placeholder="Ex.: momento importante" />
+              <button className="button primary" type="submit" disabled={searchLoading || searchQuery.trim().length < 2}>{searchLoading ? "Pesquisando…" : "Pesquisar"}</button>
+            </div>
+          </form>
+          {searchError && <p className="diagnostics-error" role="alert">{searchError}</p>}
+          {searchQuery.trim().length >= 2 && !searchLoading && !searchError && <p className="muted search-summary">{searchResults.length ? `${searchResults.length} resultado(s), no máximo 100.` : "Nenhuma correspondência literal nas transcrições já salvas."}</p>}
+          {searchResults.length > 0 && <ul className="search-results">{searchResults.map((result, index) => <li key={`${result.transcription_id}-${index}`}><div><strong>{result.project_name} · {result.media_name}</strong><p>{result.text}</p></div><time>{formatDuration(result.start_seconds)}–{formatDuration(result.end_seconds)}</time></li>)}</ul>}
+          <p className="muted">Busca literal e semântica ainda não incluída. Usa somente texto local existente; não reanalisa nem envia os vídeos.</p>
         </section>
 
         <section className="diagnostics-panel" id="diagnostics" aria-labelledby="diagnostics-title">
