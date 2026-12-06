@@ -430,6 +430,26 @@ def get_task(task_id: str) -> TaskRead:
     return TaskRead(**dict(row))
 
 
+@app.get("/api/v1/projects/{project_id}/tasks", response_model=list[TaskRead])
+def list_project_tasks(project_id: str) -> list[TaskRead]:
+    with connect() as connection:
+        exists = connection.execute(
+            "SELECT 1 FROM projects WHERE id = ?", (project_id,)
+        ).fetchone()
+        if not exists:
+            raise HTTPException(status_code=404, detail="Project not found")
+        rows = connection.execute(
+            """
+            SELECT id, kind, project_id, media_id, status, progress, message,
+                   error_message, result_id, created_at, updated_at
+            FROM tasks WHERE project_id = ?
+            ORDER BY created_at DESC LIMIT 100
+            """,
+            (project_id,),
+        ).fetchall()
+    return [TaskRead(**dict(row)) for row in rows]
+
+
 @app.get(
     "/api/v1/projects/{project_id}/transcriptions",
     response_model=list[TranscriptRead],
