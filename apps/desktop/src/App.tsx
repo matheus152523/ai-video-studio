@@ -1027,16 +1027,28 @@ export default function App() {
                             <h3>{item.original_name}</h3>
                             <p>{item.width} × {item.height} · {formatDuration(item.duration_seconds)} · {item.video_codec}{item.audio_codec ? ` / ${item.audio_codec}` : ""} · {formatBytes(item.size_bytes)}</p>
                           </div>
-                          <video
-                            ref={(player) => { videoPlayers.current[item.id] = player; }}
-                            className="preview-player"
-                            controls
-                            preload="metadata"
-                            crossOrigin="anonymous"
-                            src={`${API}/media/${item.id}/file`}
-                            aria-label={`Prévia de ${item.original_name}`}
-                          />
-                          {transcripts.find((transcript) => transcript.media_id === item.id) && (
+                          <div
+                            className="preview-frame"
+                            data-aspect={clipAspects[item.id] ?? "original"}
+                            style={{
+                              aspectRatio: (clipAspects[item.id] ?? "original") === "9:16" ? "9 / 16"
+                                : (clipAspects[item.id] ?? "original") === "16:9" ? "16 / 9"
+                                : (clipAspects[item.id] ?? "original") === "1:1" ? "1 / 1" : undefined,
+                            }}
+                          >
+                            <video
+                              ref={(player) => { videoPlayers.current[item.id] = player; }}
+                              className="preview-player"
+                              style={(clipAspects[item.id] ?? "original") === "original" ? undefined : {
+                                objectFit: (clipFraming[item.id] ?? DEFAULT_FRAMING).fitMode === "fill" ? "cover" : "contain",
+                                objectPosition: `${(clipFraming[item.id] ?? DEFAULT_FRAMING).focalX * 100}% ${(clipFraming[item.id] ?? DEFAULT_FRAMING).focalY * 100}%`,
+                              }}
+                              controls
+                              preload="metadata"
+                              crossOrigin="anonymous"
+                              src={`${API}/media/${item.id}/file`}
+                              aria-label={`Prévia de ${item.original_name}`} />
+                          </div>                          {transcripts.find((transcript) => transcript.media_id === item.id) && (
                             <details className="transcript-details">
                               <summary>
                                 Transcrição · {transcripts.find((transcript) => transcript.media_id === item.id)?.language ?? "idioma não detectado"} · {transcripts.find((transcript) => transcript.media_id === item.id)?.segments.length ?? 0} segmentos
