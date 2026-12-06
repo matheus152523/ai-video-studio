@@ -1061,7 +1061,7 @@ export default function App() {
                   <div className="project-meta">
                     <h3>{project.name}</h3>
                     <p>Projeto local · atualizado {new Date(project.updated_at).toLocaleString()}{project.is_archived ? " · Arquivado" : ""}</p>
-                    {project.tags.length > 0 && <p className="project-tags">{project.tags.map((tag) => <span key={tag}>{tag}</span>)}</p>
+                    {project.tags.length > 0 && <p className="project-tags">{project.tags.map((tag) => <span key={tag}>{tag}</span>)}</p>}
                     {collections.some((collection) => collection.project_ids.includes(project.id)) && <div className="project-tags">{collections.filter((collection) => collection.project_ids.includes(project.id)).map((collection) => <span key={collection.id}>{collection.name} <button type="button" className="button quiet" aria-label={`Remover ${project.name} da coleção ${collection.name}`} onClick={() => void removeProjectFromCollection(project.id, collection.id)}>×</button></span>)}</div>}
                   </div>
                   <div className="project-actions">
