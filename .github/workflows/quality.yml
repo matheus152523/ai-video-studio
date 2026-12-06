@@ -78,8 +78,18 @@ jobs:
           done
           echo "Packaged API sidecar did not become healthy." >&2
           exit 1
-      - run: npm run tauri:build -- --no-bundle
+      - name: Build Debian installer
+        run: npm run tauri:build -- --bundles deb
         working-directory: apps/desktop
+      - name: Install and remove generated Debian package
+        shell: bash
+        run: |
+          deb_file="$(find apps/desktop/src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.deb' -print -quit)"
+          test -n "$deb_file"
+          package_name="$(dpkg-deb -f "$deb_file" Package)"
+          sudo apt-get install -y "$deb_file"
+          dpkg-query --show "$package_name"
+          sudo apt-get remove -y "$package_name"
 
   desktop-shell-windows:
     runs-on: windows-2022
@@ -119,5 +129,15 @@ jobs:
           } finally {
             if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
           }
-      - run: npm run tauri:build -- --no-bundle
+      - name: Build Windows MSI installer
+        run: npm run tauri:build -- --bundles msi
         working-directory: apps/desktop
+      - name: Install and remove generated Windows MSI
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem "apps/desktop/src-tauri/target/release/bundle/msi" -Filter "*.msi" | Select-Object -First 1
+          if (-not $installer) { throw "Tauri did not generate an MSI installer." }
+          $install = Start-Process -FilePath "msiexec.exe" -ArgumentList "/i `"$($installer.FullName)`" /qn /norestart" -Wait -PassThru
+          if ($install.ExitCode -notin @(0, 3010)) { throw "MSI installation failed with exit code $($install.ExitCode)." }
+          $remove = Start-Process -FilePath "msiexec.exe" -ArgumentList "/x `"$($installer.FullName)`" /qn /norestart" -Wait -PassThru
+          if ($remove.ExitCode -notin @(0, 3010)) { throw "MSI removal failed with exit code $($remove.ExitCode)." }
