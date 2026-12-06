@@ -10,6 +10,7 @@ Plataforma open source e local-first para transformar vídeos autorizados em cor
 - Fase 4 — mídia: importação local, pré-visualização, corte manual e exportação MP4.
 - Fase 5 — transcrição: faster-whisper local opcional, timestamps de segmentos e palavras.
 - Fase 6 — revisão: edição do texto por segmento, preenchimento do intervalo de corte a partir dos timestamps e exportação de legendas SRT/VTT.
+- Análise local experimental: destaca até cinco segmentos por sinais textuais explicáveis. Não é classificação de viralidade nem modelo de IA; a pessoa revisa cada sugestão.
 
 ## Executar
 
@@ -39,7 +40,7 @@ Verificações automatizadas: `python -m pytest` em `services/api` e `npm run bu
 
 ### Transcrição local opcional
 
-Instale o extra `transcription` e configure `AI_VIDEO_STUDIO_WHISPER_MODEL` para apontar a um modelo faster-whisper já instalado localmente. A aplicação não baixa modelos ou tokenizers e não envia mídia para serviços externos. Veja [as instruções de transcrição](docs/ai/transcription.md).
+Instale o extra `transcription` e configure `AI_VIDEO_STUDIO_WHISPER_MODEL` para apontar a um modelo faster-whisper já instalado localmente. A aplicação não baixa modelos ou tokenizers e não envia mídia para serviços externos. Veja [as instruções de transcrição](docs/ai/transcription.md) e a [triagem experimental de trechos](docs/ai/highlights.md).
 
 ## Princípios
 
