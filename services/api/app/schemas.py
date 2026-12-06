@@ -61,3 +61,40 @@ class ClipRead(BaseModel):
     file_name: str
     size_bytes: int
     created_at: str
+
+
+class TranscriptWord(BaseModel):
+    start: float
+    end: float
+    text: str
+
+
+class TranscriptSegment(BaseModel):
+    start: float
+    end: float
+    text: str
+    words: list[TranscriptWord] = Field(default_factory=list)
+
+
+class TranscriptRead(BaseModel):
+    id: str
+    media_id: str
+    language: str | None
+    language_probability: float | None
+    model_name: str
+    segments: list[TranscriptSegment]
+    created_at: str
+
+
+class TaskRead(BaseModel):
+    id: str
+    kind: str
+    project_id: str
+    media_id: str
+    status: str
+    progress: float
+    message: str
+    error_message: str | None
+    result_id: str | None
+    created_at: str
+    updated_at: str
