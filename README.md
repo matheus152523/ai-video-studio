@@ -4,7 +4,9 @@ Plataforma open source e local-first para transformar vídeos autorizados em cor
 
 ## Estado
 
-Fase 1 — planejamento técnico. O escopo, a arquitetura inicial, os módulos, a estrutura do repositório, as dependências e o roteiro estão documentados em [docs/architecture/phase-1.md](docs/architecture/phase-1.md).
+- Fase 1 — planejamento técnico: arquitetura e escopo em [docs/architecture/phase-1.md](docs/architecture/phase-1.md).
+- Fase 2 — design: identidade, navegação, telas e estados em [docs/design/phase-2.md](docs/design/phase-2.md); tokens iniciais em [apps/desktop/src/styles/tokens.css](apps/desktop/src/styles/tokens.css).
+- Próxima: Fase 3 — fundação da aplicação e persistência local.
 
 ## Princípios
 
@@ -14,6 +16,4 @@ Fase 1 — planejamento técnico. O escopo, a arquitetura inicial, os módulos, 
 - Resultados de IA são sugestões explicáveis e editáveis, não garantias de desempenho ou viralização.
 - Projetos e edições são preservados em formato não destrutivo.
 
-## Próxima etapa
-
-Após revisar o planejamento da Fase 1, a Fase 2 define a identidade visual e os fluxos de interface. A implementação de funcionalidades começa pela fundação descrita no roteiro, com entregas pequenas e verificáveis.
+O repositório está em desenvolvimento; capacidades ainda não implementadas são descritas como planejadas, não como disponíveis.
