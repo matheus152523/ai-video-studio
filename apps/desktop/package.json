@@ -10,7 +10,8 @@
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
-    "tauri:assets": "tauri icon src-tauri/app-icon.svg"
+    "tauri:assets": "tauri icon src-tauri/app-icon.svg",
+    "sidecar:build": "python ../../scripts/build_sidecar.py"
   },
   "dependencies": {
     "@vitejs/plugin-react": "^4.3.4",
