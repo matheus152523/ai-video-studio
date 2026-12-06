@@ -170,7 +170,19 @@ def test_local_highlights_run_as_task_cache_and_invalidate_after_transcript_edit
 
         rerun = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights")
         assert rerun.status_code == 202
-        assert rerun.json()["status"] == "completed"
+        rerun_task = rerun.json()
+        assert rerun_task["status"] in {"queued", "running", "completed"}
+        # Background execution can be scheduled just after the request returns.
+        # Observe the task through the public API rather than assuming the worker
+        # finished before the response was serialized.
+        for _ in range(50):
+            rerun_state = client.get(f"/api/v1/tasks/{rerun_task['id']}")
+            assert rerun_state.status_code == 200
+            if rerun_state.json()["status"] in {"completed", "failed", "cancelled"}:
+                break
+            import time
+            time.sleep(0.02)
+        assert rerun_state.json()["status"] == "completed", rerun_state.text
         assert len(generated) == 2
 
 
