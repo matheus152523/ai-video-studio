@@ -1,19 +1,30 @@
 from __future__ import annotations
 
+import mimetypes
 import shutil
+from pathlib import Path
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
 
 from fastapi import FastAPI, File, HTTPException, Response, UploadFile, status
+from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from .database import connect, data_directory, initialize_database
-from .media import MAX_UPLOAD_BYTES, save_upload
-from .schemas import HealthRead, MediaRead, ProjectCreate, ProjectRead, ProjectRename
+from .media import MAX_UPLOAD_BYTES, render_clip, save_upload
+from .schemas import (
+    ClipCreate,
+    ClipRead,
+    HealthRead,
+    MediaRead,
+    ProjectCreate,
+    ProjectRead,
+    ProjectRename,
+)
 
 ALLOWED_ORIGINS = {
     "http://localhost:1420",
@@ -278,6 +289,148 @@ def import_project_media(
     )
 
 
+
+
+@app.get("/api/v1/media/{media_id}/file")
+def preview_media(media_id: str) -> FileResponse:
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT original_name, stored_path FROM media WHERE id = ?",
+            (media_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Media not found")
+    path = Path(row["stored_path"])
+    if not path.is_file():
+        raise HTTPException(status_code=410, detail="The original media file is missing.")
+    media_type = mimetypes.guess_type(row["original_name"])[0] or "application/octet-stream"
+    return FileResponse(
+        path,
+        media_type=media_type,
+        filename=row["original_name"],
+        content_disposition_type="inline",
+    )
+
+
+@app.get("/api/v1/projects/{project_id}/clips", response_model=list[ClipRead])
+def list_project_clips(project_id: str) -> list[ClipRead]:
+    with connect() as connection:
+        exists = connection.execute(
+            "SELECT 1 FROM projects WHERE id = ?", (project_id,)
+        ).fetchone()
+        if not exists:
+            raise HTTPException(status_code=404, detail="Project not found")
+        rows = connection.execute(
+            """
+            SELECT id, project_id, media_id, start_seconds, end_seconds,
+                   output_path, size_bytes, created_at
+            FROM clips WHERE project_id = ? ORDER BY created_at DESC
+            """,
+            (project_id,),
+        ).fetchall()
+    return [
+        ClipRead(
+            id=row["id"],
+            project_id=row["project_id"],
+            media_id=row["media_id"],
+            start_seconds=row["start_seconds"],
+            end_seconds=row["end_seconds"],
+            duration_seconds=row["end_seconds"] - row["start_seconds"],
+            file_name=Path(row["output_path"]).name,
+            size_bytes=row["size_bytes"],
+            created_at=row["created_at"],
+        )
+        for row in rows
+    ]
+
+
+@app.post(
+    "/api/v1/projects/{project_id}/media/{media_id}/clips",
+    response_model=ClipRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead:
+    with connect() as connection:
+        source = connection.execute(
+            """
+            SELECT stored_path, duration_seconds
+            FROM media WHERE id = ? AND project_id = ?
+            """,
+            (media_id, project_id),
+        ).fetchone()
+    if not source:
+        raise HTTPException(status_code=404, detail="Media not found in this project.")
+    if payload.end_seconds > source["duration_seconds"]:
+        raise HTTPException(
+            status_code=422,
+            detail="Clip end must not exceed the source video duration.",
+        )
+
+    clip_id = str(uuid4())
+    output_path = data_directory() / "exports" / project_id / f"{clip_id}.mp4"
+    size_bytes = render_clip(
+        Path(source["stored_path"]),
+        output_path,
+        payload.start_seconds,
+        payload.end_seconds,
+    )
+    created_at = now_iso()
+    try:
+        with connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO clips (
+                    id, project_id, media_id, start_seconds, end_seconds,
+                    output_path, size_bytes, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    clip_id,
+                    project_id,
+                    media_id,
+                    payload.start_seconds,
+                    payload.end_seconds,
+                    str(output_path),
+                    size_bytes,
+                    created_at,
+                ),
+            )
+    except Exception:
+        output_path.unlink(missing_ok=True)
+        raise
+
+    return ClipRead(
+        id=clip_id,
+        project_id=project_id,
+        media_id=media_id,
+        start_seconds=payload.start_seconds,
+        end_seconds=payload.end_seconds,
+        duration_seconds=payload.end_seconds - payload.start_seconds,
+        file_name=output_path.name,
+        size_bytes=size_bytes,
+        created_at=created_at,
+    )
+
+
+@app.get("/api/v1/clips/{clip_id}/file")
+def download_clip(clip_id: str) -> FileResponse:
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT output_path FROM clips WHERE id = ?", (clip_id,)
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Clip not found")
+    path = Path(row["output_path"])
+    if not path.is_file():
+        raise HTTPException(status_code=410, detail="The rendered clip file is missing.")
+    return FileResponse(
+        path,
+        media_type="video/mp4",
+        filename=path.name,
+        content_disposition_type="attachment",
+    )
+
+
 @app.delete("/api/v1/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_project(project_id: str) -> Response:
     with connect() as connection:
@@ -285,4 +438,5 @@ def delete_project(project_id: str) -> Response:
     if cursor.rowcount == 0:
         raise HTTPException(status_code=404, detail="Project not found")
     shutil.rmtree(data_directory() / "media" / project_id, ignore_errors=True)
+    shutil.rmtree(data_directory() / "exports" / project_id, ignore_errors=True)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
