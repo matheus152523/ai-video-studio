@@ -35,7 +35,7 @@ npm install
 npm run dev
 ```
 
-Abra o endereço local informado pelo Vite. A API também expõe OpenAPI em `http://127.0.0.1:8765/docs`. Os dados ficam no diretório local da aplicação; `AI_VIDEO_STUDIO_DATA_DIR` altera a localização.
+Abra o endereço local informado pelo Vite. A API também expõe OpenAPI em `http://127.0.0.1:8765/docs`. Os dados ficam no diretório local da aplicação; `AI_VIDEO_STUDIO_DATA_DIR` altera a localização. Transcrição, busca semântica e análise contextual compartilham um limite local de concorrência (padrão: 1 tarefa de IA; configurável de 1 a 8 por `AI_VIDEO_STUDIO_MAX_CONCURRENT_AI_TASKS` antes de iniciar a API).
 
 Importa MP4, MKV, MOV, WebM, M4V e AVI, até 5 GiB por arquivo. No projeto, pré-visualize a fonte, transcreva quando um modelo local estiver configurado e gere cortes de até cinco minutos. Exportação de vídeo é local e não destrói a fonte. Tarefas locais em execução não podem ser retomadas após reiniciar o serviço. Use **Backup ZIP** na biblioteca para baixar fontes, exports, transcrições e rascunhos. Use **Restaurar backup** para validar o ZIP e recuperar o projeto como um novo projeto local; o processo verifica manifesto, tamanhos, checksums e caminhos. Reserve espaço para uma cópia adicional dos vídeos. A exclusão de um projeto é bloqueada enquanto uma tarefa estiver ativa; cancele a tarefa e espere o estado final para remover o projeto com segurança.
 
