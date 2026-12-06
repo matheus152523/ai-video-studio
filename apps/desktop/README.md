@@ -30,4 +30,4 @@ The Tauri hook builds a host-native API sidecar when source files change. Its ru
 
 ## Build
 
-`npm run tauri:build` builds the frontend and sidecar for the current host, generates platform icons from `src-tauri/app-icon.svg`, and creates a native installer. FFmpeg/ffprobe remain system dependencies. The current CI only compiles the Linux shell without packaging an installer; Windows and macOS installers still need validation.
+`npm run tauri:build` builds the frontend and sidecar for the current host, generates platform icons from `src-tauri/app-icon.svg`, and creates a native installer. FFmpeg/ffprobe remain system dependencies. CI builds a Debian package and installs/removes it. It builds and validates the Windows MSI and macOS DMG, including mounting the DMG and checking that the app bundle is present. These checks validate the package artifacts and the local API sidecar, but they do not launch the installed GUI. FFmpeg/ffprobe remain system dependencies.
