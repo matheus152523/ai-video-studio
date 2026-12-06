@@ -3,6 +3,7 @@ from __future__ import annotations
 import mimetypes
 import shutil
 from pathlib import Path
+from typing import Literal
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -27,6 +28,7 @@ from .schemas import (
     ProjectRename,
     TaskRead,
     TranscriptRead,
+    TranscriptSegmentEdit,
 )
 
 ALLOWED_ORIGINS = {
@@ -426,6 +428,107 @@ def get_transcription(transcription_id: str) -> TranscriptRead:
     if not row:
         raise HTTPException(status_code=404, detail="Transcription not found")
     return transcript_from_row(row)
+
+
+
+
+def subtitle_timestamp(seconds: float, separator: str) -> str:
+    milliseconds = max(0, round(seconds * 1000))
+    hours, remainder = divmod(milliseconds, 3_600_000)
+    minutes, remainder = divmod(remainder, 60_000)
+    whole_seconds, millis = divmod(remainder, 1000)
+    return f"{hours:02}:{minutes:02}:{whole_seconds:02}{separator}{millis:03}"
+
+
+@app.patch(
+    "/api/v1/transcriptions/{transcription_id}/segments/{segment_index}",
+    response_model=TranscriptRead,
+)
+def edit_transcript_segment(
+    transcription_id: str,
+    segment_index: int,
+    payload: TranscriptSegmentEdit,
+) -> TranscriptRead:
+    import json
+
+    with connect() as connection:
+        row = connection.execute(
+            """
+            SELECT id, media_id, language, language_probability,
+                   model_name, segments_json, created_at
+            FROM transcriptions WHERE id = ?
+            """,
+            (transcription_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Transcription not found")
+        segments = json.loads(row["segments_json"])
+        if segment_index < 0 or segment_index >= len(segments):
+            raise HTTPException(status_code=404, detail="Transcript segment not found")
+        segments[segment_index]["text"] = payload.text
+        encoded = json.dumps(segments, ensure_ascii=False, separators=(",", ":"))
+        connection.execute(
+            "UPDATE transcriptions SET segments_json = ? WHERE id = ?",
+            (encoded, transcription_id),
+        )
+        updated = connection.execute(
+            """
+            SELECT id, media_id, language, language_probability,
+                   model_name, segments_json, created_at
+            FROM transcriptions WHERE id = ?
+            """,
+            (transcription_id,),
+        ).fetchone()
+    return transcript_from_row(updated)
+
+
+@app.get("/api/v1/transcriptions/{transcription_id}/subtitles")
+def download_subtitles(
+    transcription_id: str,
+    format: Literal["srt", "vtt"] = "srt",
+) -> Response:
+    import json
+
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT segments_json FROM transcriptions WHERE id = ?",
+            (transcription_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Transcription not found")
+
+    segments = json.loads(row["segments_json"])
+    blocks: list[str] = []
+    for segment in segments:
+        text = str(segment.get("text", "")).strip()
+        if not text:
+            continue
+        start = float(segment["start"])
+        end = float(segment["end"])
+        if end <= start:
+            continue
+        separator = "," if format == "srt" else "."
+        cue = (
+            f"{subtitle_timestamp(start, separator)} --> "
+            f"{subtitle_timestamp(end, separator)}\n{text}"
+        )
+        blocks.append(cue)
+
+    if format == "vtt":
+        body = "WEBVTT\n\n" + "\n\n".join(blocks)
+        media_type = "text/vtt; charset=utf-8"
+    else:
+        numbered = [f"{index}\n{block}" for index, block in enumerate(blocks, start=1)]
+        body = "\n\n".join(numbered)
+        media_type = "application/x-subrip; charset=utf-8"
+
+    return Response(
+        content=body,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="transcription-{transcription_id}.{format}"'
+        },
+    )
 
 
 @app.get("/api/v1/media/{media_id}/file")
