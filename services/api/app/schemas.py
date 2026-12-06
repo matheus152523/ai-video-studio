@@ -254,6 +254,7 @@ class HardwareRead(BaseModel):
     nvidia_gpu_detected: bool
     gpus: list[HardwareGpuRead]
     cuda_runtime_available: bool | None
+    ai_task_concurrency_limit: int = Field(ge=1, le=8)
 
 
 class TranscriptSearchHit(BaseModel):
