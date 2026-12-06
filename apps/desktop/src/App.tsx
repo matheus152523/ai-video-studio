@@ -154,6 +154,7 @@ export default function App() {
   const [clipRanges, setClipRanges] = useState<Record<string, ClipRange>>({});
   const [draftSaveStatus, setDraftSaveStatus] = useState<Record<string, DraftStatus | undefined>>({});
   const draftTimers = useRef<Record<string, number>>({});
+  const videoPlayers = useRef<Record<string, HTMLVideoElement | null>>({});
   const [renderingId, setRenderingId] = useState<string | null>(null);
   const [batchRanges, setBatchRanges] = useState<QueuedClipRange[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
@@ -371,6 +372,12 @@ export default function App() {
     } finally {
       setImporting(false);
     }
+  }
+
+  function selectClipRange(mediaId: string, start: number, end: number) {
+    updateClipRange(mediaId, { start: String(start), end: String(end) });
+    const player = videoPlayers.current[mediaId];
+    if (player) player.currentTime = start;
   }
 
   function updateClipRange(mediaId: string, range: ClipRange) {
@@ -749,6 +756,7 @@ export default function App() {
                             <p>{item.width} × {item.height} · {formatDuration(item.duration_seconds)} · {item.video_codec}{item.audio_codec ? ` / ${item.audio_codec}` : ""} · {formatBytes(item.size_bytes)}</p>
                           </div>
                           <video
+                            ref={(player) => { videoPlayers.current[item.id] = player; }}
                             className="preview-player"
                             controls
                             preload="metadata"
@@ -789,10 +797,7 @@ export default function App() {
                                                     <button
                                                       className="button quiet"
                                                       type="button"
-                                                      onClick={() => updateClipRange(item.id, {
-                                                        start: String(suggestion.start),
-                                                        end: String(suggestion.end),
-                                                      })}
+                                                      onClick={() => selectClipRange(item.id, suggestion.start, suggestion.end)}
                                                     >
                                                       Usar intervalo no corte
                                                     </button>
@@ -834,7 +839,7 @@ export default function App() {
                                                 <button
                                                   className="button quiet"
                                                   type="button"
-                                                  onClick={() => updateClipRange(item.id, { start: String(segment.start), end: String(segment.end) })}
+                                                  onClick={() => selectClipRange(item.id, segment.start, segment.end)}
                                                 >
                                                   Usar intervalo no corte
                                                 </button>
