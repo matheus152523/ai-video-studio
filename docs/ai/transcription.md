@@ -28,13 +28,14 @@ Video and audio stay on this device during transcription. The model path and tra
 
 ## Task behavior
 
-The API creates a local task and exposes its state at `GET /api/v1/tasks/{task_id}`. Completed transcripts can be listed by project and fetched by ID. Progress follows the last processed audio timestamp, so it does not predict remaining runtime. Tasks execute in the API process; a service restart marks unfinished work as failed rather than resuming it.
+The API creates a local task and exposes its state at `GET /api/v1/tasks/{task_id}`. Completed transcripts can be listed by project and fetched by ID. Progress follows the last processed audio timestamp, so it does not predict remaining runtime. Tasks execute in the API process. Queued tasks can be cancelled immediately; a running task stops cooperatively at a segment boundary. A service restart marks unfinished work as failed rather than resuming it.
 
 ## Current limits
 
 - CPU INT8 inference only; GPU selection is not exposed yet.
 - No speaker diarization, translation, or automatic correction.
 - Transcript segments can be edited in the app; the edited text is used in SRT/VTT downloads. A segment timestamp can fill the manual clip range. Captions are not burned into rendered MP4 files.
+- Cancellation is cooperative and may wait until faster-whisper yields its next segment. It does not force-kill FFmpeg or the model runtime.
 - Actual model quality, memory use, and processing speed depend on the selected model and hardware. The CI test stubs the model and checks task storage; it does not benchmark or validate a real model.
 
 
