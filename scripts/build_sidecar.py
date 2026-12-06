@@ -37,7 +37,7 @@ def main() -> None:
 
     extension = ".exe" if "windows" in target else ""
     output = DESKTOP_BINARIES / f"ai-video-studio-api-{target}{extension}"
-    sources = [API_DIR / "desktop_entry.py", API_DIR / "pyproject.toml"]
+    sources = [Path(__file__).resolve(), API_DIR / "desktop_entry.py", API_DIR / "pyproject.toml"]
     sources.extend((API_DIR / "app").rglob("*.py"))
     latest_source = max(path.stat().st_mtime for path in sources if path.is_file())
     if (
