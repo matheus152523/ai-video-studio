@@ -10,7 +10,7 @@ From `services/api`, install the optional dependency:
 python -m pip install -e ".[transcription]"
 ```
 
-Set `AI_VIDEO_STUDIO_WHISPER_MODEL` to a local CTranslate2 model directory with `config.json` and `tokenizer.json`:
+Set `AI_VIDEO_STUDIO_WHISPER_MODEL` to a local CTranslate2 model directory containing `model.bin`, `config.json`, and `tokenizer.json`:
 
 ```powershell
 $env:AI_VIDEO_STUDIO_WHISPER_MODEL = "D:\Models\faster-whisper-small"
@@ -18,7 +18,7 @@ $env:AI_VIDEO_STUDIO_WHISPER_MODEL = "D:\Models\faster-whisper-small"
 
 Then restart the API and choose **Transcrever localmente** on an imported video. The service extracts mono 16 kHz audio with FFmpeg, runs faster-whisper in CPU INT8 mode, detects the language, and stores text with segment and word timestamps in the local SQLite database.
 
-The directory must already exist. AI Video Studio does not download weights or tokenizers and loads the model in local-only mode. faster-whisper accepts local CTranslate2 model directories; its upstream documentation describes model conversion and local loading. See [faster-whisper installation and usage](https://github.com/SYSTRAN/faster-whisper#model-conversion).
+The directory and all three files must already exist. AI Video Studio does not download weights or tokenizers and loads the model in local-only mode. faster-whisper accepts local CTranslate2 model directories; its upstream documentation describes model conversion and local loading. See [faster-whisper installation and usage](https://github.com/SYSTRAN/faster-whisper#model-conversion).
 
 ## License and data handling
 
