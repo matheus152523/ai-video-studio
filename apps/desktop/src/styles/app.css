@@ -83,3 +83,15 @@ footer { margin-top: 52px; color: var(--color-text-subtle); font-size: 11px; tex
 .empty-state.compact { padding: 22px; }
 .empty-state.compact p { margin: 0; }
 .media-card { display: flex; align-items: center; gap: 14px; padding: 12px 15px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-raised); }
+
+.media-content { min-width: 0; flex: 1; }
+.preview-player { display: block; width: 100%; max-height: 440px; margin-top: 14px; border-radius: var(--radius-sm); background: #050607; }
+.trim-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 13px; }
+.trim-controls label { display: grid; gap: 5px; color: var(--color-text-muted); font-size: 11px; }
+.trim-controls input { width: 112px; }
+.trim-controls .button { min-height: 40px; }
+.clip-results { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--color-border); }
+.clip-results h3 { margin-bottom: 12px; font-size: 14px; }
+.muted { margin: 0; color: var(--color-text-subtle); font-size: 12px; }
+.clip-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.clip-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--color-surface-raised); color: var(--color-text-muted); font-size: 12px; }
