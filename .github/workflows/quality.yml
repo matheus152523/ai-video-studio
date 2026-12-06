@@ -90,6 +90,13 @@ jobs:
           sudo apt-get install -y "./$deb_file"
           dpkg-query --show "$package_name"
           sudo apt-get remove -y "$package_name"
+      - name: Upload Debian installer for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-video-studio-debian-x86_64
+          path: apps/desktop/src-tauri/target/release/bundle/deb/*.deb
+          if-no-files-found: error
+          retention-days: 14
 
   desktop-shell-windows:
     runs-on: windows-2022
@@ -141,6 +148,13 @@ jobs:
           if ($install.ExitCode -notin @(0, 3010)) { throw "MSI installation failed with exit code $($install.ExitCode)." }
           $remove = Start-Process -FilePath "msiexec.exe" -ArgumentList "/x `"$($installer.FullName)`" /qn /norestart" -Wait -PassThru
           if ($remove.ExitCode -notin @(0, 3010)) { throw "MSI removal failed with exit code $($remove.ExitCode)." }
+      - name: Upload Windows MSI for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-video-studio-windows-x86_64
+          path: apps/desktop/src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+          retention-days: 14
 
   desktop-shell-macos:
     runs-on: macos-15
@@ -195,3 +209,10 @@ jobs:
           app_bundle="$(find "$mount_dir" -maxdepth 1 -name '*.app' -print -quit)"
           test -n "$app_bundle"
           hdiutil detach "$mount_dir"
+      - name: Upload macOS DMG for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-video-studio-macos-aarch64
+          path: apps/desktop/src-tauri/target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 14
