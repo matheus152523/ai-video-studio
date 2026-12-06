@@ -387,6 +387,22 @@ def test_queued_transcription_can_be_cancelled_without_starting(tmp_path, monkey
             ).fetchone()[0]
         assert transcript_count == 0
 
+        running_task_id = str(uuid4())
+        with database.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO tasks (
+                    id, kind, project_id, media_id, status, progress, message,
+                    created_at, updated_at
+                ) VALUES (?, 'transcription', ?, ?, 'running', 20, 'Transcribing', ?, ?)
+                """,
+                (running_task_id, project["id"], media["id"], timestamp, timestamp),
+            )
+        pending_cancel = client.post(f"/api/v1/tasks/{running_task_id}/cancel")
+        assert pending_cancel.status_code == 200
+        assert pending_cancel.json()["status"] == "cancel_requested"
+        assert "waiting" in pending_cancel.json()["message"].lower()
+
 
 def test_restart_marks_unfinished_transcription_as_failed(tmp_path, monkeypatch):
     from datetime import datetime, timezone
