@@ -9,7 +9,7 @@ Plataforma open source e local-first para transformar vídeos autorizados em cor
 - Fase 3 — fundação: API local de projetos com SQLite e biblioteca React.
 - Fase 4 — mídia: importação local, pré-visualização, corte manual e exportação MP4.
 - Fase 5 — transcrição: faster-whisper local opcional, timestamps de segmentos e palavras, cancelamento cooperativo.
-- Fase 6 — revisão: edição do texto por segmento, preenchimento do intervalo de corte a partir dos timestamps e exportação de legendas SRT/VTT.
+- Fase 6 — revisão: edição do texto por segmento, rascunhos de intervalo salvos localmente, preenchimento do corte a partir de timestamps e exportação de legendas SRT/VTT.
 - Análise local experimental: destaca até cinco segmentos por sinais textuais explicáveis. Não é classificação de viralidade nem modelo de IA; a pessoa revisa cada sugestão.
 
 ## Executar
@@ -64,7 +64,7 @@ npm run tauri:dev
 
 Para criar o instalador da plataforma atual, rode `npm run tauri:build` em `apps/desktop`. O build compila a API como sidecar e inclui o código de execução de faster-whisper, mas não inclui FFmpeg nem pesos de modelo. Em builds de produção, a shell inicia e encerra o sidecar junto com o aplicativo. No modo de desenvolvimento, inicie a API separadamente.
 
-O CI compila a shell e o sidecar em Linux sem gerar instalador. Builds e instalação em Windows/macOS ainda precisam de validação específica antes de anunciar suporte ou publicar binários.
+O CI compila a shell e o sidecar em Linux, Windows e macOS; também cria e verifica instaladores Debian, MSI e DMG, incluindo instalação/remoção ou montagem em ambientes descartáveis. Isso não substitui testes da interface gráfica instalada em máquinas reais; suporte e publicação continuam condicionados à revisão do checklist de release.
 
 ## Princípios
 
