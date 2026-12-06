@@ -15,7 +15,7 @@ Mudanças relevantes do AI Video Studio.
 - Análise contextual opcional de transcrições com Ollama local, tarefas canceláveis e cache reutilizável sem o modelo ativo.
 - Exportação SRT/VTT alinhada ao intervalo e ao tempo de cada corte.
 - Seleção de trechos de transcrição/sugestões para a fila e montagem de até 30 intervalos de um mesmo vídeo em MP4, preservando a ordem e rebaseando as legendas.
-- Exclusão local de MP4 exportados com preservação da mídia original.
+- Pré-visualização inline de MP4 exportados e exclusão local com preservação da mídia original.
 
 ### Limitações conhecidas
 - Formatos diferentes do original usam ajuste central proporcional com barras pretas; não há rastreamento de rosto nem reposicionamento inteligente.

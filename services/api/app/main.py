@@ -1147,6 +1147,20 @@ def delete_clip(clip_id: str) -> Response:
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@app.get("/api/v1/clips/{clip_id}/preview")
+def preview_clip(clip_id: str) -> FileResponse:
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT output_path FROM clips WHERE id = ?", (clip_id,)
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Clip not found")
+    path = Path(row["output_path"])
+    if not path.is_file():
+        raise HTTPException(status_code=410, detail="The rendered clip file is missing.")
+    return FileResponse(path, media_type="video/mp4", content_disposition_type="inline")
+
+
 @app.get("/api/v1/clips/{clip_id}/file")
 def download_clip(clip_id: str) -> FileResponse:
     with connect() as connection:

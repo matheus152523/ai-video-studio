@@ -194,6 +194,11 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
         montage_download = client.get(f"/api/v1/clips/{montage_payload['id']}/file")
         assert montage_download.status_code == 200
         assert len(montage_download.content) == montage_payload["size_bytes"]
+        preview = client.get(f"/api/v1/clips/{montage_payload['id']}/preview")
+        assert preview.status_code == 200
+        assert preview.headers["content-type"].startswith("video/mp4")
+        assert "inline" in preview.headers["content-disposition"]
+        assert preview.content == montage_download.content
         with database.connect() as connection:
             connection.execute(
                 """

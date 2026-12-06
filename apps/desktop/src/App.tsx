@@ -1200,6 +1200,10 @@ export default function App() {
                   {clips.map((clip) => (
                     <li key={clip.id}>
                       <span>{formatDuration(clip.duration_seconds)} · {clip.aspect_ratio} · {formatBytes(clip.size_bytes)}</span>
+                      <details className="clip-preview">
+                        <summary>Pré-visualizar MP4</summary>
+                        <video controls preload="none" src={`${API}/clips/${clip.id}/preview`} aria-label="Pré-visualização do corte exportado" />
+                      </details>
                       <button className="button quiet" type="button" onClick={() => void deleteClip(clip)}>
                         Excluir MP4
                       </button>
