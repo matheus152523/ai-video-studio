@@ -15,7 +15,7 @@ fn main() {
 
                 let (mut events, child) = app
                     .shell()
-                    .sidecar("binaries/ai-video-studio-api")?
+                    .sidecar("ai-video-studio-api")?
                     .spawn()?;
                 app.manage(ApiProcess(Mutex::new(Some(child))));
 
