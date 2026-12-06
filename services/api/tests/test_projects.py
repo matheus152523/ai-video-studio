@@ -566,6 +566,7 @@ def test_local_transcription_task_and_saved_transcript(tmp_path, monkeypatch):
         )
         assert edited.status_code == 200
         assert edited.json()["segments"][0]["text"] == "Bom dia."
+        assert edited.json()["segments"][0]["words"] == []
 
         srt = client.get(
             f"/api/v1/transcriptions/{task['result_id']}/subtitles?format=srt"
