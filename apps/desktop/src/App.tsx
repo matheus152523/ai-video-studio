@@ -20,8 +20,8 @@ type ClipFraming = { fitMode: ClipFitMode; focalX: number; focalY: number };
 type CaptionStyle = { fontSize: number; position: "top" | "center" | "bottom"; color: string; highlightColor: string };
 const DEFAULT_CAPTION_STYLE: CaptionStyle = { fontSize: 62, position: "bottom", color: "#ffffff", highlightColor: "#ffff00" };
 const DEFAULT_FRAMING: ClipFraming = { fitMode: "fit", focalX: 0.5, focalY: 0.5 };
-type AudioMix = { mediaId: string; start: number; gain: number; sourceGain: number };
-const DEFAULT_AUDIO_MIX: AudioMix = { mediaId: "", start: 0, gain: 0.5, sourceGain: 1 };
+type AudioMix = { mediaId: string; start: number; timelineStart: number; duration: number | null; fadeIn: number; fadeOut: number; gain: number; sourceGain: number };
+const DEFAULT_AUDIO_MIX: AudioMix = { mediaId: "", start: 0, timelineStart: 0, duration: null, fadeIn: 0, fadeOut: 0, gain: 0.5, sourceGain: 1 };
 type QueuedClipRange = { key: string; mediaId: string; start: number; end: number; aspectRatio: ClipAspectRatio; framing: ClipFraming; burnCaptions: boolean; highlightWords: boolean; captionStyle: CaptionStyle; audioMix: AudioMix };
 type ClipRange = { start: string; end: string };
 type DraftStatus = "saving" | "saved" | "error";
@@ -681,6 +681,10 @@ export default function App() {
           caption_highlight_color: queue[0].captionStyle.highlightColor,
           audio_media_id: queue[0].audioMix.mediaId || null,
           audio_start_seconds: queue[0].audioMix.start,
+          audio_timeline_start_seconds: queue[0].audioMix.timelineStart,
+          audio_duration_seconds: queue[0].audioMix.duration,
+          audio_fade_in_seconds: queue[0].audioMix.fadeIn,
+          audio_fade_out_seconds: queue[0].audioMix.fadeOut,
           audio_gain: queue[0].audioMix.gain,
           source_audio_gain: queue[0].audioMix.sourceGain,
         }),
@@ -754,7 +758,7 @@ export default function App() {
       const response = await fetch(`${API}/projects/${activeProject.id}/media/${item.id}/clips`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ start_seconds: start, end_seconds: end, aspect_ratio: clipAspects[item.id] ?? "original", fit_mode: (clipFraming[item.id] ?? DEFAULT_FRAMING).fitMode, focal_x: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalX, focal_y: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalY, burn_captions: clipBurnCaptions[item.id] ?? false, caption_word_highlight: clipHighlightWords[item.id] ?? false, caption_font_size: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).fontSize, caption_position: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).position, caption_color: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).color, caption_highlight_color: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).highlightColor, audio_media_id: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).mediaId || null, audio_start_seconds: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).start, audio_gain: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).gain, source_audio_gain: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).sourceGain }),
+        body: JSON.stringify({ start_seconds: start, end_seconds: end, aspect_ratio: clipAspects[item.id] ?? "original", fit_mode: (clipFraming[item.id] ?? DEFAULT_FRAMING).fitMode, focal_x: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalX, focal_y: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalY, burn_captions: clipBurnCaptions[item.id] ?? false, caption_word_highlight: clipHighlightWords[item.id] ?? false, caption_font_size: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).fontSize, caption_position: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).position, caption_color: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).color, caption_highlight_color: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).highlightColor, audio_media_id: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).mediaId || null, audio_start_seconds: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).start, audio_timeline_start_seconds: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).timelineStart, audio_duration_seconds: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).duration, audio_fade_in_seconds: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).fadeIn, audio_fade_out_seconds: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).fadeOut, audio_gain: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).gain, source_audio_gain: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).sourceGain }),
       });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível renderizar o corte."));
       await refreshClips(activeProject.id);
@@ -1471,6 +1475,27 @@ export default function App() {
                                   <input type="number" min="0" step="0.1" max={media.find((candidate) => candidate.id === (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).mediaId)?.duration_seconds}
                                     value={(clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).start}
                                     onChange={(event) => setClipAudioMix((current) => ({ ...current, [item.id]: { ...(current[item.id] ?? DEFAULT_AUDIO_MIX), start: Number(event.target.value) } }))} />
+                                </label>
+                                <label>
+                                  Posição na timeline (s)
+                                  <input type="number" min="0" step="0.1" value={(clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).timelineStart}
+                                    onChange={(event) => setClipAudioMix((current) => ({ ...current, [item.id]: { ...(current[item.id] ?? DEFAULT_AUDIO_MIX), timelineStart: Number(event.target.value) } }))} />
+                                </label>
+                                <label>
+                                  Duração da faixa (s; vazio até o fim)
+                                  <input type="number" min="0.1" step="0.1" value={(clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).duration ?? ""}
+                                    onChange={(event) => setClipAudioMix((current) => ({ ...current, [item.id]: { ...(current[item.id] ?? DEFAULT_AUDIO_MIX), duration: event.target.value === "" ? null : Number(event.target.value) } }))} />
+                                </label>
+                                <label>
+                                  Fade de entrada (s)
+                                  <input type="number" min="0" step="0.05" value={(clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).fadeIn}
+                                    onChange={(event) => setClipAudioMix((current) => ({ ...current, [item.id]: { ...(current[item.id] ?? DEFAULT_AUDIO_MIX), fadeIn: Number(event.target.value) } }))} />
+                                </label>
+                                <label>
+                                  Fade de saída (s)
+                                  <input type="number" min="0" step="0.05" value={(clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).fadeOut}
+                                    onChange={(event) => setClipAudioMix((current) => ({ ...current, [item.id]: { ...(current[item.id] ?? DEFAULT_AUDIO_MIX), fadeOut: Number(event.target.value) } }))} />
+                                  <span>A soma dos fades precisa caber na duração selecionada.</span>
                                 </label>
                                 <label>
                                   Volume da faixa adicional ({(clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).gain.toFixed(2)})
