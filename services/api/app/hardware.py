@@ -10,6 +10,7 @@ from pathlib import Path
 import psutil
 
 from .database import data_directory
+from .task_scheduler import AI_TASK_SCHEDULER
 
 
 def _existing_data_location() -> Path:
@@ -81,4 +82,5 @@ def collect_hardware() -> dict[str, object]:
         "nvidia_gpu_detected": nvidia_detected,
         "gpus": gpus,
         "cuda_runtime_available": None,
+        "ai_task_concurrency_limit": AI_TASK_SCHEDULER.concurrency,
     }
