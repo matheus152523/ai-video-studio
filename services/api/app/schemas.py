@@ -49,6 +49,7 @@ class HealthRead(BaseModel):
 
 
 ClipAspectRatio = Literal["original", "9:16", "16:9", "1:1"]
+ClipFitMode = Literal["fit", "fill"]
 HighlightCategory = Literal["overall", "funny", "emotional", "surprising", "informative", "reaction", "discussion", "story", "gameplay"]
 
 
@@ -68,12 +69,18 @@ class ClipSequenceSegment(BaseModel):
 class ClipSequenceCreate(BaseModel):
     segments: list[ClipSequenceSegment] = Field(min_length=2, max_length=30)
     aspect_ratio: ClipAspectRatio = "original"
+    fit_mode: ClipFitMode = "fit"
+    focal_x: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
+    focal_y: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
 
 
 class ClipCreate(BaseModel):
     start_seconds: float = Field(ge=0)
     end_seconds: float = Field(gt=0)
     aspect_ratio: ClipAspectRatio = "original"
+    fit_mode: ClipFitMode = "fit"
+    focal_x: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
+    focal_y: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
 
 
 class ClipRead(BaseModel):
@@ -84,6 +91,9 @@ class ClipRead(BaseModel):
     end_seconds: float
     duration_seconds: float
     aspect_ratio: ClipAspectRatio
+    fit_mode: ClipFitMode
+    focal_x: float
+    focal_y: float
     file_name: str
     size_bytes: int
     created_at: str
@@ -199,6 +209,9 @@ class ClipDraftUpdate(BaseModel):
     start_seconds: float = Field(ge=0)
     end_seconds: float = Field(gt=0)
     aspect_ratio: ClipAspectRatio = "original"
+    fit_mode: ClipFitMode = "fit"
+    focal_x: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
+    focal_y: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
 
 
 class ClipDraftRead(BaseModel):
@@ -206,6 +219,9 @@ class ClipDraftRead(BaseModel):
     start_seconds: float
     end_seconds: float
     aspect_ratio: ClipAspectRatio
+    fit_mode: ClipFitMode
+    focal_x: float
+    focal_y: float
     saved: bool
     updated_at: str | None
 
