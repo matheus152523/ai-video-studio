@@ -31,10 +31,13 @@ def test_clip_edit_draft_autosave_persists_and_checks_source_bounds(tmp_path, mo
         assert default.json()["start_seconds"] == 0
         assert default.json()["end_seconds"] == 30
         assert default.json()["aspect_ratio"] == "original"
+        assert default.json()["fit_mode"] == "fit"
+        assert default.json()["focal_x"] == 0.5
+        assert default.json()["focal_y"] == 0.5
 
         saved = client.put(
             f"/api/v1/media/{media_id}/edit-draft",
-            json={"start_seconds": 12.5, "end_seconds": 48.0, "aspect_ratio": "1:1"},
+            json={"start_seconds": 12.5, "end_seconds": 48.0, "aspect_ratio": "1:1", "fit_mode": "fill", "focal_x": 0.8, "focal_y": 0.25},
         )
         assert saved.status_code == 200
         assert saved.json()["saved"] is True
@@ -45,6 +48,9 @@ def test_clip_edit_draft_autosave_persists_and_checks_source_bounds(tmp_path, mo
         assert restored.json()["start_seconds"] == 12.5
         assert restored.json()["end_seconds"] == 48.0
         assert restored.json()["aspect_ratio"] == "1:1"
+        assert restored.json()["fit_mode"] == "fill"
+        assert restored.json()["focal_x"] == 0.8
+        assert restored.json()["focal_y"] == 0.25
         assert restored.json()["saved"] is True
 
         out_of_bounds = client.put(
@@ -98,3 +104,9 @@ def test_legacy_clip_tables_gain_default_aspect_ratio_without_recreating_data(tm
         }
     assert clip_columns["aspect_ratio"]["dflt_value"] == "'original'"
     assert draft_columns["aspect_ratio"]["dflt_value"] == "'original'"
+    assert clip_columns["fit_mode"]["dflt_value"] == "'fit'"
+    assert clip_columns["focal_x"]["dflt_value"] == "0.5"
+    assert clip_columns["focal_y"]["dflt_value"] == "0.5"
+    assert draft_columns["fit_mode"]["dflt_value"] == "'fit'"
+    assert draft_columns["focal_x"]["dflt_value"] == "0.5"
+    assert draft_columns["focal_y"]["dflt_value"] == "0.5"
