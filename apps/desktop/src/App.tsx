@@ -516,6 +516,16 @@ export default function App() {
     setHighlightAnalysisErrors((current) => ({ ...current, [transcriptionId]: "" }));
     setHighlightAnalysisMessage("Conectando ao modelo local…");
     try {
+      const cachedResponse = await fetch(API + "/transcriptions/" + transcriptionId + "/highlights");
+      if (cachedResponse.ok) {
+        const cached: LocalHighlights = await cachedResponse.json();
+        setLocalHighlights((current) => ({ ...current, [transcriptionId]: cached }));
+        setHighlightAnalysisMessage("Resultado salvo carregado sem consultar o modelo.");
+        return;
+      }
+      if (cachedResponse.status !== 404) {
+        throw new Error(await errorMessage(cachedResponse, "Não foi possível carregar o resultado salvo."));
+      }
       const started = await fetch(API + "/transcriptions/" + transcriptionId + "/highlights", { method: "POST" });
       if (!started.ok) throw new Error(await errorMessage(started, "Não foi possível iniciar a análise local."));
       const task: Task = await started.json();
@@ -876,7 +886,7 @@ export default function App() {
                                         >
                                           {highlightAnalysisTranscriptId === transcript.id
                                             ? highlightAnalysisMessage || "Analisando…"
-                                            : "Analisar com modelo local"}
+                                            : "Carregar resultado ou analisar localmente"}
                                         </button>
                                         {highlightAnalysisTranscriptId === transcript.id && highlightAnalysisTaskId && (
                                           <button className="button quiet" type="button" onClick={() => void cancelHighlightAnalysis()}>
