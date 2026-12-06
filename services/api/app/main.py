@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import json
+import hashlib
+import math
+import os
+import stat
 import mimetypes
 import shutil
 import tempfile
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Literal
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -61,17 +65,19 @@ class UploadSizeGuard:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        is_media_upload = (
+        is_project_upload = (
             scope["type"] == "http"
             and scope["method"] == "POST"
-            and scope["path"].startswith("/api/v1/projects/")
-            and scope["path"].endswith("/media")
+            and ((scope["path"].startswith("/api/v1/projects/") and scope["path"].endswith("/media"))
+                 or scope["path"] == "/api/v1/projects/restore")
         )
-        if not is_media_upload:
+        if not is_project_upload:
             await self.app(scope, receive, send)
             return
 
-        limit_with_multipart_overhead = MAX_UPLOAD_BYTES + 1024 * 1024
+        is_backup_restore = scope["path"] == "/api/v1/projects/restore"
+        upload_limit = 50 * 1024 * 1024 * 1024 if is_backup_restore else MAX_UPLOAD_BYTES
+        limit_with_multipart_overhead = upload_limit + 1024 * 1024
         headers = dict(scope.get("headers", []))
         try:
             declared_size = int(headers.get(b"content-length", b"0"))
@@ -80,7 +86,7 @@ class UploadSizeGuard:
 
         too_large_response = JSONResponse(
             status_code=413,
-            content={"detail": "The upload request exceeds the 5 GiB limit."},
+            content={"detail": "The backup upload exceeds the 50 GiB limit." if is_backup_restore else "The upload request exceeds the 5 GiB limit."},
         )
         if declared_size > limit_with_multipart_overhead:
             await too_large_response(scope, receive, send)
@@ -1188,6 +1194,278 @@ def download_clip(clip_id: str) -> FileResponse:
     )
 
 
+def _backup_safe_name(value: object) -> str:
+    name = str(value).replace("\\", "/").split("/")[-1]
+    return name if name not in ("", ".", "..") else "source-video.mp4"
+
+
+@app.post("/api/v1/projects/restore", response_model=ProjectRead, status_code=status.HTTP_201_CREATED)
+def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
+    root = data_directory().resolve()
+    staging = root / "backups" / f"restore-{uuid4()}"
+    staging.mkdir(parents=True, exist_ok=False)
+    project_id = str(uuid4())
+    now = now_iso()
+    moved: list[Path] = []
+
+    def invalid(detail: str = "The project backup is invalid or unsupported.") -> HTTPException:
+        return HTTPException(status_code=422, detail=detail)
+
+    try:
+        file.file.seek(0)
+        with zipfile.ZipFile(file.file) as archive:
+            infos = archive.infolist()
+            if not infos or len(infos) > 15002:
+                raise invalid()
+            entries = {}
+            for info in infos:
+                name = info.filename
+                parts = PurePosixPath(name).parts
+                mode = info.external_attr >> 16
+                if (not name or "\\" in name or name.startswith("/")
+                    or any(part in ("", ".", "..") for part in parts)
+                    or stat.S_ISLNK(mode) or info.is_dir()
+                    or info.flag_bits & 0x1 or info.compress_type != zipfile.ZIP_STORED
+                    or name in entries):
+                    raise invalid("The backup contains an unsafe or unsupported archive entry.")
+                entries[name] = info
+            if sum(x.file_size for x in infos) > 50 * 1024 * 1024 * 1024:
+                raise invalid("The expanded backup exceeds the 50 GiB limit.")
+            manifest_info = entries.get("manifest.json")
+            if not manifest_info or manifest_info.file_size > 10 * 1024 * 1024:
+                raise invalid()
+            manifest = json.loads(archive.read(manifest_info).decode("utf-8"))
+            if not isinstance(manifest, dict) or manifest.get("format_version") != 1:
+                raise invalid("This backup version is not supported.")
+            project = manifest.get("project")
+            media = manifest.get("media")
+            clips = manifest.get("clips", [])
+            transcripts = manifest.get("transcriptions")
+            drafts = manifest.get("clip_drafts", [])
+            if (not isinstance(project, dict) or not isinstance(project.get("name"), str)
+                or not project["name"].strip() or len(project["name"]) > 120
+                or not isinstance(media, list) or len(media) > 5000
+                or not isinstance(clips, list) or len(clips) > 10000
+                or not isinstance(transcripts, list) or len(transcripts) > 5000
+                or not isinstance(drafts, list) or len(drafts) > 5000):
+                raise invalid()
+
+            expected = {"manifest.json"}
+            media_ids: dict[str, str] = {}
+            media_targets: dict[str, Path] = {}
+            clip_ids: dict[str, str] = {}
+            clip_targets: dict[str, Path] = {}
+            extraction: list[tuple[str, Path, Path, str | None, int]] = []
+            seen_ids: set[str] = set()
+
+            def valid_id(value: object) -> bool:
+                return (isinstance(value, str) and 1 <= len(value) <= 80
+                    and all(ch.isalnum() or ch in "-_" for ch in value))
+
+            for item in media:
+                if not isinstance(item, dict):
+                    raise invalid()
+                source_id, original = item.get("id"), item.get("original_name")
+                size, digest, duration = item.get("size_bytes"), item.get("sha256"), item.get("duration_seconds")
+                if (not valid_id(source_id) or source_id in seen_ids or not isinstance(original, str)
+                    or not isinstance(size, int) or size <= 0 or not isinstance(digest, str)
+                    or len(digest) != 64 or any(ch not in "0123456789abcdefABCDEF" for ch in digest)
+                    or not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration <= 0
+                    or not isinstance(item.get("width"), int) or item["width"] <= 0
+                    or not isinstance(item.get("height"), int) or item["height"] <= 0
+                    or not isinstance(item.get("video_codec"), str) or not item["video_codec"]
+                    or (item.get("audio_codec") is not None and not isinstance(item.get("audio_codec"), str))
+                    or not isinstance(item.get("imported_at"), str)):
+                    raise invalid()
+                seen_ids.add(source_id)
+                new_id = str(uuid4())
+                media_ids[source_id] = new_id
+                archive_name = f"media/{source_id}/{_backup_safe_name(original)}"
+                info = entries.get(archive_name)
+                if not info or info.file_size != size:
+                    raise invalid("A source file is missing or does not match its manifest.")
+                expected.add(archive_name)
+                suffix = Path(_backup_safe_name(original)).suffix.lower()
+                if suffix not in {".mp4", ".mkv", ".mov", ".webm", ".m4v", ".avi"}:
+                    suffix = ".mp4"
+                staged = staging / f"{new_id}{suffix}"
+                target = root / "media" / project_id / f"{new_id}{suffix}"
+                media_targets[source_id] = target
+                extraction.append((archive_name, staged, target, digest, size))
+
+            media_by_id = {item["id"]: item for item in media}
+            for item in transcripts:
+                if (not isinstance(item, dict) or not valid_id(item.get("id"))
+                    or not isinstance(item.get("segments"), list)):
+                    raise invalid()
+                for segment in item["segments"]:
+                    if (not isinstance(segment, dict)
+                        or not isinstance(segment.get("start"), (int, float))
+                        or not isinstance(segment.get("end"), (int, float))
+                        or not math.isfinite(segment["start"]) or not math.isfinite(segment["end"])
+                        or segment["start"] < 0 or segment["end"] <= segment["start"]
+                        or not isinstance(segment.get("text"), str)
+                        or not isinstance(segment.get("words", []), list)):
+                        raise invalid("The backup contains an invalid transcript segment.")
+                    for word in segment.get("words", []):
+                        if (not isinstance(word, dict)
+                            or not isinstance(word.get("start"), (int, float))
+                            or not isinstance(word.get("end"), (int, float))
+                            or not math.isfinite(word["start"]) or not math.isfinite(word["end"])
+                            or word["start"] < 0 or word["end"] <= word["start"]
+                            or not isinstance(word.get("text"), str)):
+                            raise invalid("The backup contains invalid word timestamps.")
+            for draft in drafts:
+                if (not isinstance(draft.get("start_seconds"), (int, float))
+                    or not isinstance(draft.get("end_seconds"), (int, float))
+                    or not math.isfinite(draft["start_seconds"]) or not math.isfinite(draft["end_seconds"])
+                    or draft["start_seconds"] < 0 or draft["end_seconds"] <= draft["start_seconds"]
+                    or draft["end_seconds"] > media_by_id[draft["media_id"]]["duration_seconds"]
+                    or draft.get("aspect_ratio", "original") not in {"original", "9:16", "16:9", "1:1"}):
+                    raise invalid("The backup contains an invalid edit draft.")
+
+            seen_ids.clear()
+            for item in clips:
+                if not isinstance(item, dict):
+                    raise invalid()
+                source_id, media_id = item.get("id"), item.get("media_id")
+                size, start, end = item.get("size_bytes"), item.get("start_seconds"), item.get("end_seconds")
+                if (not valid_id(source_id) or source_id in seen_ids or media_id not in media_ids
+                    or not isinstance(size, int) or size <= 0
+                    or not isinstance(start, (int, float)) or not math.isfinite(start)
+                    or not isinstance(end, (int, float)) or not math.isfinite(end)
+                    or start < 0 or end <= start
+                    or item.get("aspect_ratio") not in {"original", "9:16", "16:9", "1:1"}):
+                    raise invalid()
+                if end > media_by_id[media_id]["duration_seconds"]:
+                    raise invalid("An exported clip exceeds its source duration.")
+                segments_json = item.get("segments_json")
+                if segments_json is not None:
+                    montage_segments = json.loads(segments_json) if isinstance(segments_json, str) else None
+                    if not isinstance(montage_segments, list) or not 2 <= len(montage_segments) <= 30:
+                        raise invalid("The backup contains invalid montage segments.")
+                    for segment in montage_segments:
+                        if (not isinstance(segment, dict)
+                            or not isinstance(segment.get("start_seconds"), (int, float))
+                            or not isinstance(segment.get("end_seconds"), (int, float))
+                            or not math.isfinite(segment["start_seconds"])
+                            or not math.isfinite(segment["end_seconds"])
+                            or segment["start_seconds"] < 0
+                            or segment["end_seconds"] <= segment["start_seconds"]
+                            or segment["end_seconds"] > media_by_id[media_id]["duration_seconds"]):
+                            raise invalid("The backup contains invalid montage timestamps.")
+                seen_ids.add(source_id)
+                new_id = str(uuid4())
+                clip_ids[source_id] = new_id
+                archive_name = f"clips/{source_id}.mp4"
+                info = entries.get(archive_name)
+                if not info or info.file_size != size:
+                    raise invalid("An exported clip is missing or does not match its manifest.")
+                expected.add(archive_name)
+                staged = staging / f"{new_id}.mp4"
+                target = root / "exports" / project_id / f"{new_id}.mp4"
+                clip_targets[source_id] = target
+                extraction.append((archive_name, staged, target, None, size))
+
+            if set(entries) != expected:
+                raise invalid("The backup contains unreferenced archive entries.")
+            if any(not isinstance(x, dict) or x.get("media_id") not in media_ids for x in transcripts):
+                raise invalid()
+            if any(not isinstance(x, dict) or x.get("media_id") not in media_ids for x in drafts):
+                raise invalid()
+
+            for archive_name, staged, _, digest_expected, size_expected in extraction:
+                digest = hashlib.sha256()
+                size = 0
+                with archive.open(entries[archive_name]) as source, staged.open("wb") as destination:
+                    while True:
+                        chunk = source.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        size += len(chunk)
+                        digest.update(chunk)
+                        destination.write(chunk)
+                if size != size_expected or (digest_expected and digest.hexdigest().casefold() != digest_expected.casefold()):
+                    raise invalid("A file size or SHA-256 checksum does not match the backup manifest.")
+
+        project_name = f"{project['name'].strip()} (restored)"[:120]
+        for _, staged, target, _, _ in extraction:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(staged, target)
+            moved.append(target)
+
+        restored = ProjectRead(id=project_id, name=project_name, created_at=now, updated_at=now)
+        with connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                (project_id, project_name, now, now),
+            )
+            for item in media:
+                source_id = item["id"]
+                connection.execute(
+                    """INSERT INTO media (
+                        id, project_id, original_name, stored_path, size_bytes, sha256,
+                        duration_seconds, width, height, video_codec, audio_codec, imported_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (media_ids[source_id], project_id, item["original_name"], str(media_targets[source_id]),
+                     item["size_bytes"], item["sha256"], item["duration_seconds"], item["width"],
+                     item["height"], item["video_codec"], item.get("audio_codec"), item["imported_at"]),
+                )
+            transcript_ids: dict[str, str] = {}
+            for item in transcripts:
+                old_id = item.get("id")
+                if not valid_id(old_id) or old_id in transcript_ids or not isinstance(item.get("segments"), list):
+                    raise invalid()
+                segments_json = json.dumps(item["segments"], ensure_ascii=False)
+                new_id = str(uuid4())
+                transcript_ids[old_id] = new_id
+                connection.execute(
+                    """INSERT INTO transcriptions (
+                        id, media_id, language, language_probability, model_name, segments_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (new_id, media_ids[item["media_id"]], item.get("language"),
+                     item.get("language_probability"), str(item.get("model_name", "restored")),
+                     segments_json, item.get("created_at", now)),
+                )
+            for item in clips:
+                segments = item.get("segments_json")
+                if segments is not None and (not isinstance(segments, str) or not isinstance(json.loads(segments), list)):
+                    raise invalid()
+                connection.execute(
+                    """INSERT INTO clips (
+                        id, project_id, media_id, start_seconds, end_seconds, aspect_ratio,
+                        output_path, size_bytes, created_at, segments_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (clip_ids[item["id"]], project_id, media_ids[item["media_id"]],
+                     item["start_seconds"], item["end_seconds"], item["aspect_ratio"],
+                     str(clip_targets[item["id"]]), item["size_bytes"], item.get("created_at", now), segments),
+                )
+            for item in drafts:
+                connection.execute(
+                    """INSERT INTO clip_drafts (media_id, start_seconds, end_seconds, aspect_ratio, updated_at)
+                    VALUES (?, ?, ?, ?, ?)""",
+                    (media_ids[item["media_id"]], item["start_seconds"], item["end_seconds"],
+                     item.get("aspect_ratio", "original"), item.get("updated_at", now)),
+                )
+        return restored
+    except HTTPException:
+        for path in moved:
+            path.unlink(missing_ok=True)
+        raise
+    except (zipfile.BadZipFile, OSError, UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError, OverflowError) as error:
+        for path in moved:
+            path.unlink(missing_ok=True)
+        raise invalid() from error
+    except Exception:
+        for path in moved:
+            path.unlink(missing_ok=True)
+        raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+        file.file.close()
+
+
 @app.get("/api/v1/projects/{project_id}/backup")
 def backup_project(project_id: str) -> FileResponse:
     root = data_directory().resolve()
@@ -1211,6 +1489,14 @@ def backup_project(project_id: str) -> FileResponse:
             SELECT id, media_id, start_seconds, end_seconds, aspect_ratio,
                    size_bytes, created_at, segments_json, output_path
             FROM clips WHERE project_id = ? ORDER BY created_at
+            """,
+            (project_id,),
+        ).fetchall()
+        draft_rows = connection.execute(
+            """
+            SELECT d.media_id, d.start_seconds, d.end_seconds, d.aspect_ratio, d.updated_at
+            FROM clip_drafts AS d JOIN media AS m ON m.id = d.media_id
+            WHERE m.project_id = ?
             """,
             (project_id,),
         ).fetchall()
@@ -1262,6 +1548,7 @@ def backup_project(project_id: str) -> FileResponse:
             }
             for row in transcription_rows
         ],
+        "clip_drafts": [dict(row) for row in draft_rows],
         "notes": "Local project backup. Original media and exports are included when present.",
     }
 

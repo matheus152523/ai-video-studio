@@ -155,6 +155,9 @@ function suggestHighlights(segments: Transcript["segments"]): HighlightSuggestio
 
 export default function App() {
   const [projects, setProjects] = useState<Project[]>([]);
+  const [restoreFile, setRestoreFile] = useState<File | null>(null);
+  const [restoringBackup, setRestoringBackup] = useState(false);
+  const [restoreMessage, setRestoreMessage] = useState("");
   const [hardware, setHardware] = useState<HardwareReport | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<{ transcription_id: string; media_id: string; media_name: string; project_id: string; project_name: string; language: string | null; start_seconds: number; end_seconds: number; text: string }[]>([]);
@@ -312,6 +315,28 @@ export default function App() {
     player.scrollIntoView({ behavior: "smooth", block: "center" });
     setPendingSearchJump(null);
   }, [media, pendingSearchJump]);
+
+  async function restoreProjectBackup(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!restoreFile || restoringBackup) return;
+    setRestoringBackup(true);
+    setRestoreMessage("");
+    try {
+      const payload = new FormData();
+      payload.append("file", restoreFile);
+      const response = await fetch(`${API}/projects/restore`, { method: "POST", body: payload });
+      if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível restaurar o backup."));
+      const restored = await response.json() as Project;
+      setRestoreFile(null);
+      setRestoreMessage(`Projeto restaurado: ${restored.name}`);
+      await refresh();
+      await openProject(restored);
+    } catch (error) {
+      setRestoreMessage(error instanceof Error ? error.message : "Falha ao restaurar o backup.");
+    } finally {
+      setRestoringBackup(false);
+    }
+  }
 
   async function createProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -833,6 +858,17 @@ export default function App() {
             <button className="button quiet" type="button" onClick={() => void refresh()}>Atualizar</button>
           </div>
 
+          <form className="restore-form" onSubmit={(event) => void restoreProjectBackup(event)}>
+            <label htmlFor="project-backup-file">Restaurar backup ZIP como um novo projeto</label>
+            <div className="form-row">
+              <input id="project-backup-file" type="file" accept=".zip,application/zip"
+                onChange={(event) => setRestoreFile(event.target.files?.[0] ?? null)} />
+              <button className="button quiet" type="submit" disabled={!restoreFile || restoringBackup}>
+                {restoringBackup ? "Validando e restaurando…" : "Restaurar backup"}
+              </button>
+            </div>
+            {restoreMessage && <p role="status">{restoreMessage}</p>}
+          </form>
           {connection === "checking" && projects.length === 0 ? (
             <div className="empty-state" role="status"><p>Carregando projetos locais…</p></div>
           ) : projects.length === 0 ? (

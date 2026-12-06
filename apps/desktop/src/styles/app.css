@@ -45,6 +45,9 @@ input::placeholder { color: var(--color-text-subtle); }
 .empty-icon { display: grid; place-items: center; width: 42px; height: 42px; margin-bottom: 15px; border-radius: 13px; background: var(--color-surface-raised); color: var(--color-accent); font-size: 24px; }
 .empty-state h3 { margin-bottom: 7px; font-size: 15px; }
 .empty-state p { max-width: 400px; margin-bottom: 0; color: var(--color-text-muted); font-size: 13px; line-height: 1.6; }
+.restore-form { margin: 12px 0 18px; padding: 14px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); }
+.restore-form label { display: block; margin-bottom: 8px; color: var(--color-text-muted); font-size: 12px; }
+.restore-form p { margin: 8px 0 0; }
 .project-list { display: grid; gap: 9px; margin: 0; padding: 0; list-style: none; }
 .project-card { display: flex; align-items: center; gap: 14px; min-height: 74px; padding: 12px 15px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); }
 .project-icon { display: grid; place-items: center; flex: 0 0 38px; height: 38px; border-radius: 10px; background: var(--color-surface-raised); color: var(--color-accent); }

@@ -5,7 +5,7 @@ Mudanças relevantes do AI Video Studio.
 ## Ainda sem versão publicada — estado atual em desenvolvimento
 
 ### Adicionado
-- Backup ZIP local por projeto, incluindo mídia original, exports e manifesto de transcrições, com validação de caminhos.
+- Backup e restauração local de projetos por ZIP, incluindo mídia original, exports, transcrições e rascunhos, com validação de checksums, entradas e caminhos.
 - Biblioteca local de projetos, importação de arquivos, prévia e exportação de cortes MP4.
 - Transcrição opcional com faster-whisper instalado localmente, revisão de segmentos e exportação de SRT/VTT.
 - Pesquisa literal em transcrições já processadas, com navegação do resultado ao trecho correspondente no editor, e sugestões experimentais explicadas por regras de texto.

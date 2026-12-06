@@ -113,6 +113,98 @@ def test_project_backup_rejects_paths_outside_local_data(tmp_path, monkeypatch):
         assert response.status_code == 409
 
 
+def test_project_backup_round_trips_through_restore(tmp_path, monkeypatch):
+    import io
+    import json
+    import zipfile
+
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 4.0, "width": 640, "height": 360,
+            "video_codec": "h264", "audio_codec": "aac",
+        },
+    )
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Round trip"}).json()
+        media = client.post(
+            f"/api/v1/projects/{project['id']}/media",
+            files={"file": ("source.mp4", b"authorized source bytes", "video/mp4")},
+        ).json()
+        clip_bytes = b"restored clip bytes"
+        clip_path = tmp_path / "exports" / project["id"] / "roundtrip-clip.mp4"
+        clip_path.parent.mkdir(parents=True, exist_ok=True)
+        clip_path.write_bytes(clip_bytes)
+        with database.connect() as connection:
+            connection.execute(
+                """INSERT INTO clips (
+                    id, project_id, media_id, start_seconds, end_seconds, aspect_ratio,
+                    output_path, size_bytes, created_at, segments_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                ("roundtrip-clip", project["id"], media["id"], 0.5, 2.0, "9:16",
+                 str(clip_path), len(clip_bytes), "2026-01-01T00:00:00+00:00", None),
+            )
+            connection.execute(
+                """INSERT INTO transcriptions (
+                    id, media_id, language, language_probability, model_name, segments_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                ("roundtrip-transcript", media["id"], "en", 0.99, "test-model",
+                 '[{"start":0.0,"end":1.0,"text":"Restored words","words":[]}]', "2026-01-01T00:00:00+00:00"),
+            )
+            connection.execute(
+                """INSERT INTO clip_drafts (media_id, start_seconds, end_seconds, aspect_ratio, updated_at)
+                VALUES (?, ?, ?, ?, ?)""",
+                (media["id"], 0.5, 2.0, "9:16", "2026-01-01T00:00:00+00:00"),
+            )
+        backup = client.get(f"/api/v1/projects/{project['id']}/backup")
+        assert backup.status_code == 200
+        restored = client.post(
+            "/api/v1/projects/restore",
+            files={"file": ("project.zip", backup.content, "application/zip")},
+        )
+        assert restored.status_code == 201, restored.text
+        restored_project = restored.json()
+        assert restored_project["id"] != project["id"]
+        assert restored_project["name"] == "Round trip (restored)"
+        media_response = client.get(f"/api/v1/projects/{restored_project['id']}/media")
+        assert len(media_response.json()) == 1
+        restored_media = media_response.json()[0]
+        assert restored_media["id"] != media["id"]
+        assert client.get(f"/api/v1/media/{restored_media['id']}/file").content == b"authorized source bytes"
+        transcripts = client.get(f"/api/v1/projects/{restored_project['id']}/transcriptions").json()
+        assert transcripts[0]["segments"][0]["text"] == "Restored words"
+        restored_clips = client.get(f"/api/v1/projects/{restored_project['id']}/clips").json()
+        assert len(restored_clips) == 1
+        assert restored_clips[0]["aspect_ratio"] == "9:16"
+        assert client.get(f"/api/v1/clips/{restored_clips[0]['id']}/file").content == clip_bytes
+        with database.connect() as connection:
+            draft = connection.execute(
+                "SELECT start_seconds, end_seconds, aspect_ratio FROM clip_drafts WHERE media_id = ?",
+                (restored_media["id"],),
+            ).fetchone()
+        assert tuple(draft) == (0.5, 2.0, "9:16")
+
+
+def test_project_restore_rejects_unsafe_zip_entries(tmp_path, monkeypatch):
+    import io
+    import zipfile
+
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    archive_bytes = io.BytesIO()
+    with zipfile.ZipFile(archive_bytes, "w", compression=zipfile.ZIP_STORED) as archive:
+        archive.writestr("manifest.json", "{}")
+        archive.writestr("../escape.txt", b"no")
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/projects/restore",
+            files={"file": ("unsafe.zip", archive_bytes.getvalue(), "application/zip")},
+        )
+        assert response.status_code == 422
+        assert client.get("/api/v1/projects").json() == []
+        assert not (tmp_path.parent / "escape.txt").exists()
+
+
 def test_blank_project_name_is_rejected(tmp_path, monkeypatch):
     monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
     with TestClient(app) as client:
