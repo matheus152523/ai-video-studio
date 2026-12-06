@@ -33,6 +33,17 @@ type Clip = {
   created_at: string;
 };
 
+type Task = {
+  id: string;
+  kind: string;
+  media_id: string;
+  status: string;
+  progress: number;
+  message: string;
+  error_message: string | null;
+  created_at: string;
+};
+
 type Transcript = {
   id: string;
   media_id: string;
@@ -117,6 +128,7 @@ export default function App() {
   const [clipRanges, setClipRanges] = useState<Record<string, { start: string; end: string }>>({});
   const [renderingId, setRenderingId] = useState<string | null>(null);
   const [transcripts, setTranscripts] = useState<Transcript[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
   const [transcribingId, setTranscribingId] = useState<string | null>(null);
   const [transcriptionTaskId, setTranscriptionTaskId] = useState<string | null>(null);
   const [transcriptionProgress, setTranscriptionProgress] = useState(0);
@@ -157,6 +169,12 @@ export default function App() {
     setTranscripts(await response.json());
   }, []);
 
+  const refreshTasks = useCallback(async (projectId: string) => {
+    const response = await fetch(`${API}/projects/${projectId}/tasks`);
+    if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível carregar as tarefas."));
+    setTasks(await response.json());
+  }, []);
+
   useEffect(() => {
     void refresh();
   }, [refresh]);
@@ -188,12 +206,14 @@ export default function App() {
     setMedia([]);
     setClips([]);
     setTranscripts([]);
+    setTasks([]);
     setApiError("");
     try {
       await Promise.all([
         refreshMedia(project.id),
         refreshClips(project.id),
         refreshTranscriptions(project.id),
+        refreshTasks(project.id),
       ]);
     } catch (error) {
       setApiError(error instanceof Error ? error.message : "Falha ao abrir projeto.");
@@ -252,6 +272,7 @@ export default function App() {
       await refreshMedia(activeProject.id);
       await refreshClips(activeProject.id);
       await refreshTranscriptions(activeProject.id);
+      await refreshTasks(activeProject.id);
       await refresh();
     } catch (error) {
       setApiError(error instanceof Error ? error.message : "Falha ao importar vídeo.");
@@ -314,6 +335,7 @@ export default function App() {
       const response = await fetch(`${API}/tasks/${transcriptionTaskId}/cancel`, { method: "POST" });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível cancelar a transcrição."));
       setTranscriptionMessage("Cancelamento solicitado…");
+      if (activeProject) await refreshTasks(activeProject.id);
     } catch (error) {
       setApiError(error instanceof Error ? error.message : "Falha ao cancelar a transcrição.");
     }
@@ -332,6 +354,7 @@ export default function App() {
       if (!started.ok) throw new Error(await errorMessage(started, "Não foi possível iniciar a transcrição."));
       const task: { id: string } = await started.json();
       setTranscriptionTaskId(task.id);
+      await refreshTasks(activeProject.id);
       while (true) {
         await new Promise((resolve) => window.setTimeout(resolve, 1000));
         const response = await fetch(`${API}/tasks/${task.id}`);
@@ -339,6 +362,7 @@ export default function App() {
         const state: { status: string; progress: number; message: string; error_message: string | null; result_id: string | null } = await response.json();
         setTranscriptionProgress(state.progress);
         setTranscriptionMessage(state.message);
+        await refreshTasks(activeProject.id);
         if (state.status === "completed") {
           await refreshTranscriptions(activeProject.id);
           break;
@@ -672,6 +696,35 @@ export default function App() {
                 </ul>
               )}
             </div>
+
+            {tasks.length > 0 && (
+              <section className="clip-results" aria-labelledby="task-history-title">
+                <h3 id="task-history-title">Tarefas recentes</h3>
+                <ul className="clip-list">
+                  {tasks.map((task) => {
+                    const statusLabel: Record<string, string> = {
+                      queued: "Na fila",
+                      running: "Em andamento",
+                      cancel_requested: "Cancelamento solicitado",
+                      cancelled: "Cancelada",
+                      completed: "Concluída",
+                      failed: "Falhou",
+                    };
+                    return (
+                      <li key={task.id}>
+                        <span>
+                          {task.kind === "transcription" ? "Transcrição" : task.kind}
+                          {" · "}{statusLabel[task.status] ?? task.status}
+                          {task.status === "running" ? " · " + Math.round(task.progress) + "%" : ""}
+                          {" · "}{task.message}
+                          {task.error_message ? " · " + task.error_message : ""}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            )}
 
             <div className="clip-results">
               <h3>Cortes exportados</h3>
