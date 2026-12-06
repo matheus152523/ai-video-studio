@@ -1417,6 +1417,16 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
     total_duration = sum(item["end_seconds"] - item["start_seconds"] for item in normalized)
     if total_duration > 300:
         raise HTTPException(status_code=422, detail="A montage may be at most 5 minutes long.")
+    audio_track = None
+    if payload.audio_media_id:
+        with connect() as connection:
+            audio_track = connection.execute("SELECT stored_path, duration_seconds, audio_codec FROM media WHERE id = ? AND project_id = ?", (payload.audio_media_id, project_id)).fetchone()
+        if not audio_track:
+            raise HTTPException(status_code=404, detail="Audio media not found in this project.")
+        if audio_track["audio_codec"] is None:
+            raise HTTPException(status_code=422, detail="The selected media has no audio track.")
+        if payload.audio_start_seconds >= audio_track["duration_seconds"]:
+            raise HTTPException(status_code=422, detail="Audio track start must be before its source duration.")
 
     clip_id = str(uuid4())
     output_path = data_directory() / "exports" / project_id / f"{clip_id}.mp4"
@@ -1443,6 +1453,10 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
             focal_x=payload.focal_x,
             focal_y=payload.focal_y,
             subtitle_file=subtitle_file,
+            audio_source=Path(audio_track["stored_path"]) if audio_track else None,
+            audio_start_seconds=payload.audio_start_seconds,
+            audio_gain=payload.audio_gain,
+            source_audio_gain=payload.source_audio_gain,
         )
     finally:
         if subtitle_file:
