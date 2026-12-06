@@ -17,8 +17,10 @@ type HardwareReport = {
 type ClipAspectRatio = "original" | "9:16" | "16:9" | "1:1";
 type ClipFitMode = "fit" | "fill";
 type ClipFraming = { fitMode: ClipFitMode; focalX: number; focalY: number };
+type CaptionStyle = { fontSize: number; position: "top" | "center" | "bottom"; color: string; highlightColor: string };
+const DEFAULT_CAPTION_STYLE: CaptionStyle = { fontSize: 62, position: "bottom", color: "#ffffff", highlightColor: "#ffff00" };
 const DEFAULT_FRAMING: ClipFraming = { fitMode: "fit", focalX: 0.5, focalY: 0.5 };
-type QueuedClipRange = { key: string; mediaId: string; start: number; end: number; aspectRatio: ClipAspectRatio; framing: ClipFraming; burnCaptions: boolean; highlightWords: boolean };
+type QueuedClipRange = { key: string; mediaId: string; start: number; end: number; aspectRatio: ClipAspectRatio; framing: ClipFraming; burnCaptions: boolean; highlightWords: boolean; captionStyle: CaptionStyle };
 type ClipRange = { start: string; end: string };
 type DraftStatus = "saving" | "saved" | "error";
 
@@ -189,6 +191,7 @@ export default function App() {
   const [clipFraming, setClipFraming] = useState<Record<string, ClipFraming>>({});
   const [clipBurnCaptions, setClipBurnCaptions] = useState<Record<string, boolean>>({});
   const [clipHighlightWords, setClipHighlightWords] = useState<Record<string, boolean>>({});
+  const [captionStyles, setCaptionStyles] = useState<Record<string, CaptionStyle>>({});
   const [draftSaveStatus, setDraftSaveStatus] = useState<Record<string, DraftStatus | undefined>>({});
   const draftTimers = useRef<Record<string, number>>({});
   const videoPlayers = useRef<Record<string, HTMLVideoElement | null>>({});
@@ -575,7 +578,7 @@ export default function App() {
       setApiError("Informe um intervalo válido dentro da duração do vídeo.");
       return;
     }
-    setBatchRanges((current) => [...current, { key: crypto.randomUUID(), mediaId: item.id, start, end, aspectRatio: clipAspects[item.id] ?? "original", framing: clipFraming[item.id] ?? DEFAULT_FRAMING, burnCaptions: clipBurnCaptions[item.id] ?? false, highlightWords: clipHighlightWords[item.id] ?? false }]);
+    setBatchRanges((current) => [...current, { key: crypto.randomUUID(), mediaId: item.id, start, end, aspectRatio: clipAspects[item.id] ?? "original", framing: clipFraming[item.id] ?? DEFAULT_FRAMING, burnCaptions: clipBurnCaptions[item.id] ?? false, highlightWords: clipHighlightWords[item.id] ?? false, captionStyle: captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE }]);
     setApiError("");
   }
 
@@ -583,7 +586,7 @@ export default function App() {
     if (!activeProject || batchBusy || batchRanges.length < 2) return;
     const queue = [...batchRanges];
     if (new Set(queue.map((entry) => entry.mediaId)).size !== 1 ||
-        queue.some((entry) => entry.aspectRatio !== queue[0].aspectRatio || entry.framing.fitMode !== queue[0].framing.fitMode || entry.framing.focalX !== queue[0].framing.focalX || entry.framing.focalY !== queue[0].framing.focalY || entry.burnCaptions !== queue[0].burnCaptions || entry.highlightWords !== queue[0].highlightWords)) {
+        queue.some((entry) => entry.aspectRatio !== queue[0].aspectRatio || entry.framing.fitMode !== queue[0].framing.fitMode || entry.framing.focalX !== queue[0].framing.focalX || entry.framing.focalY !== queue[0].framing.focalY || entry.burnCaptions !== queue[0].burnCaptions || entry.highlightWords !== queue[0].highlightWords || JSON.stringify(entry.captionStyle) !== JSON.stringify(queue[0].captionStyle))) {
       setApiError("Para combinar, use intervalos do mesmo vídeo e do mesmo formato de saída.");
       return;
     }
@@ -605,6 +608,10 @@ export default function App() {
           focal_y: queue[0].framing.focalY,
           burn_captions: queue[0].burnCaptions,
           caption_word_highlight: queue[0].highlightWords,
+          caption_font_size: queue[0].captionStyle.fontSize,
+          caption_position: queue[0].captionStyle.position,
+          caption_color: queue[0].captionStyle.color,
+          caption_highlight_color: queue[0].captionStyle.highlightColor,
         }),
       });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível combinar os intervalos."));
@@ -676,7 +683,7 @@ export default function App() {
       const response = await fetch(`${API}/projects/${activeProject.id}/media/${item.id}/clips`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ start_seconds: start, end_seconds: end, aspect_ratio: clipAspects[item.id] ?? "original", fit_mode: (clipFraming[item.id] ?? DEFAULT_FRAMING).fitMode, focal_x: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalX, focal_y: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalY, burn_captions: clipBurnCaptions[item.id] ?? false, caption_word_highlight: clipHighlightWords[item.id] ?? false }),
+        body: JSON.stringify({ start_seconds: start, end_seconds: end, aspect_ratio: clipAspects[item.id] ?? "original", fit_mode: (clipFraming[item.id] ?? DEFAULT_FRAMING).fitMode, focal_x: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalX, focal_y: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalY, burn_captions: clipBurnCaptions[item.id] ?? false, caption_word_highlight: clipHighlightWords[item.id] ?? false, caption_font_size: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).fontSize, caption_position: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).position, caption_color: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).color, caption_highlight_color: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).highlightColor }),
       });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível renderizar o corte."));
       await refreshClips(activeProject.id);
@@ -1335,6 +1342,29 @@ export default function App() {
                                 onChange={(event) => setClipHighlightWords((current) => ({ ...current, [item.id]: event.target.checked }))} />
                               Destacar palavra ativa
                               <span>Realça cada palavra conforme o timestamp da transcrição; precisa de legendas queimadas e timestamps de palavras.</span>
+                            </label>
+                            <label>
+                              Tamanho da legenda ({(captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).fontSize}px)
+                              <input type="range" min="24" max="100" step="1" disabled={!(clipBurnCaptions[item.id] ?? false)}
+                                value={(captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).fontSize}
+                                onChange={(event) => setCaptionStyles((current) => ({ ...current, [item.id]: { ...(current[item.id] ?? DEFAULT_CAPTION_STYLE), fontSize: Number(event.target.value) } }))} />
+                            </label>
+                            <label>
+                              Posição da legenda
+                              <select disabled={!(clipBurnCaptions[item.id] ?? false)} value={(captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).position}
+                                onChange={(event) => setCaptionStyles((current) => ({ ...current, [item.id]: { ...(current[item.id] ?? DEFAULT_CAPTION_STYLE), position: event.target.value as CaptionStyle["position"] } }))}>
+                                <option value="bottom">Inferior</option><option value="center">Centro</option><option value="top">Superior</option>
+                              </select>
+                            </label>
+                            <label>
+                              Cor do texto
+                              <input type="color" disabled={!(clipBurnCaptions[item.id] ?? false)} value={(captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).color}
+                                onChange={(event) => setCaptionStyles((current) => ({ ...current, [item.id]: { ...(current[item.id] ?? DEFAULT_CAPTION_STYLE), color: event.target.value } }))} />
+                            </label>
+                            <label>
+                              Cor de destaque
+                              <input type="color" disabled={!(clipBurnCaptions[item.id] ?? false)} value={(captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).highlightColor}
+                                onChange={(event) => setCaptionStyles((current) => ({ ...current, [item.id]: { ...(current[item.id] ?? DEFAULT_CAPTION_STYLE), highlightColor: event.target.value } }))} />
                             </label>
                             <label>
                               Início (s)
