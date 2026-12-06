@@ -1426,6 +1426,8 @@ def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
                             or not isinstance(word.get("text"), str)):
                             raise invalid("The backup contains invalid word timestamps.")
             for draft in drafts:
+                if not isinstance(draft, dict) or draft.get("media_id") not in media_ids:
+                    raise invalid("The backup contains an invalid edit draft.")
                 if (not isinstance(draft.get("start_seconds"), (int, float))
                     or not isinstance(draft.get("end_seconds"), (int, float))
                     or not math.isfinite(draft["start_seconds"]) or not math.isfinite(draft["end_seconds"])
