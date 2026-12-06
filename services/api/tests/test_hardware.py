@@ -1,5 +1,6 @@
 from app import hardware
 from app.main import app
+from app.task_scheduler import AI_TASK_SCHEDULER
 from fastapi.testclient import TestClient
 
 
@@ -38,6 +39,7 @@ def test_hardware_diagnostics_are_local_and_report_resource_snapshot(tmp_path, m
         "nvidia_gpu_detected": False,
         "gpus": [],
         "cuda_runtime_available": None,
+        "ai_task_concurrency_limit": AI_TASK_SCHEDULER.concurrency,
     }
 
 
