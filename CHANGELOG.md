@@ -5,6 +5,7 @@ Mudanças relevantes do AI Video Studio.
 ## Ainda sem versão publicada — estado atual em desenvolvimento
 
 ### Adicionado
+- Limite local configurável para tarefas simultâneas de transcrição, busca semântica e análise contextual (padrão 1, faixa 1–8), com valor ativo no diagnóstico do sistema.
 - Favoritos e tags locais por projeto, com migração SQLite compatível e preservação em backup/restauração.
 - Prévia do enquadramento antes do render e reordenação de intervalos na fila de montagens.
 - Queima opcional de legendas da transcrição local em cortes MP4 e montagens, com tamanho, posição e cores ajustáveis, destaque palavra por palavra usando timestamps existentes e limpeza do arquivo ASS temporário após a exportação.
