@@ -15,7 +15,10 @@ type HardwareReport = {
 };
 
 type ClipAspectRatio = "original" | "9:16" | "16:9" | "1:1";
-type QueuedClipRange = { key: string; mediaId: string; start: number; end: number; aspectRatio: ClipAspectRatio };
+type ClipFitMode = "fit" | "fill";
+type ClipFraming = { fitMode: ClipFitMode; focalX: number; focalY: number };
+const DEFAULT_FRAMING: ClipFraming = { fitMode: "fit", focalX: 0.5, focalY: 0.5 };
+type QueuedClipRange = { key: string; mediaId: string; start: number; end: number; aspectRatio: ClipAspectRatio; framing: ClipFraming };
 type ClipRange = { start: string; end: string };
 type DraftStatus = "saving" | "saved" | "error";
 
@@ -181,6 +184,7 @@ export default function App() {
   const [clips, setClips] = useState<Clip[]>([]);
   const [clipRanges, setClipRanges] = useState<Record<string, ClipRange>>({});
   const [clipAspects, setClipAspects] = useState<Record<string, ClipAspectRatio>>({});
+  const [clipFraming, setClipFraming] = useState<Record<string, ClipFraming>>({});
   const [draftSaveStatus, setDraftSaveStatus] = useState<Record<string, DraftStatus | undefined>>({});
   const draftTimers = useRef<Record<string, number>>({});
   const videoPlayers = useRef<Record<string, HTMLVideoElement | null>>({});
@@ -306,7 +310,7 @@ export default function App() {
     const drafts = await Promise.all(loadedMedia.map(async (item) => {
       const draftResponse = await fetch(`${API}/media/${item.id}/edit-draft`);
       if (!draftResponse.ok) throw new Error(await errorMessage(draftResponse, "Não foi possível carregar o rascunho de edição."));
-      return await draftResponse.json() as { media_id: string; start_seconds: number; end_seconds: number; aspect_ratio: ClipAspectRatio; saved: boolean };
+      return await draftResponse.json() as { media_id: string; start_seconds: number; end_seconds: number; aspect_ratio: ClipAspectRatio; fit_mode: ClipFitMode; focal_x: number; focal_y: number; saved: boolean };
     }));
     setMedia(loadedMedia);
     setClipRanges((current) => ({
@@ -317,6 +321,7 @@ export default function App() {
       }])),
     }));
     setClipAspects((current) => ({ ...current, ...Object.fromEntries(drafts.map((draft) => [draft.media_id, draft.aspect_ratio])) }));
+    setClipFraming((current) => ({ ...current, ...Object.fromEntries(drafts.map((draft) => [draft.media_id, { fitMode: draft.fit_mode, focalX: draft.focal_x, focalY: draft.focal_y }])) }));
     setDraftSaveStatus((current) => ({
       ...current,
       ...Object.fromEntries(drafts.map((draft) => [draft.media_id, draft.saved ? "saved" : undefined])),
@@ -499,7 +504,13 @@ export default function App() {
     if (player) player.currentTime = start;
   }
 
-  function updateClipRange(mediaId: string, range: ClipRange, aspectRatio: ClipAspectRatio = clipAspects[mediaId] ?? "original") {
+  function updateClipFraming(mediaId: string, patch: Partial<ClipFraming>) {
+    const next = { ...(clipFraming[mediaId] ?? DEFAULT_FRAMING), ...patch };
+    setClipFraming((current) => ({ ...current, [mediaId]: next }));
+    updateClipRange(mediaId, clipRanges[mediaId] ?? { start: "0", end: "30" }, clipAspects[mediaId] ?? "original", next);
+  }
+
+  function updateClipRange(mediaId: string, range: ClipRange, aspectRatio: ClipAspectRatio = clipAspects[mediaId] ?? "original", framing: ClipFraming = clipFraming[mediaId] ?? DEFAULT_FRAMING) {
     setClipRanges((current) => ({ ...current, [mediaId]: range }));
     setDraftSaveStatus((current) => ({ ...current, [mediaId]: "saving" }));
     const pending = draftTimers.current[mediaId];
@@ -516,7 +527,7 @@ export default function App() {
         const response = await fetch(`${API}/media/${mediaId}/edit-draft`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ start_seconds: start, end_seconds: end, aspect_ratio: aspectRatio }),
+          body: JSON.stringify({ start_seconds: start, end_seconds: end, aspect_ratio: aspectRatio, fit_mode: framing.fitMode, focal_x: framing.focalX, focal_y: framing.focalY }),
         });
         if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível salvar o rascunho."));
         setDraftSaveStatus((current) => ({ ...current, [mediaId]: "saved" }));
@@ -540,7 +551,7 @@ export default function App() {
       setApiError("Informe um intervalo válido dentro da duração do vídeo.");
       return;
     }
-    setBatchRanges((current) => [...current, { key: crypto.randomUUID(), mediaId: item.id, start, end, aspectRatio: clipAspects[item.id] ?? "original" }]);
+    setBatchRanges((current) => [...current, { key: crypto.randomUUID(), mediaId: item.id, start, end, aspectRatio: clipAspects[item.id] ?? "original", framing: clipFraming[item.id] ?? DEFAULT_FRAMING }]);
     setApiError("");
   }
 
@@ -548,7 +559,7 @@ export default function App() {
     if (!activeProject || batchBusy || batchRanges.length < 2) return;
     const queue = [...batchRanges];
     if (new Set(queue.map((entry) => entry.mediaId)).size !== 1 ||
-        queue.some((entry) => entry.aspectRatio !== queue[0].aspectRatio)) {
+        queue.some((entry) => entry.aspectRatio !== queue[0].aspectRatio || entry.framing.fitMode !== queue[0].framing.fitMode || entry.framing.focalX !== queue[0].framing.focalX || entry.framing.focalY !== queue[0].framing.focalY)) {
       setApiError("Para combinar, use intervalos do mesmo vídeo e do mesmo formato de saída.");
       return;
     }
@@ -565,6 +576,9 @@ export default function App() {
         body: JSON.stringify({
           segments: queue.map(({ start, end }) => ({ start_seconds: start, end_seconds: end })),
           aspect_ratio: queue[0].aspectRatio,
+          fit_mode: queue[0].framing.fitMode,
+          focal_x: queue[0].framing.focalX,
+          focal_y: queue[0].framing.focalY,
         }),
       });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível combinar os intervalos."));
@@ -636,7 +650,7 @@ export default function App() {
       const response = await fetch(`${API}/projects/${activeProject.id}/media/${item.id}/clips`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ start_seconds: start, end_seconds: end, aspect_ratio: clipAspects[item.id] ?? "original" }),
+        body: JSON.stringify({ start_seconds: start, end_seconds: end, aspect_ratio: clipAspects[item.id] ?? "original", fit_mode: (clipFraming[item.id] ?? DEFAULT_FRAMING).fitMode, focal_x: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalX, focal_y: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalY }),
       });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível renderizar o corte."));
       await refreshClips(activeProject.id);
@@ -1225,7 +1239,31 @@ export default function App() {
                                 <option value="16:9">Horizontal · 16:9</option>
                                 <option value="1:1">Quadrado · 1:1</option>
                               </select>
-                              <span>O vídeo é ajustado ao centro; áreas sem imagem ficam pretas.</span>
+                              <span>{(clipFraming[item.id] ?? DEFAULT_FRAMING).fitMode === "fit" ? "Ajustar: preserva o quadro todo e completa com barras." : "Preencher: recorta para ocupar o formato. Ajuste o ponto focal."}</span>
+                            </label>
+                            <label>
+                              Enquadramento
+                              <select
+                                value={(clipFraming[item.id] ?? DEFAULT_FRAMING).fitMode}
+                                onChange={(event) => updateClipFraming(item.id, { fitMode: event.target.value as ClipFitMode })}
+                              >
+                                <option value="fit">Ajustar</option>
+                                <option value="fill">Preencher</option>
+                              </select>
+                              <span>O ponto focal se aplica ao modo preencher em formatos diferentes do original; é manual, sem rastreamento automático.</span>
+                            </label>
+                            <label>
+                              Ponto focal horizontal
+                              <input type="range" min="0" max="1" step="0.01" value={(clipFraming[item.id] ?? DEFAULT_FRAMING).focalX}
+                                disabled={(clipFraming[item.id] ?? DEFAULT_FRAMING).fitMode !== "fill" || (clipAspects[item.id] ?? "original") === "original"}
+                                onChange={(event) => updateClipFraming(item.id, { focalX: Number(event.target.value) })} />
+                            </label>
+                            <label>
+                              Ponto focal vertical
+                              <input type="range" min="0" max="1" step="0.01" value={(clipFraming[item.id] ?? DEFAULT_FRAMING).focalY}
+                                disabled={(clipFraming[item.id] ?? DEFAULT_FRAMING).fitMode !== "fill" || (clipAspects[item.id] ?? "original") === "original"}
+                                onChange={(event) => updateClipFraming(item.id, { focalY: Number(event.target.value) })} />
+                            </label>
                             </label>
                             <label>
                               Início (s)
