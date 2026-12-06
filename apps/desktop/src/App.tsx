@@ -110,7 +110,7 @@ export default function App() {
             <p className="eyebrow">ESTÚDIO LOCAL</p>
             <h1>Seus projetos</h1>
           </div>
-          <span className={`connection ${connection === "offline" ? "offline" : ""}`} role="status">
+          <span className={`connection ${connection}`} role="status">
             <span className="status-dot" aria-hidden="true" />
             {connectionLabel}
           </span>
