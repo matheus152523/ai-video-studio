@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "org.aivideostudio.desktop",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "npm run sidecar:build && npm run dev",
     "devUrl": "http://127.0.0.1:1420",
-    "beforeBuildCommand": "npm run tauri:assets && npm run build",
+    "beforeBuildCommand": "npm run sidecar:build && npm run tauri:assets && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
