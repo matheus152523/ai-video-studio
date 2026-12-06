@@ -33,7 +33,19 @@ def test_project_lifecycle(tmp_path, monkeypatch):
         assert client.get("/api/v1/projects").json() == []
 
 
-def test_blank_project_name_is_rejected():
+def test_blank_project_name_is_rejected(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
     with TestClient(app) as client:
         response = client.post("/api/v1/projects", json={"name": "   "})
     assert response.status_code == 422
+
+
+def test_untrusted_browser_origin_is_blocked(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/projects",
+            json={"name": "Should not be created"},
+            headers={"Origin": "https://example.invalid"},
+        )
+    assert response.status_code == 403
