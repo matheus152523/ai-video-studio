@@ -43,3 +43,21 @@ class MediaRead(BaseModel):
 class HealthRead(BaseModel):
     status: str
     database: str
+
+
+
+class ClipCreate(BaseModel):
+    start_seconds: float = Field(ge=0)
+    end_seconds: float = Field(gt=0)
+
+
+class ClipRead(BaseModel):
+    id: str
+    project_id: str
+    media_id: str
+    start_seconds: float
+    end_seconds: float
+    duration_seconds: float
+    file_name: str
+    size_bytes: int
+    created_at: str
