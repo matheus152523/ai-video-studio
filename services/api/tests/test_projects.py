@@ -36,6 +36,7 @@ def test_project_lifecycle(tmp_path, monkeypatch):
 def test_project_backup_contains_local_media_and_manifest(tmp_path, monkeypatch):
     import io
     import json
+import time
     import zipfile
 
     monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
@@ -568,8 +569,14 @@ def test_local_transcription_task_and_saved_transcript(tmp_path, monkeypatch):
         assert started.status_code == 202
         task_id = started.json()["id"]
 
-        task = client.get(f"/api/v1/tasks/{task_id}").json()
-        assert task["status"] == "completed"
+        for _ in range(100):
+            task_response = client.get(f"/api/v1/tasks/{task_id}")
+            assert task_response.status_code == 200
+            task = task_response.json()
+            if task["status"] in {"completed", "failed", "cancelled"}:
+                break
+            time.sleep(0.02)
+        assert task["status"] == "completed", task
         assert task["progress"] == 100
         assert task["result_id"]
 
