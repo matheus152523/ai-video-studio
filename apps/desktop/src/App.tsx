@@ -14,7 +14,8 @@ type HardwareReport = {
   cuda_runtime_available: boolean | null;
 };
 
-type QueuedClipRange = { key: string; mediaId: string; start: number; end: number };
+type ClipAspectRatio = "original" | "9:16" | "16:9" | "1:1";
+type QueuedClipRange = { key: string; mediaId: string; start: number; end: number; aspectRatio: ClipAspectRatio };
 type ClipRange = { start: string; end: string };
 type DraftStatus = "saving" | "saved" | "error";
 
@@ -46,6 +47,7 @@ type Clip = {
   start_seconds: number;
   end_seconds: number;
   duration_seconds: number;
+  aspect_ratio: ClipAspectRatio;
   file_name: string;
   size_bytes: number;
   created_at: string;
@@ -152,6 +154,7 @@ export default function App() {
   const [importing, setImporting] = useState(false);
   const [clips, setClips] = useState<Clip[]>([]);
   const [clipRanges, setClipRanges] = useState<Record<string, ClipRange>>({});
+  const [clipAspects, setClipAspects] = useState<Record<string, ClipAspectRatio>>({});
   const [draftSaveStatus, setDraftSaveStatus] = useState<Record<string, DraftStatus | undefined>>({});
   const draftTimers = useRef<Record<string, number>>({});
   const videoPlayers = useRef<Record<string, HTMLVideoElement | null>>({});
@@ -233,7 +236,7 @@ export default function App() {
     const drafts = await Promise.all(loadedMedia.map(async (item) => {
       const draftResponse = await fetch(`${API}/media/${item.id}/edit-draft`);
       if (!draftResponse.ok) throw new Error(await errorMessage(draftResponse, "Não foi possível carregar o rascunho de edição."));
-      return await draftResponse.json() as { media_id: string; start_seconds: number; end_seconds: number; saved: boolean };
+      return await draftResponse.json() as { media_id: string; start_seconds: number; end_seconds: number; aspect_ratio: ClipAspectRatio; saved: boolean };
     }));
     setMedia(loadedMedia);
     setClipRanges((current) => ({
@@ -243,6 +246,7 @@ export default function App() {
         end: String(draft.end_seconds),
       }])),
     }));
+    setClipAspects((current) => ({ ...current, ...Object.fromEntries(drafts.map((draft) => [draft.media_id, draft.aspect_ratio])) }));
     setDraftSaveStatus((current) => ({
       ...current,
       ...Object.fromEntries(drafts.map((draft) => [draft.media_id, draft.saved ? "saved" : undefined])),
@@ -380,7 +384,7 @@ export default function App() {
     if (player) player.currentTime = start;
   }
 
-  function updateClipRange(mediaId: string, range: ClipRange) {
+  function updateClipRange(mediaId: string, range: ClipRange, aspectRatio: ClipAspectRatio = clipAspects[mediaId] ?? "original") {
     setClipRanges((current) => ({ ...current, [mediaId]: range }));
     setDraftSaveStatus((current) => ({ ...current, [mediaId]: "saving" }));
     const pending = draftTimers.current[mediaId];
@@ -397,7 +401,7 @@ export default function App() {
         const response = await fetch(`${API}/media/${mediaId}/edit-draft`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ start_seconds: start, end_seconds: end }),
+          body: JSON.stringify({ start_seconds: start, end_seconds: end, aspect_ratio: aspectRatio }),
         });
         if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível salvar o rascunho."));
         setDraftSaveStatus((current) => ({ ...current, [mediaId]: "saved" }));
@@ -421,7 +425,7 @@ export default function App() {
       setApiError("Informe um intervalo válido dentro da duração do vídeo.");
       return;
     }
-    setBatchRanges((current) => [...current, { key: crypto.randomUUID(), mediaId: item.id, start, end }]);
+    setBatchRanges((current) => [...current, { key: crypto.randomUUID(), mediaId: item.id, start, end, aspectRatio: clipAspects[item.id] ?? "original" }]);
     setApiError("");
   }
 
@@ -439,7 +443,7 @@ export default function App() {
         const response = await fetch(`${API}/projects/${projectId}/media/${queued.mediaId}/clips`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ start_seconds: queued.start, end_seconds: queued.end }),
+          body: JSON.stringify({ start_seconds: queued.start, end_seconds: queued.end, aspect_ratio: queued.aspectRatio }),
         });
         if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível renderizar um dos cortes."));
         completed += 1;
@@ -471,7 +475,7 @@ export default function App() {
       const response = await fetch(`${API}/projects/${activeProject.id}/media/${item.id}/clips`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ start_seconds: start, end_seconds: end }),
+        body: JSON.stringify({ start_seconds: start, end_seconds: end, aspect_ratio: clipAspects[item.id] ?? "original" }),
       });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível renderizar o corte."));
       await refreshClips(activeProject.id);
@@ -881,6 +885,23 @@ export default function App() {
                           </div>
                           <div className="trim-controls">
                             <label>
+                              Formato de saída
+                              <select
+                                value={clipAspects[item.id] ?? "original"}
+                                onChange={(event) => {
+                                  const aspect = event.target.value as ClipAspectRatio;
+                                  setClipAspects((current) => ({ ...current, [item.id]: aspect }));
+                                  updateClipRange(item.id, range, aspect);
+                                }}
+                              >
+                                <option value="original">Original</option>
+                                <option value="9:16">Vertical · 9:16</option>
+                                <option value="16:9">Horizontal · 16:9</option>
+                                <option value="1:1">Quadrado · 1:1</option>
+                              </select>
+                              <span>O vídeo é ajustado ao centro; áreas sem imagem ficam pretas.</span>
+                            </label>
+                            <label>
                               Início (s)
                               <input
                                 type="number"
@@ -967,7 +988,7 @@ export default function App() {
                 <ul className="clip-list">
                   {clips.map((clip) => (
                     <li key={clip.id}>
-                      <span>{formatDuration(clip.duration_seconds)} · {formatBytes(clip.size_bytes)}</span>
+                      <span>{formatDuration(clip.duration_seconds)} · {clip.aspect_ratio} · {formatBytes(clip.size_bytes)}</span>
                       <a className="button quiet" href={`${API}/clips/${clip.id}/file`} download={clip.file_name}>
                         Baixar MP4
                       </a>

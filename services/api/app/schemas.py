@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
@@ -46,9 +48,13 @@ class HealthRead(BaseModel):
 
 
 
+ClipAspectRatio = Literal["original", "9:16", "16:9", "1:1"]
+
+
 class ClipCreate(BaseModel):
     start_seconds: float = Field(ge=0)
     end_seconds: float = Field(gt=0)
+    aspect_ratio: ClipAspectRatio = "original"
 
 
 class ClipRead(BaseModel):
@@ -58,6 +64,7 @@ class ClipRead(BaseModel):
     start_seconds: float
     end_seconds: float
     duration_seconds: float
+    aspect_ratio: ClipAspectRatio
     file_name: str
     size_bytes: int
     created_at: str
@@ -146,11 +153,13 @@ class TranscriptSearchHit(BaseModel):
 class ClipDraftUpdate(BaseModel):
     start_seconds: float = Field(ge=0)
     end_seconds: float = Field(gt=0)
+    aspect_ratio: ClipAspectRatio = "original"
 
 
 class ClipDraftRead(BaseModel):
     media_id: str
     start_seconds: float
     end_seconds: float
+    aspect_ratio: ClipAspectRatio
     saved: bool
     updated_at: str | None

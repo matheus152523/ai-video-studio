@@ -33,6 +33,15 @@ def probe_video(path: Path) -> dict[str, object]:
             detail="ffprobe was not found. Install FFmpeg and make ffprobe available on PATH.",
         )
 
+    width_height = output_sizes.get(aspect_ratio)
+    video_filter = None
+    if width_height:
+        width, height = width_height
+        video_filter = (
+            f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
+        )
+
     try:
         result = subprocess.run(
             [
@@ -147,13 +156,22 @@ def save_upload(upload: UploadFile, project_id: str) -> dict[str, object]:
 MAX_CLIP_SECONDS = 300
 
 
-def render_clip(source: Path, destination: Path, start_seconds: float, end_seconds: float) -> int:
+def render_clip(
+    source: Path,
+    destination: Path,
+    start_seconds: float,
+    end_seconds: float,
+    aspect_ratio: str = "original",
+) -> int:
     import math
 
     if not math.isfinite(start_seconds) or not math.isfinite(end_seconds):
         raise HTTPException(status_code=422, detail="Clip times must be finite numbers.")
     if start_seconds < 0 or end_seconds <= start_seconds:
         raise HTTPException(status_code=422, detail="Clip end must be after its start.")
+    output_sizes = {"9:16": (720, 1280), "16:9": (1280, 720), "1:1": (1080, 1080)}
+    if aspect_ratio != "original" and aspect_ratio not in output_sizes:
+        raise HTTPException(status_code=422, detail="Unsupported output aspect ratio.")
     if end_seconds - start_seconds > MAX_CLIP_SECONDS:
         raise HTTPException(
             status_code=422,
@@ -193,6 +211,7 @@ def render_clip(source: Path, destination: Path, start_seconds: float, end_secon
                 "-t", f"{end_seconds - start_seconds:.6f}",
                 "-map", "0:v:0",
                 "-map", "0:a:0?",
+                *(["-vf", video_filter] if video_filter else []),
                 "-c:v", "libx264",
                 "-preset", "veryfast",
                 "-crf", "20",

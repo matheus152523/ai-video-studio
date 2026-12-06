@@ -30,10 +30,11 @@ def test_clip_edit_draft_autosave_persists_and_checks_source_bounds(tmp_path, mo
         assert default.json()["saved"] is False
         assert default.json()["start_seconds"] == 0
         assert default.json()["end_seconds"] == 30
+        assert default.json()["aspect_ratio"] == "original"
 
         saved = client.put(
             f"/api/v1/media/{media_id}/edit-draft",
-            json={"start_seconds": 12.5, "end_seconds": 48.0},
+            json={"start_seconds": 12.5, "end_seconds": 48.0, "aspect_ratio": "1:1"},
         )
         assert saved.status_code == 200
         assert saved.json()["saved"] is True
@@ -43,6 +44,7 @@ def test_clip_edit_draft_autosave_persists_and_checks_source_bounds(tmp_path, mo
         assert restored.status_code == 200
         assert restored.json()["start_seconds"] == 12.5
         assert restored.json()["end_seconds"] == 48.0
+        assert restored.json()["aspect_ratio"] == "1:1"
         assert restored.json()["saved"] is True
 
         out_of_bounds = client.put(

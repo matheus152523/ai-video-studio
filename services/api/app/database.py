@@ -72,22 +72,30 @@ def initialize_database() -> None:
                 media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE,
                 start_seconds REAL NOT NULL CHECK(start_seconds >= 0),
                 end_seconds REAL NOT NULL CHECK(end_seconds > start_seconds),
+                aspect_ratio TEXT NOT NULL DEFAULT 'original' CHECK(aspect_ratio IN ('original', '9:16', '16:9', '1:1')),
                 output_path TEXT NOT NULL UNIQUE,
                 size_bytes INTEGER NOT NULL CHECK(size_bytes > 0),
                 created_at TEXT NOT NULL
             )
             """
         )
+        clip_columns = {row["name"] for row in connection.execute("PRAGMA table_info(clips)")}
+        if "aspect_ratio" not in clip_columns:
+            connection.execute("ALTER TABLE clips ADD COLUMN aspect_ratio TEXT NOT NULL DEFAULT 'original'")
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS clip_drafts (
                 media_id TEXT PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
                 start_seconds REAL NOT NULL CHECK(start_seconds >= 0),
                 end_seconds REAL NOT NULL CHECK(end_seconds > start_seconds),
+                aspect_ratio TEXT NOT NULL DEFAULT 'original' CHECK(aspect_ratio IN ('original', '9:16', '16:9', '1:1')),
                 updated_at TEXT NOT NULL
             )
             """
         )
+        draft_columns = {row["name"] for row in connection.execute("PRAGMA table_info(clip_drafts)")}
+        if "aspect_ratio" not in draft_columns:
+            connection.execute("ALTER TABLE clip_drafts ADD COLUMN aspect_ratio TEXT NOT NULL DEFAULT 'original'")
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_clips_project ON clips(project_id, created_at DESC)"
         )

@@ -682,7 +682,7 @@ def list_project_clips(project_id: str) -> list[ClipRead]:
         rows = connection.execute(
             """
             SELECT id, project_id, media_id, start_seconds, end_seconds,
-                   output_path, size_bytes, created_at
+                   aspect_ratio, output_path, size_bytes, created_at
             FROM clips WHERE project_id = ? ORDER BY created_at DESC
             """,
             (project_id,),
@@ -695,6 +695,7 @@ def list_project_clips(project_id: str) -> list[ClipRead]:
             start_seconds=row["start_seconds"],
             end_seconds=row["end_seconds"],
             duration_seconds=row["end_seconds"] - row["start_seconds"],
+            aspect_ratio=row["aspect_ratio"],
             file_name=Path(row["output_path"]).name,
             size_bytes=row["size_bytes"],
             created_at=row["created_at"],
@@ -712,7 +713,7 @@ def get_clip_edit_draft(media_id: str) -> ClipDraftRead:
         if not media:
             raise HTTPException(status_code=404, detail="Media not found.")
         draft = connection.execute(
-            "SELECT start_seconds, end_seconds, updated_at FROM clip_drafts WHERE media_id = ?",
+            "SELECT start_seconds, end_seconds, aspect_ratio, updated_at FROM clip_drafts WHERE media_id = ?",
             (media_id,),
         ).fetchone()
     if draft:
@@ -720,6 +721,7 @@ def get_clip_edit_draft(media_id: str) -> ClipDraftRead:
             media_id=media_id,
             start_seconds=draft["start_seconds"],
             end_seconds=draft["end_seconds"],
+            aspect_ratio=draft["aspect_ratio"],
             saved=True,
             updated_at=draft["updated_at"],
         )
@@ -727,6 +729,7 @@ def get_clip_edit_draft(media_id: str) -> ClipDraftRead:
         media_id=media_id,
         start_seconds=0,
         end_seconds=min(float(media["duration_seconds"]), 30),
+        aspect_ratio="original",
         saved=False,
         updated_at=None,
     )
@@ -747,19 +750,21 @@ def save_clip_edit_draft(media_id: str, payload: ClipDraftUpdate) -> ClipDraftRe
         updated_at = now_iso()
         connection.execute(
             """
-            INSERT INTO clip_drafts (media_id, start_seconds, end_seconds, updated_at)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO clip_drafts (media_id, start_seconds, end_seconds, aspect_ratio, updated_at)
+            VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(media_id) DO UPDATE SET
                 start_seconds = excluded.start_seconds,
                 end_seconds = excluded.end_seconds,
+                aspect_ratio = excluded.aspect_ratio,
                 updated_at = excluded.updated_at
             """,
-            (media_id, payload.start_seconds, payload.end_seconds, updated_at),
+            (media_id, payload.start_seconds, payload.end_seconds, payload.aspect_ratio, updated_at),
         )
     return ClipDraftRead(
         media_id=media_id,
         start_seconds=payload.start_seconds,
         end_seconds=payload.end_seconds,
+        aspect_ratio=payload.aspect_ratio,
         saved=True,
         updated_at=updated_at,
     )
@@ -794,6 +799,7 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
         output_path,
         payload.start_seconds,
         payload.end_seconds,
+        payload.aspect_ratio,
     )
     created_at = now_iso()
     try:
@@ -802,8 +808,8 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
                 """
                 INSERT INTO clips (
                     id, project_id, media_id, start_seconds, end_seconds,
-                    output_path, size_bytes, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    aspect_ratio, output_path, size_bytes, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     clip_id,
@@ -811,6 +817,7 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
                     media_id,
                     payload.start_seconds,
                     payload.end_seconds,
+                    payload.aspect_ratio,
                     str(output_path),
                     size_bytes,
                     created_at,
@@ -827,6 +834,7 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
         start_seconds=payload.start_seconds,
         end_seconds=payload.end_seconds,
         duration_seconds=payload.end_seconds - payload.start_seconds,
+        aspect_ratio=payload.aspect_ratio,
         file_name=output_path.name,
         size_bytes=size_bytes,
         created_at=created_at,

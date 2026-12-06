@@ -162,6 +162,27 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
         listed = client.get(f"/api/v1/projects/{project['id']}/clips")
         assert [item["id"] for item in listed.json()] == [clip["id"]]
 
+        vertical = client.post(
+            f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
+            json={"start_seconds": 0.5, "end_seconds": 1.5, "aspect_ratio": "9:16"},
+        )
+        assert vertical.status_code == 201, vertical.text
+        assert vertical.json()["aspect_ratio"] == "9:16"
+        with database.connect() as connection:
+            vertical_row = connection.execute(
+                "SELECT output_path FROM clips WHERE id = ?", (vertical.json()["id"],)
+            ).fetchone()
+        from pathlib import Path
+        from app.media import probe_video
+        vertical_meta = probe_video(Path(vertical_row["output_path"]))
+        assert (vertical_meta["width"], vertical_meta["height"]) == (720, 1280)
+
+        invalid_aspect = client.post(
+            f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
+            json={"start_seconds": 0.5, "end_seconds": 1.5, "aspect_ratio": "4:3"},
+        )
+        assert invalid_aspect.status_code == 422
+
         download = client.get(f"/api/v1/clips/{clip['id']}/file")
         assert download.status_code == 200
         assert len(download.content) == clip["size_bytes"]
