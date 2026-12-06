@@ -389,14 +389,19 @@ def cancel_task(task_id: str) -> TaskRead:
         if row["kind"] != "transcription":
             raise HTTPException(status_code=409, detail="This task type cannot be cancelled.")
         if row["status"] in ("queued", "running"):
+            next_status = "cancelled" if row["status"] == "queued" else "cancel_requested"
+            next_message = (
+                "Transcription cancelled before it started."
+                if next_status == "cancelled"
+                else "Cancellation requested; waiting for the local worker to stop."
+            )
             connection.execute(
                 """
-                UPDATE tasks SET status = 'cancelled',
-                    message = 'Cancellation requested.',
+                UPDATE tasks SET status = ?, message = ?,
                     error_message = NULL, updated_at = ?
                 WHERE id = ? AND status IN ('queued', 'running')
                 """,
-                (now_iso(), task_id),
+                (next_status, next_message, now_iso(), task_id),
             )
             row = connection.execute(
                 """
