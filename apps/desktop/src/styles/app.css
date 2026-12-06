@@ -88,7 +88,7 @@ footer { margin-top: 52px; color: var(--color-text-subtle); font-size: 11px; tex
 .media-card { display: flex; align-items: center; gap: 14px; padding: 12px 15px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-raised); }
 
 .media-content { min-width: 0; flex: 1; }
-.preview-player { display: block; width: 100%; max-height: 440px; margin-top: 14px; border-radius: var(--radius-sm); background: #050607; }
+.preview-player { display: block; width: 100%; max-height: 440px; margin-top: 0; border-radius: var(--radius-sm); background: #050607; }
 .preview-frame { position: relative; display: flex; justify-content: center; width: 100%; margin-top: 14px; overflow: hidden; border-radius: var(--radius-sm); background: #050607; }
 .preview-frame[data-aspect="9:16"] { max-width: 247px; margin-right: auto; margin-left: auto; }
 .preview-frame[data-aspect="16:9"] { max-width: 782px; margin-right: auto; margin-left: auto; }
