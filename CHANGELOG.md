@@ -10,6 +10,7 @@ Mudanças relevantes do AI Video Studio.
 - Queima opcional de legendas da transcrição local em cortes MP4 e montagens, com tamanho, posição e cores ajustáveis, destaque palavra por palavra usando timestamps existentes e limpeza do arquivo ASS temporário após a exportação.
 - Reenquadramento manual de cortes e montagens: Ajustar ou Preencher com ponto focal salvo no rascunho e incluído nos backups. Sem rastreamento automático.
 - Edição textual local da transcrição com invalidação dos timestamps por palavra afetados e da análise contextual em cache.
+- Arquivamento reversível de projetos na biblioteca, com restauração e preservação do estado em backups ZIP.
 - Análise local sinaliza sugestões com texto altamente semelhante em momentos distintos para revisão, sem descartar cortes automaticamente.
 - Busca semântica local opcional com embeddings Ollama em tarefa cancelável, cache por texto/digest e navegação ao timestamp correspondente.
 - Backup e restauração local de projetos por ZIP, incluindo mídia original, exports, transcrições e rascunhos, com validação de checksums, entradas e caminhos.
