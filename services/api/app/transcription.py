@@ -34,8 +34,11 @@ def setup_error() -> str | None:
     model_path = Path(configured).expanduser()
     if not model_path.is_dir():
         return "The configured local transcription model directory does not exist."
-    if not (model_path / "config.json").is_file() or not (model_path / "tokenizer.json").is_file():
-        return "The local model must include config.json and tokenizer.json to run without downloads."
+    if not all(
+        (model_path / file_name).is_file()
+        for file_name in ("model.bin", "config.json", "tokenizer.json")
+    ):
+        return "The local model must include model.bin, config.json, and tokenizer.json to run without downloads."
     return None
 
 
