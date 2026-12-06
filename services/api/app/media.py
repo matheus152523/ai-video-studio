@@ -173,7 +173,8 @@ def _subtitles_filter(subtitle_file: Path) -> str:
     return f"subtitles=filename='{escaped}'"
 
 
-def render_clip(    source: Path,
+def render_clip(
+    source: Path,
     destination: Path,
     start_seconds: float,
     end_seconds: float,
@@ -182,6 +183,11 @@ def render_clip(    source: Path,
     focal_x: float = 0.5,
     focal_y: float = 0.5,
     subtitle_file: Path | None = None,
+    audio_source: Path | None = None,
+    audio_start_seconds: float = 0.0,
+    audio_gain: float = 0.5,
+    source_audio_gain: float = 1.0,
+    source_has_audio: bool = True,
 ) -> int:
     import math
 
@@ -226,34 +232,36 @@ def render_clip(    source: Path,
         video_filter = f"{video_filter},{subtitle_filter}" if video_filter else subtitle_filter
 
     try:
-        result = subprocess.run(
-            [
-                executable,
-                "-nostdin",
-                "-hide_banner",
-                "-loglevel", "error",
-                "-y",
-                "-ss", f"{start_seconds:.6f}",
-                "-f", input_format,
-                "-protocol_whitelist", "file,pipe,crypto,data",
-                "-i", str(source),
-                "-t", f"{end_seconds - start_seconds:.6f}",
-                "-map", "0:v:0",
-                "-map", "0:a:0?",
-                *(["-vf", video_filter] if video_filter else []),
-                "-c:v", "libx264",
-                "-preset", "veryfast",
-                "-crf", "20",
-                "-c:a", "aac",
-                "-b:a", "160k",
-                "-movflags", "+faststart",
-                str(temporary_path),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=900,
-            check=False,
-        )
+        command = [
+            executable, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+            "-ss", f"{start_seconds:.6f}", "-f", input_format,
+            "-protocol_whitelist", "file,pipe,crypto,data", "-i", str(source),
+        ]
+        if audio_source:
+            if not math.isfinite(audio_start_seconds) or audio_start_seconds < 0:
+                raise HTTPException(status_code=422, detail="Audio track start must be a finite non-negative number.")
+            if not audio_source.is_file():
+                raise HTTPException(status_code=410, detail="The selected audio media file is missing.")
+            audio_input_format = INPUT_FORMATS.get(audio_source.suffix.lower())
+            if not audio_input_format:
+                raise HTTPException(status_code=422, detail="The selected audio media format is unsupported.")
+            duration = end_seconds - start_seconds
+            command.extend(["-ss", f"{audio_start_seconds:.6f}", "-f", audio_input_format, "-protocol_whitelist", "file,pipe,crypto,data", "-i", str(audio_source)])
+            fallback_filter = video_filter if video_filter else "null"
+            filters = [f"[0:v:0]{fallback_filter}[vout]"]
+            filters.append(f"[1:a:0]atrim=duration={duration:.6f},asetpts=PTS-STARTPTS,volume={audio_gain:.4f},apad=whole_dur={duration:.6f}[atrack]")
+            if source_has_audio:
+                filters.append(f"[0:a:0]atrim=duration={duration:.6f},asetpts=PTS-STARTPTS,volume={source_audio_gain:.4f},apad=whole_dur={duration:.6f}[abase]")
+                filters.append("[abase][atrack]amix=inputs=2:duration=shortest:dropout_transition=0:normalize=0,alimiter=limit=0.98[aout]")
+            else:
+                filters.append(f"[atrack]atrim=duration={duration:.6f}[aout]")
+            command.extend(["-t", f"{duration:.6f}", "-filter_complex", ";".join(filters), "-map", "[vout]", "-map", "[aout]"])
+        else:
+            command.extend(["-t", f"{end_seconds - start_seconds:.6f}", "-map", "0:v:0", "-map", "0:a:0?"])
+            if video_filter:
+                command.extend(["-vf", video_filter])
+        command.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(temporary_path)])
+        result = subprocess.run(command, capture_output=True, text=True, timeout=900, check=False)
     except subprocess.TimeoutExpired as error:
         temporary_path.unlink(missing_ok=True)
         raise HTTPException(status_code=422, detail="Clip rendering timed out.") from error
@@ -291,6 +299,10 @@ def render_clip_sequence(
     focal_x: float = 0.5,
     focal_y: float = 0.5,
     subtitle_file: Path | None = None,
+    audio_source: Path | None = None,
+    audio_start_seconds: float = 0.0,
+    audio_gain: float = 0.5,
+    source_audio_gain: float = 1.0,
 ) -> int:
     import math
 
@@ -324,6 +336,15 @@ def render_clip_sequence(
     input_format = INPUT_FORMATS.get(source.suffix.lower())
     if not input_format:
         raise HTTPException(status_code=422, detail="The source media format is unsupported.")
+    audio_input_format = None
+    if audio_source:
+        if not math.isfinite(audio_start_seconds) or audio_start_seconds < 0:
+            raise HTTPException(status_code=422, detail="Audio track start must be a finite non-negative number.")
+        if not audio_source.is_file():
+            raise HTTPException(status_code=410, detail="The selected audio media file is missing.")
+        audio_input_format = INPUT_FORMATS.get(audio_source.suffix.lower())
+        if not audio_input_format:
+            raise HTTPException(status_code=422, detail="The selected audio media format is unsupported.")
 
     filters: list[str] = []
     video_sources = "".join(f"[vsrc{index}]" for index in range(len(normalized)))
@@ -355,6 +376,13 @@ def render_clip_sequence(
     if subtitle_file:
         final_video_filter = f"{final_video_filter},{_subtitles_filter(subtitle_file)}"
     filters.append(f"[vcat]{final_video_filter}[vout]")
+    if audio_source:
+        filters.append(f"[1:a:0]atrim=duration={total_duration:.6f},asetpts=PTS-STARTPTS,volume={audio_gain:.4f},apad=whole_dur={total_duration:.6f}[atrack]")
+        if has_audio:
+            filters.append(f"[acat]volume={source_audio_gain:.4f},apad=whole_dur={total_duration:.6f}[abase]")
+            filters.append("[abase][atrack]amix=inputs=2:duration=shortest:dropout_transition=0:normalize=0,alimiter=limit=0.98[aout]")
+        else:
+            filters.append(f"[atrack]atrim=duration={total_duration:.6f}[aout]")
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = destination.with_name(f".{destination.stem}.partial.mp4")
@@ -362,16 +390,16 @@ def render_clip_sequence(
     command = [
         executable, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
         "-f", input_format, "-protocol_whitelist", "file,pipe,crypto,data",
-        "-i", str(source), "-filter_complex", ";".join(filters),
-        "-map", "[vout]",
+        "-i", str(source),
     ]
-    if has_audio:
+    if audio_source:
+        command.extend(["-ss", f"{audio_start_seconds:.6f}", "-f", audio_input_format, "-protocol_whitelist", "file,pipe,crypto,data", "-i", str(audio_source)])
+    command.extend(["-t", f"{total_duration:.6f}", "-filter_complex", ";".join(filters), "-map", "[vout]"])
+    if audio_source:
+        command.extend(["-map", "[aout]"])
+    elif has_audio:
         command.extend(["-map", "[acat]"])
-    command.extend([
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-        "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
-        str(temporary_path),
-    ])
+    command.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(temporary_path)])
     try:
         result = subprocess.run(
             command, capture_output=True, text=True, timeout=900, check=False
