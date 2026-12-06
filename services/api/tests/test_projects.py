@@ -349,6 +349,16 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
         vertical_meta = probe_video(Path(vertical_row["output_path"]))
         assert (vertical_meta["width"], vertical_meta["height"]) == (720, 1280)
 
+        filled = client.post(
+            f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
+            json={"start_seconds": 0.5, "end_seconds": 1.5, "aspect_ratio": "9:16", "fit_mode": "fill", "focal_x": 1, "focal_y": 0.25},
+        )
+        assert filled.status_code == 201, filled.text
+        assert (filled.json()["fit_mode"], filled.json()["focal_x"], filled.json()["focal_y"]) == ("fill", 1, 0.25)
+        with database.connect() as connection:
+            filled_row = connection.execute("SELECT output_path FROM clips WHERE id = ?", (filled.json()["id"],)).fetchone()
+        filled_meta = probe_video(Path(filled_row["output_path"]))
+        assert (filled_meta["width"], filled_meta["height"]) == (720, 1280)
         montage = client.post(
             f"/api/v1/projects/{project['id']}/media/{media['id']}/montages",
             json={
