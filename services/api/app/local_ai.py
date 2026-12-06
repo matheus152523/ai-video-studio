@@ -4,6 +4,7 @@ import http.client
 import json
 import math
 import os
+import re
 from dataclasses import dataclass
 from typing import Callable
 
@@ -205,6 +206,17 @@ def _propose_chunk(chunk: list[dict], model: LocalModel) -> list[dict]:
     return payload["highlights"]
 
 
+def _is_textual_duplicate(left: str, right: str) -> bool:
+    left_tokens = set(re.findall(r"[^\\W_]+", left.casefold(), flags=re.UNICODE))
+    right_tokens = set(re.findall(r"[^\\W_]+", right.casefold(), flags=re.UNICODE))
+    if not left_tokens or not right_tokens:
+        return False
+    if left_tokens == right_tokens:
+        return True
+    if min(len(left_tokens), len(right_tokens)) < 5:
+        return False
+    similarity = len(left_tokens & right_tokens) / len(left_tokens | right_tokens)
+    return similarity >= 0.8
 def suggest_highlights(
     segments: list[dict],
     model: LocalModel,
@@ -287,7 +299,7 @@ def suggest_highlights(
     candidates.sort(key=lambda item: (-item["score"], item["start_seconds"]))
     selected: list[dict] = []
     for candidate in candidates:
-        duplicate = False
+        temporal_duplicate = False
         for previous in selected:
             overlap = max(
                 0.0,
@@ -299,9 +311,11 @@ def suggest_highlights(
                 previous["end_seconds"] - previous["start_seconds"],
             )
             if shorter > 0 and overlap / shorter >= 0.7:
-                duplicate = True
+                temporal_duplicate = True
                 break
-        if not duplicate:
+            if _is_textual_duplicate(candidate["text"], previous["text"]):
+                candidate["duplicate_of_start_seconds"] = previous["start_seconds"]
+        if not temporal_duplicate:
             selected.append(candidate)
         if len(selected) == MAX_HIGHLIGHTS:
             break
