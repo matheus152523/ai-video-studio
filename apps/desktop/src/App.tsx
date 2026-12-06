@@ -1321,8 +1321,8 @@ export default function App() {
                                 disabled={(clipFraming[item.id] ?? DEFAULT_FRAMING).fitMode !== "fill" || (clipAspects[item.id] ?? "original") === "original"}
                                 onChange={(event) => updateClipFraming(item.id, { focalY: Number(event.target.value) })} />
                             </label>
-                            <label className="caption-export-toggle">
-                              <input type="checkbox" checked={clipBurnCaptions[item.id] ?? false}
+                            <label className="caption-export-toggle" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                              <input type="checkbox" style={{ width: "auto" }} checked={clipBurnCaptions[item.id] ?? false}
                                 onChange={(event) => setClipBurnCaptions((current) => ({ ...current, [item.id]: event.target.checked }))} />
                               Queimar legendas no MP4
                               <span>Usa a transcrição local salva, com texto branco e contorno escuro.</span>
