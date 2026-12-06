@@ -848,3 +848,27 @@ def test_project_restore_rejects_malformed_edit_draft(tmp_path, monkeypatch):
         )
         assert response.status_code == 422
         assert client.get("/api/v1/projects").json() == []
+
+
+def test_project_favorites_and_tags_persist_and_normalize(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Organized"}).json()
+        assert project["is_favorite"] is False
+        assert project["tags"] == []
+        updated = client.patch(
+            f"/api/v1/projects/{project['id']}",
+            json={"is_favorite": True, "tags": ["Highlights", " review ", "highlights", ""]},
+        )
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["is_favorite"] is True
+        assert updated.json()["tags"] == ["Highlights", "review"]
+        listed = client.get("/api/v1/projects").json()
+        assert listed[0]["id"] == project["id"]
+        assert listed[0]["is_favorite"] is True
+        cleared = client.patch(f"/api/v1/projects/{project['id']}", json={"tags": []})
+        assert cleared.status_code == 200
+        assert cleared.json()["tags"] == []
+        assert cleared.json()["is_favorite"] is True
+        invalid_empty = client.patch(f"/api/v1/projects/{project['id']}", json={})
+        assert invalid_empty.status_code == 422
