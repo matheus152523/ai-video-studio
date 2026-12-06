@@ -337,7 +337,7 @@ def start_transcription(
             """
             SELECT id FROM tasks
             WHERE media_id = ? AND kind = 'transcription'
-                AND status IN ('queued', 'running')
+                AND status IN ('queued', 'running', 'cancel_requested')
             LIMIT 1
             """,
             (media_id,),
