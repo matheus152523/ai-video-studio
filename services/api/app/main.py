@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from fastapi import FastAPI, File, HTTPException, Response, UploadFile, status
+from fastapi import BackgroundTasks, FastAPI, File, HTTPException, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -16,6 +16,7 @@ from starlette.responses import JSONResponse
 
 from .database import connect, data_directory, initialize_database
 from .media import MAX_UPLOAD_BYTES, render_clip, save_upload
+from .transcription import run_transcription_task, setup_error as transcription_setup_error
 from .schemas import (
     ClipCreate,
     ClipRead,
@@ -24,6 +25,8 @@ from .schemas import (
     ProjectCreate,
     ProjectRead,
     ProjectRename,
+    TaskRead,
+    TranscriptRead,
 )
 
 ALLOWED_ORIGINS = {
@@ -289,6 +292,140 @@ def import_project_media(
     )
 
 
+
+
+
+
+def transcript_from_row(row) -> TranscriptRead:
+    import json
+
+    return TranscriptRead(
+        id=row["id"],
+        media_id=row["media_id"],
+        language=row["language"],
+        language_probability=row["language_probability"],
+        model_name=row["model_name"],
+        segments=json.loads(row["segments_json"]),
+        created_at=row["created_at"],
+    )
+
+
+@app.post(
+    "/api/v1/projects/{project_id}/media/{media_id}/transcriptions",
+    response_model=TaskRead,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def start_transcription(
+    project_id: str,
+    media_id: str,
+    background_tasks: BackgroundTasks,
+) -> TaskRead:
+    setup_problem = transcription_setup_error()
+    if setup_problem:
+        raise HTTPException(status_code=503, detail=setup_problem)
+
+    with connect() as connection:
+        source = connection.execute(
+            "SELECT 1 FROM media WHERE id = ? AND project_id = ?",
+            (media_id, project_id),
+        ).fetchone()
+        if not source:
+            raise HTTPException(status_code=404, detail="Media not found in this project.")
+        active = connection.execute(
+            """
+            SELECT id FROM tasks
+            WHERE media_id = ? AND kind = 'transcription'
+                AND status IN ('queued', 'running')
+            LIMIT 1
+            """,
+            (media_id,),
+        ).fetchone()
+        if active:
+            raise HTTPException(status_code=409, detail="A transcription is already active for this video.")
+
+        task_id = str(uuid4())
+        timestamp = now_iso()
+        connection.execute(
+            """
+            INSERT INTO tasks (
+                id, kind, project_id, media_id, status, progress, message,
+                error_message, result_id, created_at, updated_at
+            ) VALUES (?, 'transcription', ?, ?, 'queued', 0, 'Waiting for the local worker.', NULL, NULL, ?, ?)
+            """,
+            (task_id, project_id, media_id, timestamp, timestamp),
+        )
+
+    background_tasks.add_task(run_transcription_task, task_id)
+    return TaskRead(
+        id=task_id,
+        kind="transcription",
+        project_id=project_id,
+        media_id=media_id,
+        status="queued",
+        progress=0,
+        message="Waiting for the local worker.",
+        error_message=None,
+        result_id=None,
+        created_at=timestamp,
+        updated_at=timestamp,
+    )
+
+
+@app.get("/api/v1/tasks/{task_id}", response_model=TaskRead)
+def get_task(task_id: str) -> TaskRead:
+    with connect() as connection:
+        row = connection.execute(
+            """
+            SELECT id, kind, project_id, media_id, status, progress, message,
+                   error_message, result_id, created_at, updated_at
+            FROM tasks WHERE id = ?
+            """,
+            (task_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return TaskRead(**dict(row))
+
+
+@app.get(
+    "/api/v1/projects/{project_id}/transcriptions",
+    response_model=list[TranscriptRead],
+)
+def list_project_transcriptions(project_id: str) -> list[TranscriptRead]:
+    with connect() as connection:
+        exists = connection.execute(
+            "SELECT 1 FROM projects WHERE id = ?", (project_id,)
+        ).fetchone()
+        if not exists:
+            raise HTTPException(status_code=404, detail="Project not found")
+        rows = connection.execute(
+            """
+            SELECT t.id, t.media_id, t.language, t.language_probability,
+                   t.model_name, t.segments_json, t.created_at
+            FROM transcriptions AS t
+            JOIN media AS m ON m.id = t.media_id
+            WHERE m.project_id = ?
+            ORDER BY t.created_at DESC
+            """,
+            (project_id,),
+        ).fetchall()
+    return [transcript_from_row(row) for row in rows]
+
+
+@app.get("/api/v1/transcriptions/{transcription_id}", response_model=TranscriptRead)
+def get_transcription(transcription_id: str) -> TranscriptRead:
+    with connect() as connection:
+        row = connection.execute(
+            """
+            SELECT id, media_id, language, language_probability,
+                   model_name, segments_json, created_at
+            FROM transcriptions WHERE id = ?
+            """,
+            (transcription_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Transcription not found")
+    return transcript_from_row(row)
 
 
 @app.get("/api/v1/media/{media_id}/file")
