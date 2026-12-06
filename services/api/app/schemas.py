@@ -26,6 +26,20 @@ class ProjectRead(BaseModel):
     updated_at: str
 
 
+class MediaRead(BaseModel):
+    id: str
+    project_id: str
+    original_name: str
+    size_bytes: int
+    sha256: str
+    duration_seconds: float
+    width: int
+    height: int
+    video_codec: str
+    audio_codec: str | None
+    imported_at: str
+
+
 class HealthRead(BaseModel):
     status: str
     database: str
