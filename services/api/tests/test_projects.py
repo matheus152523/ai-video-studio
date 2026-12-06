@@ -330,7 +330,7 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
 
         captions_without_transcript = client.post(
             f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
-            json={"start_seconds": 0.1, "end_seconds": 0.4, "burn_captions": True},
+            json={"start_seconds": 0.1, "end_seconds": 0.4, "burn_captions": True, "caption_word_highlight": True},
         )
         assert captions_without_transcript.status_code == 422
 
@@ -426,9 +426,9 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
                 """,
                 (
                     "montage-caption-test", media["id"], "en", 0.99, "test-model",
-                    '[{"start":0.1,"end":0.3,"text":"Opening"},'
+                    '[{"start":0.1,"end":0.3,"text":"Opening","words":[{"start":0.1,"end":0.2,"text":"Open"},{"start":0.2,"end":0.3,"text":"ing"}]},'
                     '{"start":0.5,"end":0.6,"text":"Removed gap"},'
-                    '{"start":1.1,"end":1.3,"text":"Ending"}]',
+                    '{"start":1.1,"end":1.3,"text":"Ending","words":[{"start":1.1,"end":1.2,"text":"End"},{"start":1.2,"end":1.3,"text":"ing"}]}]',
                     "2026-01-01T00:00:00+00:00",
                 ),
             )
@@ -455,6 +455,7 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
                     {"start_seconds": 1.1, "end_seconds": 1.4},
                 ],
                 "burn_captions": True,
+                "caption_word_highlight": True,
             },
         )
         assert burned_montage.status_code == 201, burned_montage.text
