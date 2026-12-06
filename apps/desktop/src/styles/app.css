@@ -95,3 +95,11 @@ footer { margin-top: 52px; color: var(--color-text-subtle); font-size: 11px; tex
 .muted { margin: 0; color: var(--color-text-subtle); font-size: 12px; }
 .clip-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .clip-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--color-surface-raised); color: var(--color-text-muted); font-size: 12px; }
+
+.transcription-action { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 13px; }
+.transcription-action span { color: var(--color-text-muted); font-size: 11px; }
+.transcript-details { margin-top: 14px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-canvas); }
+.transcript-details summary { padding: 11px 13px; cursor: pointer; color: var(--color-accent); font-size: 12px; }
+.transcript-segments { display: grid; gap: 8px; max-height: 260px; overflow: auto; margin: 0; padding: 0 13px 13px; list-style: none; }
+.transcript-segments li { display: grid; grid-template-columns: 52px 1fr; gap: 10px; color: var(--color-text); font-size: 12px; line-height: 1.5; }
+.transcript-segments time { color: var(--color-text-subtle); font-variant-numeric: tabular-nums; }
