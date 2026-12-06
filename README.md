@@ -44,6 +44,28 @@ Guias: [contribuição](CONTRIBUTING.md), [segurança](SECURITY.md), [requisitos
 
 Instale o extra `transcription` e configure `AI_VIDEO_STUDIO_WHISPER_MODEL` para apontar a um modelo faster-whisper já instalado localmente. A aplicação não baixa modelos ou tokenizers e não envia mídia para serviços externos. Veja [as instruções de transcrição](docs/ai/transcription.md) e a [triagem experimental de trechos](docs/ai/highlights.md).
 
+### Aplicativo desktop Tauri
+
+A shell desktop está em validação. Requer Rust e as dependências de sistema indicadas no [guia oficial de pré-requisitos do Tauri](https://v2.tauri.app/start/prerequisites/), além de FFmpeg/ffprobe instalados.
+
+Para desenvolvimento, instale o extra desktop a partir de `services/api`, inicie a API em um terminal e rode a shell:
+
+```powershell
+python -m pip install -e ".[desktop]"
+uvicorn app.main:app --host 127.0.0.1 --port 8765
+```
+
+Em outro terminal, a partir de `apps/desktop`:
+
+```powershell
+npm install
+npm run tauri:dev
+```
+
+Para criar o instalador da plataforma atual, rode `npm run tauri:build` em `apps/desktop`. O build compila a API como sidecar e inclui o código de execução de faster-whisper, mas não inclui FFmpeg nem pesos de modelo. Em builds de produção, a shell inicia e encerra o sidecar junto com o aplicativo. No modo de desenvolvimento, inicie a API separadamente.
+
+O CI compila a shell e o sidecar em Linux sem gerar instalador. Builds e instalação em Windows/macOS ainda precisam de validação específica antes de anunciar suporte ou publicar binários.
+
 ## Princípios
 
 - Processamento local por padrão; serviços externos são opcionais e explícitos.
