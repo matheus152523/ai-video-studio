@@ -165,8 +165,15 @@ def _framing_filter(width: int, height: int, fit_mode: str, focal_x: float, foca
     )
 
 
-def render_clip(
-    source: Path,
+def _subtitles_filter(subtitle_file: Path) -> str:
+    if not subtitle_file.is_file():
+        raise HTTPException(status_code=422, detail="The subtitle file is missing.")
+    escaped = str(subtitle_file.resolve()).replace("\\", "/")
+    escaped = escaped.replace(":", "\\:").replace("'", "\\'").replace(",", "\\,")
+    return f"subtitles=filename='{escaped}'"
+
+
+def render_clip(    source: Path,
     destination: Path,
     start_seconds: float,
     end_seconds: float,
@@ -174,6 +181,7 @@ def render_clip(
     fit_mode: str = "fit",
     focal_x: float = 0.5,
     focal_y: float = 0.5,
+    subtitle_file: Path | None = None,
 ) -> int:
     import math
 
@@ -213,6 +221,9 @@ def render_clip(
     if width_height:
         width, height = width_height
         video_filter = _framing_filter(width, height, fit_mode, focal_x, focal_y)
+    if subtitle_file:
+        subtitle_filter = _subtitles_filter(subtitle_file)
+        video_filter = f"{video_filter},{subtitle_filter}" if video_filter else subtitle_filter
 
     try:
         result = subprocess.run(
@@ -279,6 +290,7 @@ def render_clip_sequence(
     fit_mode: str = "fit",
     focal_x: float = 0.5,
     focal_y: float = 0.5,
+    subtitle_file: Path | None = None,
 ) -> int:
     import math
 
@@ -336,11 +348,13 @@ def render_clip_sequence(
         + ("[acat]" if has_audio else "")
     )
     width_height = output_sizes.get(aspect_ratio)
-    if width_height:
-        width, height = width_height
-        filters.append(f"[vcat]{_framing_filter(width, height, fit_mode, focal_x, focal_y)}[vout]")
-    else:
-        filters.append("[vcat]setsar=1[vout]")
+    final_video_filter = (
+        _framing_filter(*width_height, fit_mode, focal_x, focal_y)
+        if width_height else "setsar=1"
+    )
+    if subtitle_file:
+        final_video_filter = f"{final_video_filter},{_subtitles_filter(subtitle_file)}"
+    filters.append(f"[vcat]{final_video_filter}[vout]")
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = destination.with_name(f".{destination.stem}.partial.mp4")
