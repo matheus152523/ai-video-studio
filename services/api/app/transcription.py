@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 from uuid import uuid4
@@ -176,9 +177,7 @@ def run_transcription_task(task_id: str) -> None:
             update_progress,
         )
         transcript_id = str(uuid4())
-        created_at = __import__("datetime").datetime.now(
-            __import__("datetime").timezone.utc
-        ).isoformat(timespec="seconds")
+        created_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         encoded_segments = json.dumps(
             transcript["segments"],
             ensure_ascii=False,
@@ -211,9 +210,20 @@ def run_transcription_task(task_id: str) -> None:
                 """,
                 (transcript_id, created_at, task_id),
             )
-    except Exception as error:
+    except RuntimeError as error:
         message = str(error).strip() or "Local transcription failed."
         message = message[:500]
+        with connect() as connection:
+            connection.execute(
+                """
+                UPDATE tasks SET status = 'failed', message = 'Transcription failed.',
+                    error_message = ?, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ?
+                """,
+                (message, task_id),
+            )
+    except Exception:
+        message = "Transcription failed. Check the local model files and available memory."
         with connect() as connection:
             connection.execute(
                 """
