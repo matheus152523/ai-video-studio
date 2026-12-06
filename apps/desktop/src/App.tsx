@@ -152,7 +152,7 @@ export default function App() {
   const [importing, setImporting] = useState(false);
   const [clips, setClips] = useState<Clip[]>([]);
   const [clipRanges, setClipRanges] = useState<Record<string, ClipRange>>({});
-  const [draftSaveStatus, setDraftSaveStatus] = useState<Record<string, DraftStatus>>({});
+  const [draftSaveStatus, setDraftSaveStatus] = useState<Record<string, DraftStatus | undefined>>({});
   const draftTimers = useRef<Record<string, number>>({});
   const [renderingId, setRenderingId] = useState<string | null>(null);
   const [batchRanges, setBatchRanges] = useState<QueuedClipRange[]>([]);
