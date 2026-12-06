@@ -27,9 +27,9 @@ type Project = {
   name: string;
   created_at: string;
   updated_at: string;
-};
   is_favorite: boolean;
   tags: string[];
+};;
 
 type Media = {
   id: string;
