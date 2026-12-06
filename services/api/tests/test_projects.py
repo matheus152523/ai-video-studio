@@ -254,7 +254,7 @@ def test_local_transcription_task_and_saved_transcript(tmp_path, monkeypatch):
             f"/api/v1/transcriptions/{task['result_id']}/subtitles?format=vtt"
         )
         assert vtt.status_code == 200
-        assert vtt.text.startswith("WEBVTT\\n")
+        assert vtt.text.startswith("WEBVTT\n")
         assert "00:00:00.000 --> 00:00:01.000" in vtt.text
 
         blank_edit = client.patch(
