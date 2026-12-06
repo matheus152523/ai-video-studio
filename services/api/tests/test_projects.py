@@ -97,3 +97,15 @@ def test_import_rejects_unsupported_extension(tmp_path, monkeypatch):
             files={"file": ("script.txt", b"not video", "text/plain")},
         )
     assert response.status_code == 415
+
+
+def test_media_request_limit_rejects_oversized_content_length():
+    from app.media import MAX_UPLOAD_BYTES
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/projects/nonexistent/media",
+            files={"file": ("source.mp4", b"small body", "video/mp4")},
+            headers={"content-length": str(MAX_UPLOAD_BYTES + 1024 * 1024 + 1)},
+        )
+    assert response.status_code == 413
