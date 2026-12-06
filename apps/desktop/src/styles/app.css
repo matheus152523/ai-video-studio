@@ -89,6 +89,11 @@ footer { margin-top: 52px; color: var(--color-text-subtle); font-size: 11px; tex
 
 .media-content { min-width: 0; flex: 1; }
 .preview-player { display: block; width: 100%; max-height: 440px; margin-top: 14px; border-radius: var(--radius-sm); background: #050607; }
+.preview-frame { position: relative; display: flex; justify-content: center; width: 100%; margin-top: 14px; overflow: hidden; border-radius: var(--radius-sm); background: #050607; }
+.preview-frame[data-aspect="9:16"] { max-width: 247px; margin-right: auto; margin-left: auto; }
+.preview-frame[data-aspect="16:9"] { max-width: 782px; margin-right: auto; margin-left: auto; }
+.preview-frame[data-aspect="1:1"] { max-width: 440px; margin-right: auto; margin-left: auto; }
+.preview-frame[data-aspect]:not([data-aspect="original"]) .preview-player { position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; margin: 0; border-radius: 0; }
 .trim-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 13px; }
 .trim-controls label { display: grid; gap: 5px; color: var(--color-text-muted); font-size: 11px; }
 .trim-controls input { width: 112px; }
