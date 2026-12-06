@@ -28,7 +28,7 @@ Video and audio stay on this device during transcription. The model path and tra
 
 ## Task behavior
 
-The API creates a local task and exposes its state at `GET /api/v1/tasks/{task_id}`. Recent task states (up to 100) can be listed at `GET /api/v1/projects/{project_id}/tasks` and are shown in the project view. Completed transcripts can be listed by project and fetched by ID. Progress follows the last processed audio timestamp, so it does not predict remaining runtime. Tasks execute in the API process. Queued tasks can be cancelled immediately. A running task reports that cancellation was requested until the worker reaches a safe stop point; the project task history keeps this state across window reloads. during audio extraction it must finish or time out, and during inference the worker stops at the next yielded segment. A service restart marks unfinished work as failed rather than resuming it.
+The API creates a local task and exposes its state at `GET /api/v1/tasks/{task_id}`. Recent task states (up to 100) can be listed at `GET /api/v1/projects/{project_id}/tasks` and are shown in the project view. Completed transcripts can be listed by project and fetched by ID. Progress follows the last processed audio timestamp, so it does not predict remaining runtime. Tasks execute in the API process. Queued tasks can be cancelled immediately. A running task reports that cancellation was requested until the worker reaches a safe stop point; the project task history keeps this state across window reloads. During audio extraction, cancellation waits for FFmpeg to finish or time out. During inference, the worker stops at the next yielded segment. A service restart marks unfinished work as failed; a pending cancellation observed on restart is recorded as cancelled.
 
 ## Current limits
 
@@ -37,7 +37,6 @@ The API creates a local task and exposes its state at `GET /api/v1/tasks/{task_i
 - Transcript segments can be edited in the app; the edited text is used in SRT/VTT downloads. A segment timestamp can fill the manual clip range. Captions are not burned into rendered MP4 files.
 - Cancellation is cooperative: audio extraction is not force-killed, and inference may wait until faster-whisper yields its next segment. A service restart marks a pending cancellation as cancelled.
 - Actual model quality, memory use, and processing speed depend on the selected model and hardware. The CI test stubs the model and checks task storage; it does not benchmark or validate a real model.
-
 
 ## Review and subtitle export
 
