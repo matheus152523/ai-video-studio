@@ -147,12 +147,33 @@ def save_upload(upload: UploadFile, project_id: str) -> dict[str, object]:
 MAX_CLIP_SECONDS = 300
 
 
+def _framing_filter(width: int, height: int, fit_mode: str, focal_x: float, focal_y: float) -> str:
+    import math
+
+    if fit_mode not in {"fit", "fill"}:
+        raise HTTPException(status_code=422, detail="Unsupported framing mode.")
+    if not math.isfinite(focal_x) or not math.isfinite(focal_y) or not 0 <= focal_x <= 1 or not 0 <= focal_y <= 1:
+        raise HTTPException(status_code=422, detail="Focal point values must be between 0 and 1.")
+    if fit_mode == "fill":
+        return (
+            f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+            f"crop={width}:{height}:(in_w-out_w)*{focal_x:.6f}:(in_h-out_h)*{focal_y:.6f},setsar=1"
+        )
+    return (
+        f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
+    )
+
+
 def render_clip(
     source: Path,
     destination: Path,
     start_seconds: float,
     end_seconds: float,
     aspect_ratio: str = "original",
+    fit_mode: str = "fit",
+    focal_x: float = 0.5,
+    focal_y: float = 0.5,
 ) -> int:
     import math
 
@@ -191,10 +212,7 @@ def render_clip(
     video_filter = None
     if width_height:
         width, height = width_height
-        video_filter = (
-            f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
-            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
-        )
+        video_filter = _framing_filter(width, height, fit_mode, focal_x, focal_y)
 
     try:
         result = subprocess.run(
@@ -258,6 +276,9 @@ def render_clip_sequence(
     segments: list[dict[str, float]],
     aspect_ratio: str = "original",
     has_audio: bool = True,
+    fit_mode: str = "fit",
+    focal_x: float = 0.5,
+    focal_y: float = 0.5,
 ) -> int:
     import math
 
@@ -317,10 +338,7 @@ def render_clip_sequence(
     width_height = output_sizes.get(aspect_ratio)
     if width_height:
         width, height = width_height
-        filters.append(
-            f"[vcat]scale={width}:{height}:force_original_aspect_ratio=decrease,"
-            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[vout]"
-        )
+        filters.append(f"[vcat]{_framing_filter(width, height, fit_mode, focal_x, focal_y)}[vout]")
     else:
         filters.append("[vcat]setsar=1[vout]")
 
