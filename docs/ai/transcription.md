@@ -34,5 +34,12 @@ The API creates a local task and exposes its state at `GET /api/v1/tasks/{task_i
 
 - CPU INT8 inference only; GPU selection is not exposed yet.
 - No speaker diarization, translation, or automatic correction.
-- Transcript segments can be reviewed in the app, but text editing and regenerating captions are not implemented yet.
+- Transcript segments can be edited in the app; the edited text is used in SRT/VTT downloads. A segment timestamp can fill the manual clip range. Captions are not burned into rendered MP4 files.
 - Actual model quality, memory use, and processing speed depend on the selected model and hardware. The CI test stubs the model and checks task storage; it does not benchmark or validate a real model.
+
+
+## Review and subtitle export
+
+Edit a segment in the project transcript panel and save it to the local database. SRT and WebVTT downloads use the current saved text and the original segment timestamps. Use **Usar intervalo no corte** to copy a segment's start and end into the manual trim controls, then render that range as MP4.
+
+SRT/VTT are sidecar subtitle files. They are not embedded or burned into the MP4 export. Editing subtitle text does not change audio, segment timing, or the source media.
