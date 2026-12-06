@@ -4,14 +4,14 @@ Plataforma open source e local-first para transformar vídeos autorizados em cor
 
 ## Estado
 
-- Fase 1 — planejamento técnico: arquitetura e escopo em [docs/architecture/phase-1.md](docs/architecture/phase-1.md).
-- Fase 2 — design: identidade, navegação e estados em [docs/design/phase-2.md](docs/design/phase-2.md); tokens em [apps/desktop/src/styles/tokens.css](apps/desktop/src/styles/tokens.css).
-- Fase 3 — fundação: API local de projetos com SQLite e biblioteca React conectada.
-- Fase 4 — importação inicial: upload local por projeto, validação com ffprobe, metadados e armazenamento local.
+- Fase 1 — planejamento técnico: [arquitetura e escopo](docs/architecture/phase-1.md).
+- Fase 2 — design: [identidade e fluxos](docs/design/phase-2.md); [tokens visuais](apps/desktop/src/styles/tokens.css).
+- Fase 3 — fundação: API local de projetos com SQLite e biblioteca React.
+- Fase 4 — mídia: importação, pré-visualização, corte manual por intervalo e exportação MP4 local.
 
 ## Executar
 
-Instale FFmpeg e disponibilize `ffprobe` no PATH (ou configure `AI_VIDEO_STUDIO_FFPROBE`). A aplicação não baixa nem inclui FFmpeg.
+Instale FFmpeg com os encoders H.264 (libx264) e AAC e disponibilize `ffmpeg` e `ffprobe` no PATH. Variáveis `AI_VIDEO_STUDIO_FFMPEG` e `AI_VIDEO_STUDIO_FFPROBE` podem apontar para executáveis específicos. O aplicativo não baixa nem inclui FFmpeg.
 
 API (Python 3.11+), a partir de `services/api`:
 
@@ -31,9 +31,9 @@ npm run dev
 
 Abra o endereço local informado pelo Vite. A API também expõe OpenAPI em `http://127.0.0.1:8765/docs`. Os dados ficam no diretório local da aplicação; `AI_VIDEO_STUDIO_DATA_DIR` altera a localização.
 
-Formatos de importação: MP4, MKV, MOV, WebM, M4V e AVI, até 5 GiB por arquivo. O fluxo importa e inspeciona mídia; reprodução, corte/renderização e tarefas retomáveis ainda não estão implementados.
+Importa MP4, MKV, MOV, WebM, M4V e AVI, até 5 GiB por arquivo. No projeto, use o player para revisar a fonte, informe início e fim em segundos e gere um corte MP4. Exportações são locais e cada corte pode ter até 5 minutos. A renderização é síncrona e não pode ser retomada após interrupção; a mídia original permanece intacta.
 
-Verificações automatizadas: `python -m pytest` em `services/api` e `npm run build` em `apps/desktop`. O workflow [Quality](.github/workflows/quality.yml) executa ambos em push e pull request.
+Verificações automatizadas: `python -m pytest` em `services/api` e `npm run build` em `apps/desktop`. O workflow [Quality](.github/workflows/quality.yml) executa ambos, incluindo um teste de renderização com vídeo sintético.
 
 ## Princípios
 
