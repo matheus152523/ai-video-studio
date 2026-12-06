@@ -7,6 +7,7 @@ import os
 import stat
 import mimetypes
 import shutil
+import sqlite3
 import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -31,6 +32,8 @@ from .media import MAX_UPLOAD_BYTES, render_clip, render_clip_sequence, save_upl
 from .transcription import run_transcription_task, setup_error as transcription_setup_error
 from .semantic_search import run_local_semantic_search
 from .schemas import (
+    CollectionCreate,
+    CollectionRead,
     ClipCreate,
     ClipSequenceCreate,
     ClipSequenceSegment,
@@ -188,6 +191,71 @@ def health() -> HealthRead:
         connection.execute("SELECT 1")
     return HealthRead(status="ok", database="connected")
 
+
+@app.get("/api/v1/collections", response_model=list[CollectionRead])
+def list_collections() -> list[CollectionRead]:
+    with connect() as connection:
+        rows = connection.execute("SELECT id, name, created_at FROM collections ORDER BY name COLLATE NOCASE").fetchall()
+        memberships = connection.execute("SELECT collection_id, project_id FROM collection_projects").fetchall()
+    project_ids: dict[str, list[str]] = {}
+    for row in memberships:
+        project_ids.setdefault(row["collection_id"], []).append(row["project_id"])
+    return [CollectionRead(id=row["id"], name=row["name"], created_at=row["created_at"], project_ids=project_ids.get(row["id"], [])) for row in rows]
+
+
+@app.post("/api/v1/collections", response_model=CollectionRead, status_code=status.HTTP_201_CREATED)
+def create_collection(payload: CollectionCreate) -> CollectionRead:
+    collection_id = str(uuid4())
+    created_at = now_iso()
+    with connect() as connection:
+        try:
+            connection.execute("INSERT INTO collections (id, name, created_at) VALUES (?, ?, ?)", (collection_id, payload.name, created_at))
+        except sqlite3.IntegrityError as error:
+            raise HTTPException(status_code=409, detail="A collection with this name already exists.") from error
+    return CollectionRead(id=collection_id, name=payload.name, created_at=created_at, project_ids=[])
+
+
+@app.patch("/api/v1/collections/{collection_id}", response_model=CollectionRead)
+def rename_collection(collection_id: str, payload: CollectionCreate) -> CollectionRead:
+    with connect() as connection:
+        row = connection.execute("SELECT id, created_at FROM collections WHERE id = ?", (collection_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Collection not found.")
+        try:
+            connection.execute("UPDATE collections SET name = ? WHERE id = ?", (payload.name, collection_id))
+        except sqlite3.IntegrityError as error:
+            raise HTTPException(status_code=409, detail="A collection with this name already exists.") from error
+        project_rows = connection.execute("SELECT project_id FROM collection_projects WHERE collection_id = ? ORDER BY project_id", (collection_id,)).fetchall()
+    return CollectionRead(id=collection_id, name=payload.name, created_at=row["created_at"], project_ids=[item["project_id"] for item in project_rows])
+
+
+@app.delete("/api/v1/collections/{collection_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_collection(collection_id: str) -> Response:
+    with connect() as connection:
+        result = connection.execute("DELETE FROM collections WHERE id = ?", (collection_id,))
+        if result.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Collection not found.")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.post("/api/v1/collections/{collection_id}/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+def add_project_to_collection(collection_id: str, project_id: str) -> Response:
+    with connect() as connection:
+        if not connection.execute("SELECT 1 FROM collections WHERE id = ?", (collection_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="Collection not found.")
+        if not connection.execute("SELECT 1 FROM projects WHERE id = ?", (project_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="Project not found.")
+        connection.execute("INSERT OR IGNORE INTO collection_projects (collection_id, project_id, created_at) VALUES (?, ?, ?)", (collection_id, project_id, now_iso()))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.delete("/api/v1/collections/{collection_id}/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_project_from_collection(collection_id: str, project_id: str) -> Response:
+    with connect() as connection:
+        if not connection.execute("SELECT 1 FROM collections WHERE id = ?", (collection_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="Collection not found.")
+        connection.execute("DELETE FROM collection_projects WHERE collection_id = ? AND project_id = ?", (collection_id, project_id))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 @app.get("/api/v1/projects", response_model=list[ProjectRead])
 def list_projects() -> list[ProjectRead]:
