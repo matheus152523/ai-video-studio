@@ -90,6 +90,7 @@ type LocalHighlight = {
   category: "overall" | "funny" | "emotional" | "surprising" | "informative" | "reaction" | "discussion" | "story" | "gameplay";
   score: number;
   rationale: string;
+  duplicate_of_start_seconds?: number | null;
 };
 type LocalHighlights = {
   transcription_id: string;
@@ -1152,6 +1153,9 @@ export default function App() {
                                                     <p>{suggestion.text}</p>
                                                     <p>{suggestion.category} · estimativa editorial {suggestion.score}/100</p>
                                                     <p>{suggestion.rationale}</p>
+                                                    {suggestion.duplicate_of_start_seconds != null && (
+                                                      <p role="status">Texto semelhante ao corte sugerido em {formatDuration(suggestion.duplicate_of_start_seconds)}. Revise ambos antes de exportar.</p>
+                                                    )}
                                                     <button
                                                       className="button quiet"
                                                       type="button"
