@@ -1,4 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
 
 type Project = {
   id: string;
@@ -138,7 +139,18 @@ export default function App() {
   const refresh = useCallback(async () => {
     setConnection("checking");
     try {
-      const response = await fetch(`${API}/projects`);
+      let response: Response | null = null;
+      const attempts = isTauri() ? 40 : 1;
+      for (let attempt = 0; attempt < attempts; attempt += 1) {
+        try {
+          response = await fetch(`${API}/projects`);
+          break;
+        } catch (error) {
+          if (attempt + 1 === attempts) throw error;
+          await new Promise((resolve) => window.setTimeout(resolve, 250));
+        }
+      }
+      if (!response) throw new Error("A API local não ficou pronta.");
       if (!response.ok) throw new Error(await errorMessage(response, "A API local não respondeu corretamente."));
       const result: Project[] = await response.json();
       setProjects(result);
