@@ -1,4 +1,5 @@
 from fastapi.testclient import TestClient
+import time
 
 from app import database
 from app.main import app
@@ -36,7 +37,6 @@ def test_project_lifecycle(tmp_path, monkeypatch):
 def test_project_backup_contains_local_media_and_manifest(tmp_path, monkeypatch):
     import io
     import json
-import time
     import zipfile
 
     monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
