@@ -98,3 +98,15 @@ class TaskRead(BaseModel):
     result_id: str | None
     created_at: str
     updated_at: str
+
+
+class TranscriptSegmentEdit(BaseModel):
+    text: str = Field(min_length=1, max_length=500)
+
+    @field_validator("text")
+    @classmethod
+    def clean_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Transcript text cannot be blank")
+        return value
