@@ -800,3 +800,29 @@ def test_project_cannot_be_deleted_until_local_task_stops(tmp_path, monkeypatch)
         deleted = client.delete(f"/api/v1/projects/{project['id']}")
         assert deleted.status_code == 204
         assert not (tmp_path / "media" / project["id"]).exists()
+
+
+def test_project_restore_rejects_malformed_edit_draft(tmp_path, monkeypatch):
+    import io
+    import json
+    import zipfile
+
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    manifest = {
+        "format_version": 1,
+        "project": {"name": "Malformed draft"},
+        "media": [],
+        "clips": [],
+        "transcriptions": [],
+        "clip_drafts": ["not-an-object"],
+    }
+    archive_bytes = io.BytesIO()
+    with zipfile.ZipFile(archive_bytes, "w", compression=zipfile.ZIP_STORED) as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/projects/restore",
+            files={"file": ("malformed.zip", archive_bytes.getvalue(), "application/zip")},
+        )
+        assert response.status_code == 422
+        assert client.get("/api/v1/projects").json() == []
