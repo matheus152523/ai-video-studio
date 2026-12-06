@@ -118,6 +118,7 @@ export default function App() {
   const [renderingId, setRenderingId] = useState<string | null>(null);
   const [transcripts, setTranscripts] = useState<Transcript[]>([]);
   const [transcribingId, setTranscribingId] = useState<string | null>(null);
+  const [transcriptionTaskId, setTranscriptionTaskId] = useState<string | null>(null);
   const [transcriptionProgress, setTranscriptionProgress] = useState(0);
   const [transcriptionMessage, setTranscriptionMessage] = useState("");
   const [transcriptDrafts, setTranscriptDrafts] = useState<Record<string, string>>({});
@@ -307,6 +308,17 @@ export default function App() {
     }
   }
 
+  async function cancelTranscription() {
+    if (!transcriptionTaskId) return;
+    try {
+      const response = await fetch(`${API}/tasks/${transcriptionTaskId}/cancel`, { method: "POST" });
+      if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível cancelar a transcrição."));
+      setTranscriptionMessage("Cancelamento solicitado…");
+    } catch (error) {
+      setApiError(error instanceof Error ? error.message : "Falha ao cancelar a transcrição.");
+    }
+  }
+
   async function startTranscription(item: Media) {
     if (!activeProject || transcribingId) return;
     setTranscribingId(item.id);
@@ -319,6 +331,7 @@ export default function App() {
       });
       if (!started.ok) throw new Error(await errorMessage(started, "Não foi possível iniciar a transcrição."));
       const task: { id: string } = await started.json();
+      setTranscriptionTaskId(task.id);
       while (true) {
         await new Promise((resolve) => window.setTimeout(resolve, 1000));
         const response = await fetch(`${API}/tasks/${task.id}`);
@@ -330,12 +343,14 @@ export default function App() {
           await refreshTranscriptions(activeProject.id);
           break;
         }
+        if (state.status === "cancelled") break;
         if (state.status === "failed") throw new Error(state.error_message ?? "A transcrição local falhou.");
       }
     } catch (error) {
       setApiError(error instanceof Error ? error.message : "Falha na transcrição local.");
     } finally {
       setTranscribingId(null);
+      setTranscriptionTaskId(null);
       setTranscriptionMessage("");
     }
   }
@@ -598,7 +613,19 @@ export default function App() {
                                 ? `Transcrevendo · ${Math.round(transcriptionProgress)}%`
                                 : "Transcrever localmente"}
                             </button>
-                            {transcribingId === item.id && <span role="status">{transcriptionMessage}</span>}
+                            {transcribingId === item.id && (
+                              <>
+                                <button
+                                  className="button quiet"
+                                  type="button"
+                                  disabled={!transcriptionTaskId}
+                                  onClick={() => void cancelTranscription()}
+                                >
+                                  Cancelar transcrição
+                                </button>
+                                <span role="status">{transcriptionMessage}</span>
+                              </>
+                            )}
                           </div>
                           <div className="trim-controls">
                             <label>
