@@ -452,7 +452,7 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
 
         burned_clip = client.post(
             f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
-            json={"start_seconds": 0.1, "end_seconds": 0.4, "burn_captions": True},
+            json={"start_seconds": 0.1, "end_seconds": 0.4, "burn_captions": True, "audio_media_id": media["id"], "audio_start_seconds": 0.2, "audio_gain": 0.35, "source_audio_gain": 0.75, "audio_timeline_start_seconds": 0.05, "audio_duration_seconds": 0.2, "audio_fade_in_seconds": 0.05, "audio_fade_out_seconds": 0.05},
         )
         assert burned_clip.status_code == 201, burned_clip.text
         burned_clip_download = client.get(f"/api/v1/clips/{burned_clip.json()['id']}/file")
@@ -472,6 +472,10 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
                 "audio_start_seconds": 0.1,
                 "audio_gain": 0.25,
                 "source_audio_gain": 0.8,
+                "audio_timeline_start_seconds": 0.1,
+                "audio_duration_seconds": 0.4,
+                "audio_fade_in_seconds": 0.1,
+                "audio_fade_out_seconds": 0.1,
             },
         )
         assert burned_montage.status_code == 201, burned_montage.text
