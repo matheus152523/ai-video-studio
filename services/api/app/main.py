@@ -1583,7 +1583,11 @@ def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
             tags = project.get("tags", [])
             is_favorite = project.get("is_favorite", False)
             is_archived = project.get("is_archived", False)
-            if (not isinstance(is_favorite, bool) or not isinstance(is_archived, bool) or not isinstance(tags, list) or len(tags) > 20
+            collection_names = project.get("collections", [])
+            if (not isinstance(is_favorite, bool) or not isinstance(is_archived, bool) or not isinstance(collection_names, list) or len(collection_names) > 50
+                or any(not isinstance(name, str) or not name.strip() or len(name.strip()) > 120 for name in collection_names)
+                or len({name.strip().casefold() for name in collection_names if isinstance(name, str)}) != len(collection_names)
+                or not isinstance(tags, list) or len(tags) > 20
                 or any(not isinstance(tag, str) or not tag.strip() or len(tag.strip()) > 32 for tag in tags)
                 or len({tag.strip().casefold() for tag in tags if isinstance(tag, str)}) != len(tags)):
                 raise invalid("The backup contains invalid project organization data.")
@@ -1751,6 +1755,13 @@ def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
                 "INSERT INTO projects (id, name, created_at, updated_at, is_favorite, is_archived, tags_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (project_id, project_name, now, now, int(is_favorite), int(is_archived), json.dumps(tags, ensure_ascii=False)),
             )
+            for collection_name in collection_names:
+                normalized_name = collection_name.strip()
+                collection_row = connection.execute("SELECT id FROM collections WHERE name = ? COLLATE NOCASE", (normalized_name,)).fetchone()
+                collection_id = collection_row["id"] if collection_row else str(uuid4())
+                if not collection_row:
+                    connection.execute("INSERT INTO collections (id, name, created_at) VALUES (?, ?, ?)", (collection_id, normalized_name, now))
+                connection.execute("INSERT OR IGNORE INTO collection_projects (collection_id, project_id, created_at) VALUES (?, ?, ?)", (collection_id, project_id, now))
             for item in media:
                 source_id = item["id"]
                 connection.execute(
@@ -1826,6 +1837,7 @@ def backup_project(project_id: str) -> FileResponse:
             "SELECT id, name, created_at, updated_at, is_favorite, is_archived, tags_json FROM projects WHERE id = ?",
             (project_id,),
         ).fetchone()
+        collection_rows = connection.execute("SELECT c.name FROM collections AS c JOIN collection_projects AS cp ON cp.collection_id = c.id WHERE cp.project_id = ? ORDER BY c.name COLLATE NOCASE", (project_id,)).fetchall()
         if not project_row:
             raise HTTPException(status_code=404, detail="Project not found")
         media_rows = connection.execute(
@@ -1895,6 +1907,7 @@ def backup_project(project_id: str) -> FileResponse:
             "is_favorite": bool(project_row["is_favorite"]),
             "is_archived": bool(project_row["is_archived"]),
             "tags": json.loads(project_row["tags_json"]),
+            "collections": [row["name"] for row in collection_rows],
         },
         "media": media_manifest,
         "clips": clip_manifest,
