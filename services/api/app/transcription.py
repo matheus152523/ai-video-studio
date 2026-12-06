@@ -21,6 +21,10 @@ class LocalTranscriptionError(RuntimeError):
     pass
 
 
+class LocalTranscriptionCancelled(RuntimeError):
+    pass
+
+
 def setup_error() -> str | None:
     if importlib.util.find_spec("faster_whisper") is None:
         return 'Local transcription is optional. Install it with: pip install -e ".[transcription]".'
@@ -38,7 +42,7 @@ def setup_error() -> str | None:
 def transcribe_media(
     source_path: Path,
     duration_seconds: float,
-    on_progress: Callable[[float], None] | None = None,
+    on_progress: Callable[[float], bool | None] | None = None,
 ) -> dict[str, object]:
     error = setup_error()
     if error:
@@ -126,7 +130,8 @@ def transcribe_media(
                 )
                 if on_progress and duration_seconds > 0:
                     progress = min(95.0, max(1.0, float(segment.end) / duration_seconds * 95.0))
-                    on_progress(round(progress, 1))
+                    if on_progress(round(progress, 1)):
+                        raise LocalTranscriptionCancelled("Transcription cancellation requested.")
 
             return {
                 "language": getattr(info, "language", None),
@@ -143,10 +148,10 @@ def transcribe_media(
 def run_transcription_task(task_id: str) -> None:
     with connect() as connection:
         task = connection.execute(
-            "SELECT id, project_id, media_id FROM tasks WHERE id = ? AND kind = 'transcription'",
+            "SELECT id, project_id, media_id, status FROM tasks WHERE id = ? AND kind = 'transcription'",
             (task_id,),
         ).fetchone()
-        if not task:
+        if not task or task["status"] != "queued":
             return
         source = connection.execute(
             "SELECT stored_path, duration_seconds FROM media WHERE id = ? AND project_id = ?",
@@ -167,12 +172,13 @@ def run_transcription_task(task_id: str) -> None:
             (task_id,),
         )
 
-    def update_progress(progress: float) -> None:
+    def update_progress(progress: float) -> bool:
         with connect() as connection:
-            connection.execute(
+            cursor = connection.execute(
                 "UPDATE tasks SET progress = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'running'",
                 (max(0.0, min(95.0, progress)), task_id),
             )
+            return cursor.rowcount == 0
 
     try:
         transcript = transcribe_media(
@@ -188,6 +194,11 @@ def run_transcription_task(task_id: str) -> None:
             separators=(",", ":"),
         )
         with connect() as connection:
+            current = connection.execute(
+                "SELECT status FROM tasks WHERE id = ?", (task_id,)
+            ).fetchone()
+            if not current or current["status"] != "running":
+                return
             connection.execute(
                 """
                 INSERT INTO transcriptions (
@@ -213,6 +224,16 @@ def run_transcription_task(task_id: str) -> None:
                 WHERE id = ?
                 """,
                 (transcript_id, created_at, task_id),
+            )
+    except LocalTranscriptionCancelled:
+        with connect() as connection:
+            connection.execute(
+                """
+                UPDATE tasks SET status = 'cancelled', message = 'Transcription cancelled.',
+                    error_message = NULL, updated_at = CURRENT_TIMESTAMP
+                WHERE id = ? AND status IN ('running', 'cancelled')
+                """,
+                (task_id,),
             )
     except LocalTranscriptionError as error:
         message = str(error).strip() or "Local transcription failed."
