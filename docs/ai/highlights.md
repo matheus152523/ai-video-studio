@@ -16,7 +16,7 @@ $env:AI_VIDEO_STUDIO_OLLAMA_MODEL = "nome-do-modelo:tag"
 
 Reinicie a API se alterar essa variável. O nome configurado precisa aparecer entre os modelos locais do Ollama. O app nunca puxa o modelo automaticamente.
 
-O trabalho aparece na fila local e pode ser cancelado; o cancelamento é verificado entre trechos enviados ao modelo, então a solicitação atual pode terminar primeiro. Resultados são guardados no SQLite local por hash da transcrição, digest do modelo e versão do analisador. Editar um segmento remove o cache antigo. Excluir o projeto remove os registros em cascata.
+O trabalho aparece na fila local e pode ser cancelado; o cancelamento é verificado entre trechos enviados ao modelo, então a solicitação atual pode terminar primeiro. Resultados são guardados no SQLite local por hash da transcrição, digest do modelo e versão do analisador. O app tenta carregar o resultado guardado antes de iniciar outro pedido ao modelo, então é possível rever o cache com Ollama desligado. Editar um segmento remove o cache antigo. Excluir o projeto remove os registros em cascata.
 
 A análise recebe transcrições em lotes com sobreposição para manter algum contexto entre limites. Ela retorna até cinco sugestões deduplicadas. Cada resultado mostra trecho, categoria, estimativa editorial de 0–100 e justificativa curta. Os índices e timestamps são validados contra a transcrição; sugestões inválidas são descartadas. A pontuação é a avaliação do modelo, não uma medida de retenção, viralidade ou qualidade garantida.
 
