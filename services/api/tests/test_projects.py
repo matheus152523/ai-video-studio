@@ -128,6 +128,10 @@ def test_project_backup_round_trips_through_restore(tmp_path, monkeypatch):
     )
     with TestClient(app) as client:
         project = client.post("/api/v1/projects", json={"name": "Round trip"}).json()
+        collection = client.post("/api/v1/collections", json={"name": "Campaign"}).json()
+        attached = client.post(f"/api/v1/collections/{collection['id']}/projects/{project['id']}")
+        assert attached.status_code == 204
+        assert client.post(f"/api/v1/collections/{collection['id']}/projects/{project['id']}").status_code == 204
         organized = client.patch(
             f"/api/v1/projects/{project['id']}",
             json={"is_favorite": True, "is_archived": True, "tags": ["review", "release"]},
@@ -176,6 +180,9 @@ def test_project_backup_round_trips_through_restore(tmp_path, monkeypatch):
         assert restored_project["is_favorite"] is True
         assert restored_project["is_archived"] is True
         assert restored_project["tags"] == ["review", "release"]
+        restored_collections = client.get("/api/v1/collections").json()
+        assert len(restored_collections) == 1
+        assert restored_project["id"] in restored_collections[0]["project_ids"]
         unarchived = client.patch(f"/api/v1/projects/{restored_project['id']}", json={"is_archived": False})
         assert unarchived.status_code == 200
         assert unarchived.json()["is_archived"] is False
@@ -923,3 +930,24 @@ def test_project_favorites_and_tags_persist_and_normalize(tmp_path, monkeypatch)
         assert cleared.json()["is_favorite"] is True
         invalid_empty = client.patch(f"/api/v1/projects/{project['id']}", json={})
         assert invalid_empty.status_code == 422
+
+
+def test_collection_membership_and_deletion_preserve_projects(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Collection member"}).json()
+        collection = client.post("/api/v1/collections", json={"name": "Review queue"}).json()
+        assert collection["project_ids"] == []
+        assert client.post(f"/api/v1/collections/{collection['id']}/projects/{project['id']}").status_code == 204
+        listed = client.get("/api/v1/collections").json()
+        assert listed[0]["project_ids"] == [project["id"]]
+        renamed = client.patch(f"/api/v1/collections/{collection['id']}", json={"name": "Ready to review"})
+        assert renamed.status_code == 200
+        assert renamed.json()["name"] == "Ready to review"
+        removed = client.delete(f"/api/v1/collections/{collection['id']}/projects/{project['id']}")
+        assert removed.status_code == 204
+        assert client.get("/api/v1/collections").json()[0]["project_ids"] == []
+        assert client.get("/api/v1/projects").json()[0]["id"] == project["id"]
+        deleted = client.delete(f"/api/v1/collections/{collection['id']}")
+        assert deleted.status_code == 204
+        assert client.get("/api/v1/collections").json() == []
