@@ -71,6 +71,38 @@ function formatBytes(bytes: number) {
   return `${value.toFixed(unit ? 1 : 0)} ${units[unit]}`;
 }
 
+type HighlightSuggestion = {
+  index: number;
+  start: number;
+  end: number;
+  text: string;
+  reasons: string[];
+};
+
+function suggestHighlights(segments: Transcript["segments"]): HighlightSuggestion[] {
+  const hookPhrases = [
+    "a verdade", "o segredo", "ninguém", "nunca", "como fazer", "por que",
+    "descobri", "you won't", "the truth", "nobody", "never", "how to",
+    "why", "the secret", "la verdad", "nadie", "cómo", "por qué",
+  ];
+
+  return segments
+    .map((segment, index) => {
+      const text = segment.text.trim();
+      const normalized = text.toLocaleLowerCase();
+      const reasons: string[] = [];
+      if (/[?？¿]/u.test(text)) reasons.push("pergunta");
+      if (/[!！¡]/u.test(text)) reasons.push("ênfase");
+      if (hookPhrases.some((phrase) => normalized.includes(phrase))) {
+        reasons.push("expressão de gancho");
+      }
+      return { index, start: segment.start, end: segment.end, text, reasons };
+    })
+    .filter((suggestion) => suggestion.reasons.length > 0)
+    .sort((a, b) => b.reasons.length - a.reasons.length || a.start - b.start)
+    .slice(0, 5);
+}
+
 export default function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [name, setName] = useState("");
@@ -470,6 +502,43 @@ export default function App() {
                                       <a className="button quiet" href={`${API}/transcriptions/${transcript.id}/subtitles?format=srt`}>Baixar SRT</a>
                                       <a className="button quiet" href={`${API}/transcriptions/${transcript.id}/subtitles?format=vtt`}>Baixar VTT</a>
                                     </div>
+                                    {(() => {
+                                      const suggestions = suggestHighlights(transcript.segments);
+                                      return (
+                                        <section aria-label="Sugestões locais de trechos">
+                                          <h3>Sugestões experimentais por regras de texto</h3>
+                                          <p>Triagem local por perguntas, ênfase e expressões de gancho. Revise o contexto antes de cortar.</p>
+                                          {suggestions.length === 0 ? (
+                                            <p>Nenhum sinal textual encontrado nesta transcrição.</p>
+                                          ) : (
+                                            <ol className="transcript-segments">
+                                              {suggestions.map((suggestion) => (
+                                                <li key={suggestion.index}>
+                                                  <time>{formatDuration(suggestion.start)}</time>
+                                                  <div className="transcript-segment-content">
+                                                    <p>{suggestion.text}</p>
+                                                    <p>{suggestion.reasons.join(" · ")}</p>
+                                                    <button
+                                                      className="button quiet"
+                                                      type="button"
+                                                      onClick={() => setClipRanges((current) => ({
+                                                        ...current,
+                                                        [item.id]: {
+                                                          start: String(suggestion.start),
+                                                          end: String(suggestion.end),
+                                                        },
+                                                      }))}
+                                                    >
+                                                      Usar intervalo no corte
+                                                    </button>
+                                                  </div>
+                                                </li>
+                                              ))}
+                                            </ol>
+                                          )}
+                                        </section>
+                                      );
+                                    })()}
                                     <ol className="transcript-segments">
                                       {transcript.segments.map((segment, index) => {
                                         const key = `${transcript.id}:${index}`;
