@@ -1120,6 +1120,10 @@ def create_ass_caption_file(
     ranges: list[dict[str, float]],
     directory: Path,
     highlight_words: bool = False,
+    font_size: int = 62,
+    position: str = "bottom",
+    color: str = "#FFFFFF",
+    highlight_color: str = "#FFFF00",
 ) -> Path:
     with connect() as connection:
         transcript = connection.execute(
@@ -1172,7 +1176,15 @@ def create_ass_caption_file(
         whole_seconds, centiseconds = divmod(remainder, 100)
         return f"{hours}:{minutes:02}:{whole_seconds:02}.{centiseconds:02}"
 
-    header = """[Script Info]
+    alignments = {"top": (8, 70), "center": (5, 0), "bottom": (2, 70)}
+    alignment, margin_v = alignments.get(position, alignments["bottom"])
+    def ass_color(value: str) -> str:
+        if len(value) != 7 or value[0] != "#" or any(char not in "0123456789abcdefABCDEF" for char in value[1:]):
+            raise HTTPException(status_code=422, detail="Caption colors must use #RRGGBB format.")
+        red, green, blue = value[1:3], value[3:5], value[5:7]
+        return f"&H00{blue}{green}{red}"
+
+    header = f"""[Script Info]
 ScriptType: v4.00+
 WrapStyle: 2
 ScaledBorderAndShadow: yes
@@ -1181,7 +1193,7 @@ PlayResY: 1080
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Arial,62,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,-1,0,1,4,1,2,80,80,70,1
+Style: Default,Arial,{font_size},{ass_color(color)},{ass_color(highlight_color)},&H00000000,&H80000000,-1,0,1,4,1,{alignment},80,80,{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"""
@@ -1227,6 +1239,10 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
                 [{"start_seconds": payload.start_seconds, "end_seconds": payload.end_seconds}],
                 output_path.parent,
                 highlight_words=payload.caption_word_highlight,
+                font_size=payload.caption_font_size,
+                position=payload.caption_position,
+                color=payload.caption_color,
+                highlight_color=payload.caption_highlight_color,
             )
         size_bytes = render_clip(
             Path(source["stored_path"]),
@@ -1324,6 +1340,10 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
                 normalized,
                 output_path.parent,
                 highlight_words=payload.caption_word_highlight,
+                font_size=payload.caption_font_size,
+                position=payload.caption_position,
+                color=payload.caption_color,
+                highlight_color=payload.caption_highlight_color,
             )
         size_bytes = render_clip_sequence(
             Path(source["stored_path"]),
