@@ -33,15 +33,6 @@ def probe_video(path: Path) -> dict[str, object]:
             detail="ffprobe was not found. Install FFmpeg and make ffprobe available on PATH.",
         )
 
-    width_height = output_sizes.get(aspect_ratio)
-    video_filter = None
-    if width_height:
-        width, height = width_height
-        video_filter = (
-            f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
-            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
-        )
-
     try:
         result = subprocess.run(
             [
@@ -195,6 +186,15 @@ def render_clip(
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = destination.with_name(f".{destination.stem}.partial.mp4")
     temporary_path.unlink(missing_ok=True)
+
+    width_height = output_sizes.get(aspect_ratio)
+    video_filter = None
+    if width_height:
+        width, height = width_height
+        video_filter = (
+            f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
+        )
 
     try:
         result = subprocess.run(
