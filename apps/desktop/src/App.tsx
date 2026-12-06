@@ -33,6 +33,16 @@ type Clip = {
   created_at: string;
 };
 
+type Transcript = {
+  id: string;
+  media_id: string;
+  language: string | null;
+  language_probability: number | null;
+  model_name: string;
+  segments: { start: number; end: number; text: string; words: { start: number; end: number; text: string }[] }[];
+  created_at: string;
+};
+
 const API = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8765/api/v1";
 
 async function errorMessage(response: Response, fallback: string) {
@@ -74,6 +84,10 @@ export default function App() {
   const [clips, setClips] = useState<Clip[]>([]);
   const [clipRanges, setClipRanges] = useState<Record<string, { start: string; end: string }>>({});
   const [renderingId, setRenderingId] = useState<string | null>(null);
+  const [transcripts, setTranscripts] = useState<Transcript[]>([]);
+  const [transcribingId, setTranscribingId] = useState<string | null>(null);
+  const [transcriptionProgress, setTranscriptionProgress] = useState(0);
+  const [transcriptionMessage, setTranscriptionMessage] = useState("");
 
   const refresh = useCallback(async () => {
     setConnection("checking");
@@ -101,6 +115,12 @@ export default function App() {
     const response = await fetch(`${API}/projects/${projectId}/clips`);
     if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível carregar os cortes."));
     setClips(await response.json());
+  }, []);
+
+  const refreshTranscriptions = useCallback(async (projectId: string) => {
+    const response = await fetch(`${API}/projects/${projectId}/transcriptions`);
+    if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível carregar as transcrições."));
+    setTranscripts(await response.json());
   }, []);
 
   useEffect(() => {
@@ -133,9 +153,14 @@ export default function App() {
     setActiveProject(project);
     setMedia([]);
     setClips([]);
+    setTranscripts([]);
     setApiError("");
     try {
-      await Promise.all([refreshMedia(project.id), refreshClips(project.id)]);
+      await Promise.all([
+        refreshMedia(project.id),
+        refreshClips(project.id),
+        refreshTranscriptions(project.id),
+      ]);
     } catch (error) {
       setApiError(error instanceof Error ? error.message : "Falha ao abrir projeto.");
     }
@@ -167,6 +192,7 @@ export default function App() {
         setActiveProject(null);
         setMedia([]);
         setClips([]);
+        setTranscripts([]);
       }
       await refresh();
     } catch (error) {
@@ -191,6 +217,7 @@ export default function App() {
       setSelectedFile(null);
       await refreshMedia(activeProject.id);
       await refreshClips(activeProject.id);
+      await refreshTranscriptions(activeProject.id);
       await refresh();
     } catch (error) {
       setApiError(error instanceof Error ? error.message : "Falha ao importar vídeo.");
@@ -222,6 +249,39 @@ export default function App() {
       setApiError(error instanceof Error ? error.message : "Falha ao renderizar o corte.");
     } finally {
       setRenderingId(null);
+    }
+  }
+
+  async function startTranscription(item: Media) {
+    if (!activeProject || transcribingId) return;
+    setTranscribingId(item.id);
+    setTranscriptionProgress(0);
+    setTranscriptionMessage("Iniciando transcrição local…");
+    setApiError("");
+    try {
+      const started = await fetch(`${API}/projects/${activeProject.id}/media/${item.id}/transcriptions`, {
+        method: "POST",
+      });
+      if (!started.ok) throw new Error(await errorMessage(started, "Não foi possível iniciar a transcrição."));
+      const task: { id: string } = await started.json();
+      while (true) {
+        await new Promise((resolve) => window.setTimeout(resolve, 1000));
+        const response = await fetch(`${API}/tasks/${task.id}`);
+        if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível consultar a transcrição."));
+        const state: { status: string; progress: number; message: string; error_message: string | null; result_id: string | null } = await response.json();
+        setTranscriptionProgress(state.progress);
+        setTranscriptionMessage(state.message);
+        if (state.status === "completed") {
+          await refreshTranscriptions(activeProject.id);
+          break;
+        }
+        if (state.status === "failed") throw new Error(state.error_message ?? "A transcrição local falhou.");
+      }
+    } catch (error) {
+      setApiError(error instanceof Error ? error.message : "Falha na transcrição local.");
+    } finally {
+      setTranscribingId(null);
+      setTranscriptionMessage("");
     }
   }
 
@@ -344,6 +404,7 @@ export default function App() {
                 </button>
               </div>
               <p>MP4, MKV, MOV, WebM, M4V ou AVI · até 5 GiB · requer FFmpeg com ffprobe instalado.</p>
+              <p>Transcrição opcional: instale o extra faster-whisper e configure um modelo local; o app não baixa modelos nem envia mídia.</p>
             </form>
 
             <div className="media-list" aria-live="polite">
@@ -372,6 +433,34 @@ export default function App() {
                             src={`${API}/media/${item.id}/file`}
                             aria-label={`Prévia de ${item.original_name}`}
                           />
+                          {transcripts.find((transcript) => transcript.media_id === item.id) && (
+                            <details className="transcript-details">
+                              <summary>
+                                Transcrição · {transcripts.find((transcript) => transcript.media_id === item.id)?.language ?? "idioma não detectado"} · {transcripts.find((transcript) => transcript.media_id === item.id)?.segments.length ?? 0} segmentos
+                              </summary>
+                              <ol className="transcript-segments">
+                                {transcripts.find((transcript) => transcript.media_id === item.id)?.segments.map((segment, index) => (
+                                  <li key={index}>
+                                    <time>{formatDuration(segment.start)}</time>
+                                    <span>{segment.text}</span>
+                                  </li>
+                                ))}
+                              </ol>
+                            </details>
+                          )}
+                          <div className="transcription-action">
+                            <button
+                              className="button quiet"
+                              type="button"
+                              disabled={transcribingId !== null}
+                              onClick={() => void startTranscription(item)}
+                            >
+                              {transcribingId === item.id
+                                ? `Transcrevendo · ${Math.round(transcriptionProgress)}%`
+                                : "Transcrever localmente"}
+                            </button>
+                            {transcribingId === item.id && <span role="status">{transcriptionMessage}</span>}
+                          </div>
                           <div className="trim-controls">
                             <label>
                               Início (s)
