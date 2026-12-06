@@ -518,6 +518,18 @@ export default function App() {
     }
   }
 
+  async function deleteClip(clip: Clip) {
+    if (!activeProject) return;
+    if (!window.confirm("Excluir o MP4 exportado '" + clip.file_name + "'? A mídia original será preservada.")) return;
+    try {
+      const response = await fetch(`${API}/clips/${clip.id}`, { method: "DELETE" });
+      if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível excluir o corte."));
+      await refreshClips(activeProject.id);
+    } catch (error) {
+      setApiError(error instanceof Error ? error.message : "Falha ao excluir o corte.");
+    }
+  }
+
   async function renderClip(item: Media) {
     if (!activeProject || renderingId || batchBusy) return;
     const range = clipRanges[item.id] ?? { start: "0", end: String(Math.min(item.duration_seconds, 30)) };
@@ -1188,6 +1200,9 @@ export default function App() {
                   {clips.map((clip) => (
                     <li key={clip.id}>
                       <span>{formatDuration(clip.duration_seconds)} · {clip.aspect_ratio} · {formatBytes(clip.size_bytes)}</span>
+                      <button className="button quiet" type="button" onClick={() => void deleteClip(clip)}>
+                        Excluir MP4
+                      </button>
                       <a className="button quiet" href={`${API}/clips/${clip.id}/file`} download={clip.file_name}>
                         Baixar MP4
                       </a>

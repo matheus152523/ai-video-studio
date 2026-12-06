@@ -224,6 +224,16 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
         download = client.get(f"/api/v1/clips/{clip['id']}/file")
         assert download.status_code == 200
         assert len(download.content) == clip["size_bytes"]
+        with database.connect() as connection:
+            clip_path = Path(connection.execute(
+                "SELECT output_path FROM clips WHERE id = ?", (clip["id"],)
+            ).fetchone()["output_path"])
+        assert clip_path.is_file()
+        deleted_clip = client.delete(f"/api/v1/clips/{clip['id']}")
+        assert deleted_clip.status_code == 204
+        assert not clip_path.exists()
+        assert client.get(f"/api/v1/clips/{clip['id']}/file").status_code == 404
+        assert client.get(f"/api/v1/media/{media['id']}/file").status_code == 200
 
 
 def test_local_transcription_task_and_saved_transcript(tmp_path, monkeypatch):

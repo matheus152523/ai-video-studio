@@ -1131,6 +1131,22 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
     )
 
 
+@app.delete("/api/v1/clips/{clip_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_clip(clip_id: str) -> Response:
+    with connect() as connection:
+        row = connection.execute("SELECT output_path FROM clips WHERE id = ?", (clip_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Clip not found")
+        output_path = Path(row["output_path"])
+        export_root = (data_directory() / "exports").resolve()
+        resolved_path = output_path.resolve()
+        if not resolved_path.is_relative_to(export_root):
+            raise HTTPException(status_code=500, detail="The clip output path is outside the exports directory.")
+        connection.execute("DELETE FROM clips WHERE id = ?", (clip_id,))
+    resolved_path.unlink(missing_ok=True)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @app.get("/api/v1/clips/{clip_id}/file")
 def download_clip(clip_id: str) -> FileResponse:
     with connect() as connection:
