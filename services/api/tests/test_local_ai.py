@@ -307,3 +307,34 @@ def test_local_embedding_uses_ollama_api_and_validates_vectors(monkeypatch):
     )
     with pytest.raises(local_ai.LocalAIInvalidResponse):
         local_ai.embed_texts(["valid"], model)
+
+
+def test_repeated_text_highlights_are_flagged_without_being_removed(monkeypatch):
+    segments = [
+        {"start": 0, "end": 1, "text": "The unexpected ending changes the story"},
+        {"start": 1, "end": 2, "text": "for everyone watching"},
+        {"start": 2, "end": 3, "text": "today"},
+        {"start": 20, "end": 21, "text": "The unexpected ending changes the story"},
+        {"start": 21, "end": 22, "text": "for everyone watching"},
+        {"start": 22, "end": 23, "text": "tonight"},
+    ]
+    monkeypatch.setattr(
+        local_ai,
+        "_propose_chunk",
+        lambda chunk, model: [
+            {"start_index": 0, "end_index": 2, "category": "overall", "score": 92, "rationale": "A complete moment with a clear ending."},
+            {"start_index": 3, "end_index": 5, "category": "overall", "score": 84, "rationale": "A second moment with similar wording."},
+        ],
+    )
+    suggestions = local_ai.suggest_highlights(
+        segments,
+        local_ai.LocalModel("editor:latest", "test-digest"),
+    )
+
+    assert len(suggestions) == 2
+    assert suggestions[0].get("duplicate_of_start_seconds") is None
+    assert suggestions[1]["duplicate_of_start_seconds"] == suggestions[0]["start_seconds"]
+    assert not local_ai._is_textual_duplicate(
+        suggestions[0]["text"],
+        "A completely different topic appears in a separate recording.",
+    )
