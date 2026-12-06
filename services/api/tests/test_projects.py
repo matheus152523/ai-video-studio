@@ -264,6 +264,46 @@ def test_local_transcription_task_and_saved_transcript(tmp_path, monkeypatch):
         assert blank_edit.status_code == 422
 
 
+def test_running_transcription_stops_at_next_segment_boundary(tmp_path, monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    import pytest
+
+    model_directory = tmp_path / "model"
+    model_directory.mkdir()
+    (model_directory / "config.json").write_text("{}", encoding="utf-8")
+    (model_directory / "tokenizer.json").write_text("{}", encoding="utf-8")
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"synthetic")
+    monkeypatch.setenv("AI_VIDEO_STUDIO_WHISPER_MODEL", str(model_directory))
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr("app.transcription.setup_error", lambda: None)
+
+    class FakeModel:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def transcribe(self, *args, **kwargs):
+            first = SimpleNamespace(start=0.0, end=1.0, text="First", words=[])
+            second = SimpleNamespace(start=1.0, end=2.0, text="Second", words=[])
+            return iter([first, second]), SimpleNamespace(language="en", language_probability=1.0)
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=FakeModel))
+
+    def fake_ffmpeg(arguments, **kwargs):
+        Path(arguments[-1]).write_bytes(b"wav")
+        return SimpleNamespace(returncode=0)
+
+    from pathlib import Path
+
+    monkeypatch.setattr("app.transcription.subprocess.run", fake_ffmpeg)
+    from app.transcription import LocalTranscriptionCancelled, transcribe_media
+
+    with pytest.raises(LocalTranscriptionCancelled):
+        transcribe_media(source, 2.0, lambda progress: True)
+
+
 def test_transcription_requires_a_configured_local_model(tmp_path, monkeypatch):
     monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(
