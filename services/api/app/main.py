@@ -1289,7 +1289,7 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
     with connect() as connection:
         source = connection.execute(
             """
-            SELECT stored_path, duration_seconds
+            SELECT stored_path, duration_seconds, audio_codec
             FROM media WHERE id = ? AND project_id = ?
             """,
             (media_id, project_id),
@@ -1301,6 +1301,16 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
             status_code=422,
             detail="Clip end must not exceed the source video duration.",
         )
+    audio_track = None
+    if payload.audio_media_id:
+        with connect() as connection:
+            audio_track = connection.execute("SELECT stored_path, duration_seconds, audio_codec FROM media WHERE id = ? AND project_id = ?", (payload.audio_media_id, project_id)).fetchone()
+        if not audio_track:
+            raise HTTPException(status_code=404, detail="Audio media not found in this project.")
+        if audio_track["audio_codec"] is None:
+            raise HTTPException(status_code=422, detail="The selected media has no audio track.")
+        if payload.audio_start_seconds >= audio_track["duration_seconds"]:
+            raise HTTPException(status_code=422, detail="Audio track start must be before its source duration.")
 
     clip_id = str(uuid4())
     output_path = data_directory() / "exports" / project_id / f"{clip_id}.mp4"
@@ -1327,6 +1337,11 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
             focal_x=payload.focal_x,
             focal_y=payload.focal_y,
             subtitle_file=subtitle_file,
+            audio_source=Path(audio_track["stored_path"]) if audio_track else None,
+            audio_start_seconds=payload.audio_start_seconds,
+            audio_gain=payload.audio_gain,
+            source_audio_gain=payload.source_audio_gain,
+            source_has_audio=source["audio_codec"] is not None,
         )
     finally:
         if subtitle_file:
