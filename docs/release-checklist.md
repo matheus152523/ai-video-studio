@@ -17,7 +17,7 @@ Este checklist registra itens que precisam estar resolvidos antes de publicar um
 - [ ] Para cada modelo, registrar origem, checksum, licença, tamanho e restrições. Não incluir pesos sem autorização.
 - [ ] Verificar assinaturas, checksums e processo de atualização dos instaladores.
 
-O workflow SBOM gera um artefato CycloneDX em pushes para `main` e por execução manual. Ele fica disponível por 14 dias; não é enviado automaticamente a releases e ainda precisa de revisão humana antes de servir como inventário aprovado.
+O workflow SBOM resolve dependências Python, Node e Rust e exige mais de um componente no resultado. Ele gera um artefato CycloneDX em pushes para `main` e por execução manual. O artefato fica disponível por 14 dias; não é enviado automaticamente a releases e ainda precisa de revisão humana antes de servir como inventário aprovado. Modelos e FFmpeg instalados separadamente não fazem parte desse inventário.
 
 ## Verificação
 
