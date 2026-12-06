@@ -373,7 +373,7 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
                 path = connection.execute("SELECT output_path FROM clips WHERE id = ?", (clip_id,)).fetchone()["output_path"]
             return subprocess.run(
                 [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-i", path,
-                 "-vf", "crop=1:1:360:640", "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"],
+                 "-vf", "format=rgb24,crop=1:1:360:640", "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"],
                 check=True, capture_output=True,
             ).stdout
 
