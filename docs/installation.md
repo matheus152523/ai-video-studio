@@ -31,6 +31,17 @@ npm run dev
 
 Abra o endereço local mostrado pelo Vite. Para compilar a shell desktop da plataforma atual, instale os pré-requisitos nativos do Tauri e execute `npm run tauri:build` em `apps/desktop`.
 
+## Limite de processamento de IA
+
+Transcrição, busca semântica e análise contextual usam uma fila com limite compartilhado de tarefas simultâneas. O padrão é uma tarefa por vez, para reduzir o uso inesperado de CPU e memória. Para alterar, defina `AI_VIDEO_STUDIO_MAX_CONCURRENT_AI_TASKS` para um valor de 1 a 8 antes de iniciar a API. Exemplo no PowerShell, no terminal do serviço:
+
+```powershell
+$env:AI_VIDEO_STUDIO_MAX_CONCURRENT_AI_TASKS = "2"
+uvicorn app.main:app --host 127.0.0.1 --port 8765
+```
+
+O valor ativo aparece no diagnóstico do sistema. A configuração vale para aquele processo da API e exige reinício para mudar; não reserva RAM nem promete aceleração de GPU. Se o valor for inválido, a API interrompe a inicialização com uma mensagem clara.
+
 ## Dados, backup e exclusão
 
 Os dados ficam no diretório local `ai-video-studio` do perfil do usuário. É possível definir `AI_VIDEO_STUDIO_DATA_DIR` antes de iniciar o serviço para escolher outro diretório. O banco SQLite, a mídia importada e as exportações ficam sob essa pasta.
