@@ -342,7 +342,7 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
 
         captions_without_transcript = client.post(
             f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
-            json={"start_seconds": 0.1, "end_seconds": 0.4, "burn_captions": True, "caption_word_highlight": True, "caption_font_size": 72, "caption_position": "top", "caption_color": "#00FF00", "caption_highlight_color": "#FF00FF"},
+            json={"start_seconds": 0.1, "end_seconds": 0.4, "burn_captions": True, "caption_word_highlight": True, "caption_font_size": 72, "caption_position": "top", "caption_color": "#00FF00", "caption_highlight_color": "#FF00FF", "audio_media_id": media["id"], "audio_start_seconds": 0.2, "audio_gain": 0.35, "source_audio_gain": 0.75},
         )
         assert captions_without_transcript.status_code == 422
 
@@ -468,6 +468,10 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
                 ],
                 "burn_captions": True,
                 "caption_word_highlight": True,
+                "audio_media_id": media["id"],
+                "audio_start_seconds": 0.1,
+                "audio_gain": 0.25,
+                "source_audio_gain": 0.8,
             },
         )
         assert burned_montage.status_code == 201, burned_montage.text
