@@ -20,7 +20,9 @@ type ClipFraming = { fitMode: ClipFitMode; focalX: number; focalY: number };
 type CaptionStyle = { fontSize: number; position: "top" | "center" | "bottom"; color: string; highlightColor: string };
 const DEFAULT_CAPTION_STYLE: CaptionStyle = { fontSize: 62, position: "bottom", color: "#ffffff", highlightColor: "#ffff00" };
 const DEFAULT_FRAMING: ClipFraming = { fitMode: "fit", focalX: 0.5, focalY: 0.5 };
-type QueuedClipRange = { key: string; mediaId: string; start: number; end: number; aspectRatio: ClipAspectRatio; framing: ClipFraming; burnCaptions: boolean; highlightWords: boolean; captionStyle: CaptionStyle };
+type AudioMix = { mediaId: string; start: number; gain: number; sourceGain: number };
+const DEFAULT_AUDIO_MIX: AudioMix = { mediaId: "", start: 0, gain: 0.5, sourceGain: 1 };
+type QueuedClipRange = { key: string; mediaId: string; start: number; end: number; aspectRatio: ClipAspectRatio; framing: ClipFraming; burnCaptions: boolean; highlightWords: boolean; captionStyle: CaptionStyle; audioMix: AudioMix };
 type ClipRange = { start: string; end: string };
 type DraftStatus = "saving" | "saved" | "error";
 
@@ -199,6 +201,7 @@ export default function App() {
   const [clipBurnCaptions, setClipBurnCaptions] = useState<Record<string, boolean>>({});
   const [clipHighlightWords, setClipHighlightWords] = useState<Record<string, boolean>>({});
   const [captionStyles, setCaptionStyles] = useState<Record<string, CaptionStyle>>({});
+  const [clipAudioMix, setClipAudioMix] = useState<Record<string, AudioMix>>({});
   const [draftSaveStatus, setDraftSaveStatus] = useState<Record<string, DraftStatus | undefined>>({});
   const draftTimers = useRef<Record<string, number>>({});
   const videoPlayers = useRef<Record<string, HTMLVideoElement | null>>({});
@@ -642,7 +645,7 @@ export default function App() {
       setApiError("Informe um intervalo válido dentro da duração do vídeo.");
       return;
     }
-    setBatchRanges((current) => [...current, { key: crypto.randomUUID(), mediaId: item.id, start, end, aspectRatio: clipAspects[item.id] ?? "original", framing: clipFraming[item.id] ?? DEFAULT_FRAMING, burnCaptions: clipBurnCaptions[item.id] ?? false, highlightWords: clipHighlightWords[item.id] ?? false, captionStyle: captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE }]);
+    setBatchRanges((current) => [...current, { key: crypto.randomUUID(), mediaId: item.id, start, end, aspectRatio: clipAspects[item.id] ?? "original", framing: clipFraming[item.id] ?? DEFAULT_FRAMING, burnCaptions: clipBurnCaptions[item.id] ?? false, highlightWords: clipHighlightWords[item.id] ?? false, captionStyle: captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE, audioMix: clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX }]);
     setApiError("");
   }
 
@@ -650,7 +653,7 @@ export default function App() {
     if (!activeProject || batchBusy || batchRanges.length < 2) return;
     const queue = [...batchRanges];
     if (new Set(queue.map((entry) => entry.mediaId)).size !== 1 ||
-        queue.some((entry) => entry.aspectRatio !== queue[0].aspectRatio || entry.framing.fitMode !== queue[0].framing.fitMode || entry.framing.focalX !== queue[0].framing.focalX || entry.framing.focalY !== queue[0].framing.focalY || entry.burnCaptions !== queue[0].burnCaptions || entry.highlightWords !== queue[0].highlightWords || JSON.stringify(entry.captionStyle) !== JSON.stringify(queue[0].captionStyle))) {
+        queue.some((entry) => entry.aspectRatio !== queue[0].aspectRatio || entry.framing.fitMode !== queue[0].framing.fitMode || entry.framing.focalX !== queue[0].framing.focalX || entry.framing.focalY !== queue[0].framing.focalY || entry.burnCaptions !== queue[0].burnCaptions || entry.highlightWords !== queue[0].highlightWords || JSON.stringify(entry.captionStyle) !== JSON.stringify(queue[0].captionStyle) || JSON.stringify(entry.audioMix) !== JSON.stringify(queue[0].audioMix))) {
       setApiError("Para combinar, use intervalos do mesmo vídeo e do mesmo formato de saída.");
       return;
     }
@@ -676,6 +679,10 @@ export default function App() {
           caption_position: queue[0].captionStyle.position,
           caption_color: queue[0].captionStyle.color,
           caption_highlight_color: queue[0].captionStyle.highlightColor,
+          audio_media_id: queue[0].audioMix.mediaId || null,
+          audio_start_seconds: queue[0].audioMix.start,
+          audio_gain: queue[0].audioMix.gain,
+          source_audio_gain: queue[0].audioMix.sourceGain,
         }),
       });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível combinar os intervalos."));
@@ -747,7 +754,7 @@ export default function App() {
       const response = await fetch(`${API}/projects/${activeProject.id}/media/${item.id}/clips`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ start_seconds: start, end_seconds: end, aspect_ratio: clipAspects[item.id] ?? "original", fit_mode: (clipFraming[item.id] ?? DEFAULT_FRAMING).fitMode, focal_x: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalX, focal_y: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalY, burn_captions: clipBurnCaptions[item.id] ?? false, caption_word_highlight: clipHighlightWords[item.id] ?? false, caption_font_size: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).fontSize, caption_position: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).position, caption_color: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).color, caption_highlight_color: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).highlightColor }),
+        body: JSON.stringify({ start_seconds: start, end_seconds: end, aspect_ratio: clipAspects[item.id] ?? "original", fit_mode: (clipFraming[item.id] ?? DEFAULT_FRAMING).fitMode, focal_x: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalX, focal_y: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalY, burn_captions: clipBurnCaptions[item.id] ?? false, caption_word_highlight: clipHighlightWords[item.id] ?? false, caption_font_size: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).fontSize, caption_position: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).position, caption_color: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).color, caption_highlight_color: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).highlightColor, audio_media_id: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).mediaId || null, audio_start_seconds: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).start, audio_gain: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).gain, source_audio_gain: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).sourceGain }),
       });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível renderizar o corte."));
       await refreshClips(activeProject.id);
@@ -1448,6 +1455,35 @@ export default function App() {
                               <input type="color" disabled={!(clipBurnCaptions[item.id] ?? false)} value={(captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).highlightColor}
                                 onChange={(event) => setCaptionStyles((current) => ({ ...current, [item.id]: { ...(current[item.id] ?? DEFAULT_CAPTION_STYLE), highlightColor: event.target.value } }))} />
                             </label>
+                            <label>
+                              Faixa de áudio adicional
+                              <select value={(clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).mediaId}
+                                onChange={(event) => setClipAudioMix((current) => ({ ...current, [item.id]: { ...(current[item.id] ?? DEFAULT_AUDIO_MIX), mediaId: event.target.value, start: 0 } }))}>
+                                <option value="">Sem faixa adicional</option>
+                                {media.filter((candidate) => candidate.audio_codec !== null).map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.original_name}</option>)}
+                              </select>
+                              <span>Mixagem local com o áudio original; os dois volumes podem ser ajustados.</span>
+                            </label>
+                            {(clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).mediaId && (
+                              <>
+                                <label>
+                                  Início da faixa de áudio (s)
+                                  <input type="number" min="0" step="0.1" max={media.find((candidate) => candidate.id === (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).mediaId)?.duration_seconds}
+                                    value={(clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).start}
+                                    onChange={(event) => setClipAudioMix((current) => ({ ...current, [item.id]: { ...(current[item.id] ?? DEFAULT_AUDIO_MIX), start: Number(event.target.value) } }))} />
+                                </label>
+                                <label>
+                                  Volume da faixa adicional ({(clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).gain.toFixed(2)})
+                                  <input type="range" min="0" max="2" step="0.05" value={(clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).gain}
+                                    onChange={(event) => setClipAudioMix((current) => ({ ...current, [item.id]: { ...(current[item.id] ?? DEFAULT_AUDIO_MIX), gain: Number(event.target.value) } }))} />
+                                </label>
+                                <label>
+                                  Volume do áudio original ({(clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).sourceGain.toFixed(2)})
+                                  <input type="range" min="0" max="2" step="0.05" value={(clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).sourceGain}
+                                    onChange={(event) => setClipAudioMix((current) => ({ ...current, [item.id]: { ...(current[item.id] ?? DEFAULT_AUDIO_MIX), sourceGain: Number(event.target.value) } }))} />
+                                </label>
+                              </>
+                            )}
                             <label>
                               Início (s)
                               <input
