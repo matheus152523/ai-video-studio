@@ -110,18 +110,11 @@ Não incluir vídeos de usuários, pesos de modelos grandes ou credenciais no Gi
 
 ## 7. Dependências externas e licenças
 
-A licença escolhida para o código original do projeto é **AGPL-3.0-or-later**. Ela atende ao objetivo de compartilhar modificações distribuídas e também código modificado oferecido como serviço de rede. A licença completa está em `LICENSE`. A compatibilidade foi revisada preliminarmente para as dependências diretas atualmente declaradas; a revisão do SBOM transitivo continua obrigatória antes de cada release.
+A licença escolhida para o código original do projeto é **AGPL-3.0-or-later**. Ela atende ao objetivo de compartilhar modificações distribuídas e também código modificado oferecido como serviço de rede. A licença completa está em `LICENSE`. A GNU considera a Apache-2.0 compatível com licenças GNU versão 3 ou posterior, com preservação dos avisos. Essa decisão cobre apenas o código original deste repositório; ela não transforma dependências nem modelos em AGPL.
 
-Licenças a confirmar nas versões realmente selecionadas:
+O [inventário preliminar de terceiros](../THIRD_PARTY_LICENSES.md) registra as licenças declaradas e os itens ainda pendentes. A compatibilidade foi avaliada em nível de dependências diretas. O SBOM CycloneDX resolve versões transitivas, mas ainda precisa de revisão humana específica antes de qualquer release.
 
-- Tauri: MIT/Apache-2.0; React: MIT; TypeScript: Apache-2.0; Tailwind CSS: MIT.
-- FastAPI e SQLite: MIT e domínio público, respectivamente; conferir também dependências transitivas.
-- FFmpeg: LGPL ou GPL conforme configuração e componentes habilitados. Distribuir somente um build cuja configuração/licenças sejam documentadas; codecs e bibliotecas externos podem alterar as obrigações.
-- faster-whisper e CTranslate2: verificar licença do código e dependências na versão escolhida.
-- Cada modelo/peso tem licença própria. Não presumir que pesos disponíveis são open source. Não empacotar modelo até registrar licença, origem, tamanho e restrições de uso.
-- Drivers, codecs, fontes e recursos visuais também precisam de inventário.
-
-A decisão não cobre componentes baixados ou instalados separadamente. FFmpeg/ffprobe não são empacotados; suas compilações e codecs permanecem sob revisão própria. faster-whisper e CTranslate2 são MIT; React/FastAPI são MIT; Tauri oferece MIT/Apache-2.0; a Apache-2.0 é compatível com licenças GNU v3, mantendo seus avisos. PyInstaller é GPL-2.0-or-later com exceção específica para o bootloader; o SBOM e o modo de distribuição do sidecar precisam continuar sob revisão. Pesos de modelos têm termos independentes. O SBOM CycloneDX gerado no CI é uma evidência de inventário, não uma aprovação automática de todas as licenças transitivas.
+FFmpeg/ffprobe não são empacotados; configuração, codecs e bibliotecas da instalação externa permanecem sob revisão própria. O sidecar usa PyInstaller (GPL-2.0-or-later com exceção do bootloader); o uso da exceção e os materiais de distribuição ainda devem ser confirmados. faster-whisper e CTranslate2 são MIT. Pesos de modelos têm termos independentes: não presumir que pesos disponíveis sejam open source e não empacotá-los sem registrar licença, origem, tamanho e restrições. Drivers, codecs, fontes, ícones e demais recursos também precisam entrar no inventário.
 
 ## 8. Requisitos de hardware iniciais
 

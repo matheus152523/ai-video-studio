@@ -78,4 +78,4 @@ O repositório está em desenvolvimento; capacidades ainda não implementadas s�
 
 ## Licença
 
-O código original deste projeto está licenciado sob GNU AGPL-3.0-or-later; consulte [LICENSE](LICENSE). Dependências, FFmpeg e pesos de modelos podem ter licenças próprias. Consulte o [checklist de release](docs/release-checklist.md) e revise o SBOM antes de redistribuir binários.
+O código original deste projeto está licenciado sob GNU AGPL-3.0-or-later; consulte [LICENSE](LICENSE). Dependências, FFmpeg e pesos de modelos podem ter licenças próprias. Consulte o [inventário preliminar de terceiros](docs/THIRD_PARTY_LICENSES.md) e o [checklist de release](docs/release-checklist.md); revise o SBOM antes de redistribuir binários.
