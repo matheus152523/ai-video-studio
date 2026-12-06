@@ -1221,8 +1221,8 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
                 """
                 INSERT INTO clips (
                     id, project_id, media_id, start_seconds, end_seconds,
-                    aspect_ratio, output_path, size_bytes, created_at, segments_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    aspect_ratio, fit_mode, focal_x, focal_y, output_path, size_bytes, created_at, segments_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     clip_id, project_id, media_id, clip_start, clip_end,
