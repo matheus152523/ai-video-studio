@@ -73,6 +73,13 @@ def test_legacy_clip_tables_gain_default_aspect_ratio_without_recreating_data(tm
     with sqlite3.connect(database_file) as connection:
         connection.executescript(
             """
+            CREATE TABLE projects (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            INSERT INTO projects VALUES ('legacy-project', 'Legacy', '2026-01-01', '2026-01-01');
             CREATE TABLE clips (
                 id TEXT PRIMARY KEY,
                 project_id TEXT NOT NULL,
@@ -96,12 +103,21 @@ def test_legacy_clip_tables_gain_default_aspect_ratio_without_recreating_data(tm
 
     database.initialize_database()
     with database.connect() as connection:
+        project_columns = {
+            row["name"]: row for row in connection.execute("PRAGMA table_info(projects)")
+        }
+        legacy_project = connection.execute(
+            "SELECT is_favorite, tags_json FROM projects WHERE id = 'legacy-project'"
+        ).fetchone()
         clip_columns = {
             row["name"]: row for row in connection.execute("PRAGMA table_info(clips)")
         }
         draft_columns = {
             row["name"]: row for row in connection.execute("PRAGMA table_info(clip_drafts)")
         }
+    assert project_columns["is_favorite"]["dflt_value"] == "0"
+    assert project_columns["tags_json"]["dflt_value"] == "'[]'"
+    assert tuple(legacy_project) == (0, "[]")
     assert clip_columns["aspect_ratio"]["dflt_value"] == "'original'"
     assert draft_columns["aspect_ratio"]["dflt_value"] == "'original'"
     assert clip_columns["fit_mode"]["dflt_value"] == "'fit'"
