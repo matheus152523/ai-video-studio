@@ -8,6 +8,10 @@ class FakeMemory:
     available = 6 * 1024**3
 
 
+class FakeDiskUsage:
+    free = 50 * 1024**3
+
+
 def test_hardware_diagnostics_are_local_and_report_resource_snapshot(tmp_path, monkeypatch):
     monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(hardware.psutil, "virtual_memory", lambda: FakeMemory())
@@ -16,6 +20,7 @@ def test_hardware_diagnostics_are_local_and_report_resource_snapshot(tmp_path, m
     monkeypatch.setattr(hardware.platform, "machine", lambda: "x86_64")
     monkeypatch.setattr(hardware.platform, "processor", lambda: "Test CPU")
     monkeypatch.setattr(hardware.shutil, "which", lambda _: None)
+    monkeypatch.setattr(hardware.shutil, "disk_usage", lambda _: FakeDiskUsage())
 
     with TestClient(app) as client:
         response = client.get("/api/v1/hardware")
@@ -29,7 +34,7 @@ def test_hardware_diagnostics_are_local_and_report_resource_snapshot(tmp_path, m
         "logical_cpu_count": 8,
         "memory_total_bytes": 16 * 1024**3,
         "memory_available_bytes": 6 * 1024**3,
-        "data_disk_free_bytes": hardware.shutil.disk_usage(tmp_path).free,
+        "data_disk_free_bytes": FakeDiskUsage.free,
         "nvidia_gpu_detected": False,
         "gpus": [],
         "cuda_runtime_available": None,
