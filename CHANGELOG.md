@@ -14,11 +14,13 @@ Mudanças relevantes do AI Video Studio.
 - Builds CI dos instaladores Debian, MSI e DMG, com verificação de pacote.
 - Análise contextual opcional de transcrições com Ollama local, tarefas canceláveis e cache reutilizável sem o modelo ativo.
 - Exportação SRT/VTT alinhada ao intervalo e ao tempo de cada corte.
+- Montagem de até 30 intervalos de um mesmo vídeo em um MP4, preservando a ordem escolhida e rebaseando as legendas.
 
 ### Limitações conhecidas
 - Formatos diferentes do original usam ajuste central proporcional com barras pretas; não há rastreamento de rosto nem reposicionamento inteligente.
 - A triagem por regras é experimental; o ranking contextual opcional analisa texto com um modelo local. Nenhum deles analisa áudio ou imagem nem prevê viralidade.
 - A pesquisa é literal, não semântica.
-- Não há importação por URL, OAuth de Twitch/Kick/YouTube, captura de lives, timeline multipista, plugins ou automações visuais.
+- O editor oferece cortes diretos e montagem em sequência; ainda não há timeline multipista, transições, keyframes, plugins ou automações visuais.
+- Não há importação por URL, OAuth de Twitch/Kick/YouTube nem captura de lives.
 - Não existe release público ou instalador assinado. Builds de CI são artefatos temporários de revisão; o app instalado não passou por teste GUI em máquinas reais.
 - FFmpeg/ffprobe e pesos do modelo são instalados separadamente.

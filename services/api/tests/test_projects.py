@@ -177,6 +177,44 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
         vertical_meta = probe_video(Path(vertical_row["output_path"]))
         assert (vertical_meta["width"], vertical_meta["height"]) == (720, 1280)
 
+        montage = client.post(
+            f"/api/v1/projects/{project['id']}/media/{media['id']}/montages",
+            json={
+                "segments": [
+                    {"start_seconds": 1.0, "end_seconds": 1.4},
+                    {"start_seconds": 0.1, "end_seconds": 0.5},
+                ],
+                "aspect_ratio": "original",
+            },
+        )
+        assert montage.status_code == 201, montage.text
+        montage_payload = montage.json()
+        assert len(montage_payload["segments"]) == 2
+        assert abs(montage_payload["duration_seconds"] - 0.8) < 0.05
+        montage_download = client.get(f"/api/v1/clips/{montage_payload['id']}/file")
+        assert montage_download.status_code == 200
+        assert len(montage_download.content) == montage_payload["size_bytes"]
+        with database.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO transcriptions (
+                    id, media_id, language, language_probability, model_name, segments_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    "montage-caption-test", media["id"], "en", 0.99, "test-model",
+                    '[{"start":0.1,"end":0.3,"text":"Opening"},'
+                    '{"start":0.5,"end":0.6,"text":"Removed gap"},'
+                    '{"start":1.1,"end":1.3,"text":"Ending"}]',
+                    "2026-01-01T00:00:00+00:00",
+                ),
+            )
+        montage_srt = client.get(f"/api/v1/clips/{montage_payload['id']}/subtitles?format=srt")
+        assert montage_srt.status_code == 200
+        assert "00:00:00,100 --> 00:00:00,300" in montage_srt.text
+        assert "00:00:00,400 --> 00:00:00,600" in montage_srt.text
+        assert "Removed gap" not in montage_srt.text
+
         invalid_aspect = client.post(
             f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
             json={"start_seconds": 0.5, "end_seconds": 1.5, "aspect_ratio": "4:3"},

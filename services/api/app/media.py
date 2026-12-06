@@ -250,3 +250,120 @@ def render_clip(
         temporary_path.unlink(missing_ok=True)
         destination.unlink(missing_ok=True)
         raise
+
+
+def render_clip_sequence(
+    source: Path,
+    destination: Path,
+    segments: list[dict[str, float]],
+    aspect_ratio: str = "original",
+    has_audio: bool = True,
+) -> int:
+    import math
+
+    output_sizes = {"9:16": (720, 1280), "16:9": (1280, 720), "1:1": (1080, 1080)}
+    if aspect_ratio != "original" and aspect_ratio not in output_sizes:
+        raise HTTPException(status_code=422, detail="Unsupported output aspect ratio.")
+    if not 2 <= len(segments) <= 30:
+        raise HTTPException(status_code=422, detail="A montage requires 2 to 30 intervals.")
+
+    normalized: list[tuple[float, float]] = []
+    total_duration = 0.0
+    for segment in segments:
+        try:
+            start = float(segment["start_seconds"])
+            end = float(segment["end_seconds"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise HTTPException(status_code=422, detail="Montage intervals are invalid.") from error
+        if not math.isfinite(start) or not math.isfinite(end) or start < 0 or end <= start:
+            raise HTTPException(status_code=422, detail="Montage interval times are invalid.")
+        normalized.append((start, end))
+        total_duration += end - start
+    if total_duration > MAX_CLIP_SECONDS:
+        raise HTTPException(status_code=422, detail="A montage may be at most 5 minutes long.")
+
+    configured = os.environ.get("AI_VIDEO_STUDIO_FFMPEG", "ffmpeg")
+    executable = shutil.which(configured)
+    if not executable:
+        raise HTTPException(status_code=503, detail="FFmpeg was not found. Install FFmpeg and make ffmpeg available on PATH.")
+    if not source.is_file():
+        raise HTTPException(status_code=410, detail="The original media file is missing.")
+    input_format = INPUT_FORMATS.get(source.suffix.lower())
+    if not input_format:
+        raise HTTPException(status_code=422, detail="The source media format is unsupported.")
+
+    filters: list[str] = []
+    video_sources = "".join(f"[vsrc{index}]" for index in range(len(normalized)))
+    filters.append(f"[0:v:0]split={len(normalized)}{video_sources}")
+    if has_audio:
+        audio_sources = "".join(f"[asrc{index}]" for index in range(len(normalized)))
+        filters.append(f"[0:a:0]asplit={len(normalized)}{audio_sources}")
+    concat_inputs: list[str] = []
+    for index, (start, end) in enumerate(normalized):
+        filters.append(
+            f"[vsrc{index}]trim=start={start:.6f}:end={end:.6f},setpts=PTS-STARTPTS[v{index}]"
+        )
+        concat_inputs.append(f"[v{index}]")
+        if has_audio:
+            filters.append(
+                f"[asrc{index}]atrim=start={start:.6f}:end={end:.6f},asetpts=PTS-STARTPTS[a{index}]"
+            )
+            concat_inputs.append(f"[a{index}]")
+    audio_count = 1 if has_audio else 0
+    filters.append(
+        f"{''.join(concat_inputs)}concat=n={len(normalized)}:v=1:a={audio_count}[vcat]"
+        + ("[acat]" if has_audio else "")
+    )
+    width_height = output_sizes.get(aspect_ratio)
+    if width_height:
+        width, height = width_height
+        filters.append(
+            f"[vcat]scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[vout]"
+        )
+    else:
+        filters.append("[vcat]setsar=1[vout]")
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = destination.with_name(f".{destination.stem}.partial.mp4")
+    temporary_path.unlink(missing_ok=True)
+    command = [
+        executable, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+        "-f", input_format, "-protocol_whitelist", "file,pipe,crypto,data",
+        "-i", str(source), "-filter_complex", ";".join(filters),
+        "-map", "[vout]",
+    ]
+    if has_audio:
+        command.extend(["-map", "[acat]"])
+    command.extend([
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
+        str(temporary_path),
+    ])
+    try:
+        result = subprocess.run(
+            command, capture_output=True, text=True, timeout=900, check=False
+        )
+    except subprocess.TimeoutExpired as error:
+        temporary_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=422, detail="Montage rendering timed out.") from error
+    except OSError as error:
+        temporary_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=503, detail="Could not start FFmpeg.") from error
+    if result.returncode != 0 or not temporary_path.is_file():
+        temporary_path.unlink(missing_ok=True)
+        raise HTTPException(
+            status_code=422,
+            detail="FFmpeg could not join these intervals. Check that the source codecs are supported.",
+        )
+    try:
+        rendered = probe_video(temporary_path)
+        duration = float(rendered["duration_seconds"])
+        if duration <= 0 or abs(duration - total_duration) > max(0.35, len(normalized) * 0.08):
+            raise HTTPException(status_code=422, detail="Rendered montage duration is invalid.")
+        os.replace(temporary_path, destination)
+        return destination.stat().st_size
+    except Exception:
+        temporary_path.unlink(missing_ok=True)
+        destination.unlink(missing_ok=True)
+        raise

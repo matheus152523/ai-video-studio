@@ -453,6 +453,40 @@ export default function App() {
     setApiError("");
   }
 
+  async function exportMontageBatch() {
+    if (!activeProject || batchBusy || batchRanges.length < 2) return;
+    const queue = [...batchRanges];
+    if (new Set(queue.map((entry) => entry.mediaId)).size !== 1 ||
+        queue.some((entry) => entry.aspectRatio !== queue[0].aspectRatio)) {
+      setApiError("Para combinar, use intervalos do mesmo vídeo e do mesmo formato de saída.");
+      return;
+    }
+    const projectId = activeProject.id;
+    const mediaId = queue[0].mediaId;
+    setBatchBusy(true);
+    setBatchProgress(0);
+    setBatchTotal(1);
+    setApiError("");
+    try {
+      const response = await fetch(`${API}/projects/${projectId}/media/${mediaId}/montages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          segments: queue.map(({ start, end }) => ({ start_seconds: start, end_seconds: end })),
+          aspect_ratio: queue[0].aspectRatio,
+        }),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível combinar os intervalos."));
+      setBatchProgress(1);
+      setBatchRanges([]);
+    } catch (error) {
+      setApiError(error instanceof Error ? error.message : "Falha ao combinar os intervalos.");
+    } finally {
+      try { await refreshClips(projectId); } catch { /* Mantém a fila e os cortes já exportados. */ }
+      setBatchBusy(false);
+    }
+  }
+
   async function exportClipBatch() {
     if (!activeProject || batchBusy || batchRanges.length === 0) return;
     const projectId = activeProject.id;
@@ -821,9 +855,10 @@ export default function App() {
 
             {batchRanges.length > 0 && <section className="clip-results batch-panel" aria-labelledby="batch-title">
             <div className="section-heading">
-              <div><h3 id="batch-title">Fila de exportação</h3><p className="muted">{batchBusy ? `Exportando ${batchProgress} de ${batchTotal}…` : `${batchRanges.length} intervalo(s) prontos para renderizar em sequência.`}</p></div>
+              <div><h3 id="batch-title">Fila de exportação</h3><p className="muted">{batchBusy ? `Exportando ${batchProgress} de ${batchTotal}…` : `${batchRanges.length} intervalo(s) na fila · combine de 2 a 30 intervalos do mesmo vídeo/formato, até 5 minutos.`}</p></div>
               <div className="batch-actions">
-                <button className="button primary" type="button" onClick={() => void exportClipBatch()} disabled={batchBusy}>{batchBusy ? "Lote em andamento…" : "Exportar lote"}</button>
+                <button className="button primary" type="button" onClick={() => void exportClipBatch()} disabled={batchBusy}>{batchBusy ? "Lote em andamento…" : "Exportar cada corte"}</button>
+                <button className="button quiet" type="button" onClick={() => void exportMontageBatch()} disabled={batchBusy || batchRanges.length < 2 || batchRanges.length > 30 || batchRanges.reduce((sum, entry) => sum + entry.end - entry.start, 0) > 300 || new Set(batchRanges.map((entry) => entry.mediaId)).size !== 1 || batchRanges.some((entry) => entry.aspectRatio !== batchRanges[0].aspectRatio)}>Combinar em um MP4</button>
                 <button className="button quiet" type="button" onClick={() => setBatchRanges([])} disabled={batchBusy}>Limpar fila</button>
               </div>
             </div>

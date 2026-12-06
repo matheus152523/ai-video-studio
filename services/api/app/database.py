@@ -75,13 +75,16 @@ def initialize_database() -> None:
                 aspect_ratio TEXT NOT NULL DEFAULT 'original' CHECK(aspect_ratio IN ('original', '9:16', '16:9', '1:1')),
                 output_path TEXT NOT NULL UNIQUE,
                 size_bytes INTEGER NOT NULL CHECK(size_bytes > 0),
-                created_at TEXT NOT NULL
+                created_at TEXT NOT NULL,
+                segments_json TEXT
             )
             """
         )
         clip_columns = {row["name"] for row in connection.execute("PRAGMA table_info(clips)")}
         if "aspect_ratio" not in clip_columns:
             connection.execute("ALTER TABLE clips ADD COLUMN aspect_ratio TEXT NOT NULL DEFAULT 'original'")
+        if "segments_json" not in clip_columns:
+            connection.execute("ALTER TABLE clips ADD COLUMN segments_json TEXT")
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS clip_drafts (

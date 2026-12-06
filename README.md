@@ -9,7 +9,7 @@ Plataforma open source e local-first para transformar vídeos autorizados em cor
 - Fase 3 — fundação: API local de projetos com SQLite e biblioteca React.
 - Fase 4 — mídia: importação local, pré-visualização, corte manual e exportação MP4.
 - Fase 5 — transcrição: faster-whisper local opcional, timestamps de segmentos e palavras, cancelamento cooperativo.
-- Fase 6 — revisão: edição do texto por segmento, rascunhos de intervalo salvos localmente, preenchimento do corte a partir de timestamps e exportação de legendas SRT/VTT.
+- Fase 6 — edição inicial: cortes diretos, montagem de 2–30 intervalos da mesma fonte em MP4, rascunhos locais e exportação de SRT/VTT alinhado, inclusive para montagens.
 - Análise de trechos: triagem experimental por regras de texto e ranking contextual opcional com Ollama local instalado. A análise contextual é uma tarefa cancelável, validada e armazenada em cache local. Pontuações são estimativas editoriais, não classificação de viralidade; confira sugestões antes de cortar.
 
 ## Executar
@@ -36,7 +36,7 @@ Abra o endereço local informado pelo Vite. A API também expõe OpenAPI em `htt
 
 Importa MP4, MKV, MOV, WebM, M4V e AVI, até 5 GiB por arquivo. No projeto, pré-visualize a fonte, transcreva quando um modelo local estiver configurado e gere cortes de até cinco minutos. Exportação de vídeo é local e não destrói a fonte. Tarefas locais em execução não podem ser retomadas após reiniciar o serviço. A exclusão de um projeto é bloqueada enquanto uma tarefa estiver ativa; cancele a tarefa e espere o estado final para remover o projeto com segurança.
 
-Verificações automatizadas: `python -m pytest` em `services/api` e `npm run build` em `apps/desktop`. O workflow [Quality](.github/workflows/quality.yml) executa ambos, incluindo renderização com vídeo sintético, edição/exportação de legendas, cancelamento e histórico de tarefas.
+Verificações automatizadas: `python -m pytest` em `services/api` e `npm run build` em `apps/desktop`. O workflow [Quality](.github/workflows/quality.yml) executa ambos, incluindo renderização com vídeo sintético, montagem de intervalos, edição/exportação de legendas, cancelamento e histórico de tarefas.
 
 Guias: [instalação e dados locais](docs/installation.md), [histórico de versões](CHANGELOG.md), [convivência comunitária](CODE_OF_CONDUCT.md), [contribuição](CONTRIBUTING.md), [segurança](SECURITY.md), [requisitos para integrações oficiais](docs/integrations/README.md) e [checklist de release](docs/release-checklist.md).
 

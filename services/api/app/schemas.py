@@ -52,6 +52,24 @@ ClipAspectRatio = Literal["original", "9:16", "16:9", "1:1"]
 HighlightCategory = Literal["overall", "funny", "emotional", "surprising", "informative", "reaction", "discussion", "story", "gameplay"]
 
 
+class ClipSequenceSegment(BaseModel):
+    start_seconds: float = Field(ge=0, allow_inf_nan=False)
+    end_seconds: float = Field(gt=0, allow_inf_nan=False)
+
+    @field_validator("end_seconds")
+    @classmethod
+    def validate_end(cls, value: float, info):
+        start = info.data.get("start_seconds")
+        if start is not None and value <= start:
+            raise ValueError("Clip segment end must be after its start")
+        return value
+
+
+class ClipSequenceCreate(BaseModel):
+    segments: list[ClipSequenceSegment] = Field(min_length=2, max_length=30)
+    aspect_ratio: ClipAspectRatio = "original"
+
+
 class ClipCreate(BaseModel):
     start_seconds: float = Field(ge=0)
     end_seconds: float = Field(gt=0)
@@ -69,6 +87,7 @@ class ClipRead(BaseModel):
     file_name: str
     size_bytes: int
     created_at: str
+    segments: list[ClipSequenceSegment] = Field(default_factory=list)
 
 
 class TranscriptWord(BaseModel):

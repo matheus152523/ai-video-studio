@@ -20,10 +20,12 @@ from .database import connect, data_directory, initialize_database
 from .hardware import collect_hardware
 from . import local_ai
 from .ai_tasks import run_local_highlight_task
-from .media import MAX_UPLOAD_BYTES, render_clip, save_upload
+from .media import MAX_UPLOAD_BYTES, render_clip, render_clip_sequence, save_upload
 from .transcription import run_transcription_task, setup_error as transcription_setup_error
 from .schemas import (
     ClipCreate,
+    ClipSequenceCreate,
+    ClipSequenceSegment,
     ClipDraftRead,
     ClipDraftUpdate,
     ClipRead,
@@ -803,7 +805,8 @@ def download_clip_subtitles(
     with connect() as connection:
         clip = connection.execute(
             """
-            SELECT c.media_id, c.start_seconds, c.end_seconds, t.segments_json
+            SELECT c.media_id, c.start_seconds, c.end_seconds, c.segments_json AS clip_segments_json,
+                   t.segments_json
             FROM clips AS c
             LEFT JOIN transcriptions AS t ON t.media_id = c.media_id
             WHERE c.id = ?
@@ -817,29 +820,45 @@ def download_clip_subtitles(
     if clip["segments_json"] is None:
         raise HTTPException(status_code=404, detail="No transcript is available for this clip.")
 
-    blocks: list[str] = []
-    clip_start = float(clip["start_seconds"])
-    clip_end = float(clip["end_seconds"])
-    for segment in json.loads(clip["segments_json"]):
-        text = str(segment.get("text", "")).strip()
-        if not text:
-            continue
-        start = max(clip_start, float(segment["start"]))
-        end = min(clip_end, float(segment["end"]))
-        if end <= start:
-            continue
-        separator = "," if format == "srt" else "."
-        blocks.append(
-            f"{subtitle_timestamp(start - clip_start, separator)} --> "
-            f"{subtitle_timestamp(end - clip_start, separator)}\n{text}"
-        )
+    blocks: list[tuple[float, str]] = []
+    source_segments = json.loads(clip["segments_json"])
+    if clip["clip_segments_json"]:
+        montage_ranges = json.loads(clip["clip_segments_json"])
+    else:
+        montage_ranges = [{
+            "start_seconds": float(clip["start_seconds"]),
+            "end_seconds": float(clip["end_seconds"]),
+        }]
+    output_offset = 0.0
+    for montage_range in montage_ranges:
+        range_start = float(montage_range["start_seconds"])
+        range_end = float(montage_range["end_seconds"])
+        for segment in source_segments:
+            text = str(segment.get("text", "")).strip()
+            if not text:
+                continue
+            start = max(range_start, float(segment["start"]))
+            end = min(range_end, float(segment["end"]))
+            if end <= start:
+                continue
+            output_start = output_offset + start - range_start
+            output_end = output_offset + end - range_start
+            separator = "," if format == "srt" else "."
+            cue = (
+                f"{subtitle_timestamp(output_start, separator)} --> "
+                f"{subtitle_timestamp(output_end, separator)}\n{text}"
+            )
+            blocks.append((output_start, cue))
+        output_offset += range_end - range_start
+    blocks.sort(key=lambda item: item[0])
+    cues = [item[1] for item in blocks]
 
     if format == "vtt":
-        body = "WEBVTT\n\n" + "\n\n".join(blocks)
+        body = "WEBVTT\n\n" + "\n\n".join(cues)
         media_type = "text/vtt; charset=utf-8"
     else:
         body = "\n\n".join(
-            f"{index}\n{block}" for index, block in enumerate(blocks, start=1)
+            f"{index}\n{block}" for index, block in enumerate(cues, start=1)
         )
         media_type = "application/x-subrip; charset=utf-8"
     return Response(
@@ -881,7 +900,7 @@ def list_project_clips(project_id: str) -> list[ClipRead]:
         rows = connection.execute(
             """
             SELECT id, project_id, media_id, start_seconds, end_seconds,
-                   aspect_ratio, output_path, size_bytes, created_at
+                   aspect_ratio, output_path, size_bytes, created_at, segments_json
             FROM clips WHERE project_id = ? ORDER BY created_at DESC
             """,
             (project_id,),
@@ -893,11 +912,12 @@ def list_project_clips(project_id: str) -> list[ClipRead]:
             media_id=row["media_id"],
             start_seconds=row["start_seconds"],
             end_seconds=row["end_seconds"],
-            duration_seconds=row["end_seconds"] - row["start_seconds"],
+            duration_seconds=sum(item["end_seconds"] - item["start_seconds"] for item in json.loads(row["segments_json"])) if row["segments_json"] else row["end_seconds"] - row["start_seconds"],
             aspect_ratio=row["aspect_ratio"],
             file_name=Path(row["output_path"]).name,
             size_bytes=row["size_bytes"],
             created_at=row["created_at"],
+            segments=[ClipSequenceSegment(**item) for item in json.loads(row["segments_json"])] if row["segments_json"] else [],
         )
         for row in rows
     ]
@@ -1037,6 +1057,77 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
         file_name=output_path.name,
         size_bytes=size_bytes,
         created_at=created_at,
+    )
+
+
+@app.post(
+    "/api/v1/projects/{project_id}/media/{media_id}/montages",
+    response_model=ClipRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) -> ClipRead:
+    with connect() as connection:
+        source = connection.execute(
+            """
+            SELECT stored_path, duration_seconds, audio_codec
+            FROM media WHERE id = ? AND project_id = ?
+            """,
+            (media_id, project_id),
+        ).fetchone()
+    if not source:
+        raise HTTPException(status_code=404, detail="Media not found in this project.")
+    normalized = [
+        {"start_seconds": item.start_seconds, "end_seconds": item.end_seconds}
+        for item in payload.segments
+    ]
+    if any(item["end_seconds"] > source["duration_seconds"] for item in normalized):
+        raise HTTPException(status_code=422, detail="A montage interval exceeds the source video duration.")
+    total_duration = sum(item["end_seconds"] - item["start_seconds"] for item in normalized)
+    if total_duration > 300:
+        raise HTTPException(status_code=422, detail="A montage may be at most 5 minutes long.")
+
+    clip_id = str(uuid4())
+    output_path = data_directory() / "exports" / project_id / f"{clip_id}.mp4"
+    size_bytes = render_clip_sequence(
+        Path(source["stored_path"]),
+        output_path,
+        normalized,
+        payload.aspect_ratio,
+        has_audio=source["audio_codec"] is not None,
+    )
+    created_at = now_iso()
+    segments_json = json.dumps(normalized, separators=(",", ":"))
+    clip_start = min(item["start_seconds"] for item in normalized)
+    clip_end = max(item["end_seconds"] for item in normalized)
+    try:
+        with connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO clips (
+                    id, project_id, media_id, start_seconds, end_seconds,
+                    aspect_ratio, output_path, size_bytes, created_at, segments_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    clip_id, project_id, media_id, clip_start, clip_end,
+                    payload.aspect_ratio, str(output_path), size_bytes, created_at, segments_json,
+                ),
+            )
+    except Exception:
+        output_path.unlink(missing_ok=True)
+        raise
+    return ClipRead(
+        id=clip_id,
+        project_id=project_id,
+        media_id=media_id,
+        start_seconds=clip_start,
+        end_seconds=clip_end,
+        duration_seconds=total_duration,
+        aspect_ratio=payload.aspect_ratio,
+        file_name=output_path.name,
+        size_bytes=size_bytes,
+        created_at=created_at,
+        segments=payload.segments,
     )
 
 
