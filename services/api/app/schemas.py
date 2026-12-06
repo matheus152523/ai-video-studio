@@ -22,6 +22,7 @@ class ProjectRename(ProjectCreate):
 class ProjectUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     is_favorite: bool | None = None
+    is_archived: bool | None = None
     tags: list[str] | None = Field(default=None, max_length=20)
 
     @field_validator("name")
@@ -64,6 +65,7 @@ class ProjectRead(BaseModel):
     created_at: str
     updated_at: str
     is_favorite: bool = False
+    is_archived: bool = False
     tags: list[str] = Field(default_factory=list)
 
 
