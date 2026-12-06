@@ -127,3 +127,13 @@ def initialize_database() -> None:
             WHERE status IN ('queued', 'running')
             """
         )
+        connection.execute(
+            """
+            UPDATE tasks
+            SET status = 'cancelled',
+                message = 'Cancellation completed when the local service restarted.',
+                error_message = NULL,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE status = 'cancel_requested'
+            """
+        )
