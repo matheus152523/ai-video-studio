@@ -19,6 +19,43 @@ class ProjectRename(ProjectCreate):
     pass
 
 
+class ProjectUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    is_favorite: bool | None = None
+    tags: list[str] | None = Field(default=None, max_length=20)
+
+    @field_validator("name")
+    @classmethod
+    def clean_optional_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            raise ValueError("Project name cannot be blank")
+        return value
+
+    @field_validator("tags")
+    @classmethod
+    def clean_tags(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for item in value:
+            tag = item.strip()
+            if not tag:
+                continue
+            if len(tag) > 32:
+                raise ValueError("Project tags must be at most 32 characters")
+            key = tag.casefold()
+            if key not in seen:
+                seen.add(key)
+                cleaned.append(tag)
+        if len(cleaned) > 20:
+            raise ValueError("A project may have at most 20 tags")
+        return cleaned
+
+
 class ProjectRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -26,6 +63,8 @@ class ProjectRead(BaseModel):
     name: str
     created_at: str
     updated_at: str
+    is_favorite: bool = False
+    tags: list[str] = Field(default_factory=list)
 
 
 class MediaRead(BaseModel):
