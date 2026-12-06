@@ -1,4 +1,3 @@
-from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
 import pytest
@@ -21,16 +20,18 @@ def test_task_scheduler_limits_concurrent_work():
     def second():
         second_started.set()
 
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        first_future = executor.submit(scheduler.run, first)
+    try:
+        first_future = scheduler.submit(first)
         assert first_started.wait(timeout=1)
-        second_future = executor.submit(scheduler.run, second)
+        second_future = scheduler.submit(second)
         assert not second_started.wait(timeout=0.1)
         release_first.set()
         first_future.result(timeout=1)
         second_future.result(timeout=1)
-
-    assert second_started.is_set()
+        assert second_started.is_set()
+    finally:
+        release_first.set()
+        scheduler.shutdown()
 
 
 @pytest.mark.parametrize(("raw", "expected"), [(None, 1), ("", 1), ("1", 1), ("8", 8)])
