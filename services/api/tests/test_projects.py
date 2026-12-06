@@ -328,6 +328,12 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
         assert imported.status_code == 201
         media = imported.json()
 
+        captions_without_transcript = client.post(
+            f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
+            json={"start_seconds": 0.1, "end_seconds": 0.4, "burn_captions": True},
+        )
+        assert captions_without_transcript.status_code == 422
+
         preview = client.get(f"/api/v1/media/{media['id']}/file")
         assert preview.status_code == 200
         assert len(preview.content) > 0
@@ -431,6 +437,32 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
         assert "00:00:00,100 --> 00:00:00,300" in montage_srt.text
         assert "00:00:00,400 --> 00:00:00,600" in montage_srt.text
         assert "Removed gap" not in montage_srt.text
+
+        burned_clip = client.post(
+            f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
+            json={"start_seconds": 0.1, "end_seconds": 0.4, "burn_captions": True},
+        )
+        assert burned_clip.status_code == 201, burned_clip.text
+        burned_clip_download = client.get(f"/api/v1/clips/{burned_clip.json()['id']}/file")
+        assert burned_clip_download.status_code == 200
+        assert len(burned_clip_download.content) == burned_clip.json()["size_bytes"]
+
+        burned_montage = client.post(
+            f"/api/v1/projects/{project['id']}/media/{media['id']}/montages",
+            json={
+                "segments": [
+                    {"start_seconds": 0.1, "end_seconds": 0.4},
+                    {"start_seconds": 1.1, "end_seconds": 1.4},
+                ],
+                "burn_captions": True,
+            },
+        )
+        assert burned_montage.status_code == 201, burned_montage.text
+        burned_montage_download = client.get(f"/api/v1/clips/{burned_montage.json()['id']}/file")
+        assert burned_montage_download.status_code == 200
+        assert len(burned_montage_download.content) == burned_montage.json()["size_bytes"]
+        export_dir = tmp_path / "exports" / project["id"]
+        assert not list(export_dir.glob("*.ass"))
 
         invalid_aspect = client.post(
             f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
