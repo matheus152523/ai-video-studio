@@ -7,7 +7,8 @@ Plataforma open source e local-first para transformar vídeos autorizados em cor
 - Fase 1 — planejamento técnico: [arquitetura e escopo](docs/architecture/phase-1.md).
 - Fase 2 — design: [identidade e fluxos](docs/design/phase-2.md); [tokens visuais](apps/desktop/src/styles/tokens.css).
 - Fase 3 — fundação: API local de projetos com SQLite e biblioteca React.
-- Fase 4 — mídia: importação, pré-visualização, corte manual por intervalo e exportação MP4 local.
+- Fase 4 — mídia: importação local, pré-visualização, corte manual e exportação MP4.
+- Fase 5 — transcrição: faster-whisper local opcional, timestamps de segmentos e palavras, e revisão no projeto.
 
 ## Executar
 
@@ -31,9 +32,13 @@ npm run dev
 
 Abra o endereço local informado pelo Vite. A API também expõe OpenAPI em `http://127.0.0.1:8765/docs`. Os dados ficam no diretório local da aplicação; `AI_VIDEO_STUDIO_DATA_DIR` altera a localização.
 
-Importa MP4, MKV, MOV, WebM, M4V e AVI, até 5 GiB por arquivo. No projeto, use o player para revisar a fonte, informe início e fim em segundos e gere um corte MP4. Exportações são locais e cada corte pode ter até 5 minutos. A renderização é síncrona e não pode ser retomada após interrupção; a mídia original permanece intacta.
+Importa MP4, MKV, MOV, WebM, M4V e AVI, até 5 GiB por arquivo. No projeto, pré-visualize a fonte, transcreva quando um modelo local estiver configurado e gere cortes de até cinco minutos. Exportação de vídeo é local e não destrói a fonte. Tarefas locais em execução não podem ser retomadas após reiniciar o serviço.
 
-Verificações automatizadas: `python -m pytest` em `services/api` e `npm run build` em `apps/desktop`. O workflow [Quality](.github/workflows/quality.yml) executa ambos, incluindo um teste de renderização com vídeo sintético.
+Verificações automatizadas: `python -m pytest` em `services/api` e `npm run build` em `apps/desktop`. O workflow [Quality](.github/workflows/quality.yml) executa ambos, incluindo renderização com vídeo sintético e o ciclo de vida de uma tarefa de transcrição.
+
+### Transcrição local opcional
+
+Instale o extra `transcription` e configure `AI_VIDEO_STUDIO_WHISPER_MODEL` para apontar a um modelo faster-whisper já instalado localmente. A aplicação não baixa modelos ou tokenizers e não envia mídia para serviços externos. Veja [as instruções de transcrição](docs/ai/transcription.md).
 
 ## Princípios
 
