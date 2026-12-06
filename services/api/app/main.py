@@ -12,7 +12,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from .database import connect, data_directory, initialize_database
-from .media import save_upload
+from .media import MAX_UPLOAD_BYTES, save_upload
 from .schemas import HealthRead, MediaRead, ProjectCreate, ProjectRead, ProjectRename
 
 ALLOWED_ORIGINS = {
@@ -24,6 +24,61 @@ ALLOWED_ORIGINS = {
     "https://tauri.localhost",
     "tauri://localhost",
 }
+
+
+class UploadSizeGuard:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        is_media_upload = (
+            scope["type"] == "http"
+            and scope["method"] == "POST"
+            and scope["path"].startswith("/api/v1/projects/")
+            and scope["path"].endswith("/media")
+        )
+        if not is_media_upload:
+            await self.app(scope, receive, send)
+            return
+
+        limit_with_multipart_overhead = MAX_UPLOAD_BYTES + 1024 * 1024
+        headers = dict(scope.get("headers", []))
+        try:
+            declared_size = int(headers.get(b"content-length", b"0"))
+        except ValueError:
+            declared_size = 0
+
+        too_large_response = JSONResponse(
+            status_code=413,
+            content={"detail": "The upload request exceeds the 5 GiB limit."},
+        )
+        if declared_size > limit_with_multipart_overhead:
+            await too_large_response(scope, receive, send)
+            return
+
+        received_size = 0
+        oversized = False
+        response_sent = False
+
+        async def limited_receive():
+            nonlocal received_size, oversized, response_sent
+            if oversized:
+                return {"type": "http.disconnect"}
+            message = await receive()
+            if message["type"] == "http.request":
+                received_size += len(message.get("body", b""))
+                if received_size > limit_with_multipart_overhead:
+                    oversized = True
+                    response_sent = True
+                    await too_large_response(scope, receive, send)
+                    return {"type": "http.disconnect"}
+            return message
+
+        async def guarded_send(message):
+            if not oversized:
+                await send(message)
+
+        await self.app(scope, limited_receive, guarded_send)
 
 
 class LocalOriginGuard(BaseHTTPMiddleware):
@@ -57,6 +112,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Content-Type"],
 )
+app.add_middleware(UploadSizeGuard)
 app.add_middleware(LocalOriginGuard)
 
 
