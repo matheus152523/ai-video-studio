@@ -407,6 +407,21 @@ def test_queued_transcription_can_be_cancelled_without_starting(tmp_path, monkey
         assert "waiting" in pending_cancel.json()["message"].lower()
 
 
+def test_local_transcription_model_requires_weights(tmp_path, monkeypatch):
+    model_directory = tmp_path / "model"
+    model_directory.mkdir()
+    (model_directory / "config.json").write_text("{}", encoding="utf-8")
+    (model_directory / "tokenizer.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("AI_VIDEO_STUDIO_WHISPER_MODEL", str(model_directory))
+    monkeypatch.setattr("app.transcription.importlib.util.find_spec", lambda name: object())
+
+    from app.transcription import setup_error
+
+    assert setup_error() == (
+        "The local model must include model.bin, config.json, and tokenizer.json to run without downloads."
+    )
+
+
 def test_restart_marks_unfinished_transcription_as_failed(tmp_path, monkeypatch):
     from datetime import datetime, timezone
     from uuid import uuid4
