@@ -165,3 +165,73 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
         download = client.get(f"/api/v1/clips/{clip['id']}/file")
         assert download.status_code == 200
         assert len(download.content) == clip["size_bytes"]
+
+
+def test_local_transcription_task_and_saved_transcript(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 2.0,
+            "width": 160,
+            "height": 90,
+            "video_codec": "h264",
+            "audio_codec": "aac",
+        },
+    )
+    monkeypatch.setattr("app.main.transcription_setup_error", lambda: None)
+
+    def fake_transcribe(path, duration, on_progress):
+        assert path.is_file()
+        assert duration == 2.0
+        on_progress(50)
+        return {
+            "language": "pt",
+            "language_probability": 0.99,
+            "model_name": "test-local-model",
+            "segments": [
+                {
+                    "start": 0.0,
+                    "end": 1.0,
+                    "text": "Olá mundo.",
+                    "words": [
+                        {"start": 0.0, "end": 0.4, "text": "Olá"},
+                        {"start": 0.5, "end": 1.0, "text": "mundo."},
+                    ],
+                }
+            ],
+        }
+
+    monkeypatch.setattr("app.transcription.transcribe_media", fake_transcribe)
+
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Transcript test"}).json()
+        imported = client.post(
+            f"/api/v1/projects/{project['id']}/media",
+            files={"file": ("source.mp4", b"local test bytes", "video/mp4")},
+        )
+        assert imported.status_code == 201
+        media = imported.json()
+
+        started = client.post(
+            f"/api/v1/projects/{project['id']}/media/{media['id']}/transcriptions"
+        )
+        assert started.status_code == 202
+        task_id = started.json()["id"]
+
+        task = client.get(f"/api/v1/tasks/{task_id}").json()
+        assert task["status"] == "completed"
+        assert task["progress"] == 100
+        assert task["result_id"]
+
+        transcripts = client.get(
+            f"/api/v1/projects/{project['id']}/transcriptions"
+        ).json()
+        assert len(transcripts) == 1
+        assert transcripts[0]["language"] == "pt"
+        assert transcripts[0]["segments"][0]["text"] == "Olá mundo."
+        assert len(transcripts[0]["segments"][0]["words"]) == 2
+
+        fetched = client.get(f"/api/v1/transcriptions/{task['result_id']}")
+        assert fetched.status_code == 200
+        assert fetched.json()["model_name"] == "test-local-model"
