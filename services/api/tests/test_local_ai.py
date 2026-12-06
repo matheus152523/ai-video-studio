@@ -1,5 +1,7 @@
 import json
 
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -147,9 +149,13 @@ def test_local_highlights_run_as_task_cache_and_invalidate_after_transcript_edit
         started = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights")
         assert started.status_code == 202, started.text
         task = started.json()
-        state = client.get(f"/api/v1/tasks/{task['id']}")
-        assert state.status_code == 200
-        assert state.json()["status"] == "completed"
+        for _ in range(100):
+            state = client.get(f"/api/v1/tasks/{task['id']}")
+            assert state.status_code == 200
+            if state.json()["status"] in {"completed", "failed", "cancelled"}:
+                break
+            time.sleep(0.02)
+        assert state.json()["status"] == "completed", state.text
 
         results = client.get(f"/api/v1/transcriptions/{transcription_id}/highlights")
         assert results.status_code == 200
@@ -181,7 +187,6 @@ def test_local_highlights_run_as_task_cache_and_invalidate_after_transcript_edit
             assert rerun_state.status_code == 200
             if rerun_state.json()["status"] in {"completed", "failed", "cancelled"}:
                 break
-            import time
             time.sleep(0.02)
         assert rerun_state.json()["status"] == "completed", rerun_state.text
         assert len(generated) == 2
