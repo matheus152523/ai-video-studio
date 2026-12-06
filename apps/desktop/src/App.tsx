@@ -158,6 +158,7 @@ export default function App() {
   const [hardware, setHardware] = useState<HardwareReport | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<{ transcription_id: string; media_id: string; media_name: string; project_id: string; project_name: string; language: string | null; start_seconds: number; end_seconds: number; text: string }[]>([]);
+  const [pendingSearchJump, setPendingSearchJump] = useState<{ mediaId: string; start: number; end: number } | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchCompleted, setSearchCompleted] = useState(false);
   const [searchError, setSearchError] = useState("");
@@ -299,6 +300,19 @@ export default function App() {
     void refresh();
   }, [refresh]);
 
+  useEffect(() => {
+    if (!pendingSearchJump || !media.some((item) => item.id === pendingSearchJump.mediaId)) return;
+    const player = videoPlayers.current[pendingSearchJump.mediaId];
+    if (!player) return;
+    updateClipRange(pendingSearchJump.mediaId, {
+      start: String(pendingSearchJump.start),
+      end: String(pendingSearchJump.end),
+    });
+    player.currentTime = pendingSearchJump.start;
+    player.scrollIntoView({ behavior: "smooth", block: "center" });
+    setPendingSearchJump(null);
+  }, [media, pendingSearchJump]);
+
   async function createProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const cleanName = name.trim();
@@ -339,6 +353,16 @@ export default function App() {
     } catch (error) {
       setApiError(error instanceof Error ? error.message : "Falha ao abrir projeto.");
     }
+  }
+
+  function openSearchResult(result: (typeof searchResults)[number]) {
+    const project = projects.find((entry) => entry.id === result.project_id);
+    if (!project) {
+      setSearchError("Este projeto não está mais disponível.");
+      return;
+    }
+    setPendingSearchJump({ mediaId: result.media_id, start: result.start_seconds, end: result.end_seconds });
+    if (activeProject?.id !== project.id) void openProject(project);
   }
 
   async function renameProject(project: Project) {
@@ -771,7 +795,7 @@ export default function App() {
           </form>
           {searchError && <p className="diagnostics-error" role="alert">{searchError}</p>}
           {searchCompleted && !searchLoading && !searchError && <p className="muted search-summary">{searchResults.length ? `${searchResults.length} resultado(s), no máximo 100.` : "Nenhuma correspondência literal nas transcrições já salvas."}</p>}
-          {searchCompleted && searchResults.length > 0 && <ul className="search-results">{searchResults.map((result, index) => <li key={`${result.transcription_id}-${index}`}><div><strong>{result.project_name} · {result.media_name}</strong><p>{result.text}</p></div><time>{formatDuration(result.start_seconds)}–{formatDuration(result.end_seconds)}</time></li>)}</ul>}
+          {searchCompleted && searchResults.length > 0 && <ul className="search-results">{searchResults.map((result, index) => <li key={`${result.transcription_id}-${index}`}><div><strong>{result.project_name} · {result.media_name}</strong><p>{result.text}</p><button className="button quiet" type="button" onClick={() => openSearchResult(result)}>Abrir trecho no editor</button></div><time>{formatDuration(result.start_seconds)}–{formatDuration(result.end_seconds)}</time></li>)}</ul>}
           <p className="muted">Busca literal e semântica ainda não incluída. Usa somente texto local existente; não reanalisa nem envia os vídeos.</p>
         </section>
 

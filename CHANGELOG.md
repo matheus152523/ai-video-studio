@@ -7,7 +7,7 @@ Mudanças relevantes do AI Video Studio.
 ### Adicionado
 - Biblioteca local de projetos, importação de arquivos, prévia e exportação de cortes MP4.
 - Transcrição opcional com faster-whisper instalado localmente, revisão de segmentos e exportação de SRT/VTT.
-- Pesquisa literal em transcrições já processadas e sugestões experimentais explicadas por regras de texto.
+- Pesquisa literal em transcrições já processadas, com navegação do resultado ao trecho correspondente no editor, e sugestões experimentais explicadas por regras de texto.
 - Diagnóstico informativo de CPU, memória, disco e GPUs NVIDIA detectadas.
 - Rascunhos locais de intervalos de corte com salvamento automático.
 - Formatos de saída original, vertical 9:16, horizontal 16:9 e quadrado 1:1.
