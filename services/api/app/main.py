@@ -1431,7 +1431,12 @@ def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
                     or not math.isfinite(draft["start_seconds"]) or not math.isfinite(draft["end_seconds"])
                     or draft["start_seconds"] < 0 or draft["end_seconds"] <= draft["start_seconds"]
                     or draft["end_seconds"] > media_by_id[draft["media_id"]]["duration_seconds"]
-                    or draft.get("aspect_ratio", "original") not in {"original", "9:16", "16:9", "1:1"}):
+                    or draft.get("aspect_ratio", "original") not in {"original", "9:16", "16:9", "1:1"}
+                    or draft.get("fit_mode", "fit") not in {"fit", "fill"}
+                    or not isinstance(draft.get("focal_x", 0.5), (int, float))
+                    or not math.isfinite(draft.get("focal_x", 0.5)) or not 0 <= draft.get("focal_x", 0.5) <= 1
+                    or not isinstance(draft.get("focal_y", 0.5), (int, float))
+                    or not math.isfinite(draft.get("focal_y", 0.5)) or not 0 <= draft.get("focal_y", 0.5) <= 1):
                     raise invalid("The backup contains an invalid edit draft.")
 
             seen_ids.clear()
