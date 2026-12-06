@@ -130,9 +130,10 @@ def test_project_backup_round_trips_through_restore(tmp_path, monkeypatch):
         project = client.post("/api/v1/projects", json={"name": "Round trip"}).json()
         organized = client.patch(
             f"/api/v1/projects/{project['id']}",
-            json={"is_favorite": True, "tags": ["review", "release"]},
+            json={"is_favorite": True, "is_archived": True, "tags": ["review", "release"]},
         )
         assert organized.status_code == 200
+        assert organized.json()["is_archived"] is True
         media = client.post(
             f"/api/v1/projects/{project['id']}/media",
             files={"file": ("source.mp4", b"authorized source bytes", "video/mp4")},
@@ -173,7 +174,11 @@ def test_project_backup_round_trips_through_restore(tmp_path, monkeypatch):
         assert restored_project["id"] != project["id"]
         assert restored_project["name"] == "Round trip (restored)"
         assert restored_project["is_favorite"] is True
+        assert restored_project["is_archived"] is True
         assert restored_project["tags"] == ["review", "release"]
+        unarchived = client.patch(f"/api/v1/projects/{restored_project['id']}", json={"is_archived": False})
+        assert unarchived.status_code == 200
+        assert unarchived.json()["is_archived"] is False
         media_response = client.get(f"/api/v1/projects/{restored_project['id']}/media")
         assert len(media_response.json()) == 1
         restored_media = media_response.json()[0]
