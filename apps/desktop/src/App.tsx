@@ -14,6 +14,8 @@ type HardwareReport = {
   cuda_runtime_available: boolean | null;
 };
 
+type QueuedClipRange = { key: string; mediaId: string; start: number; end: number };
+
 type Project = {
   id: string;
   name: string;
@@ -149,6 +151,9 @@ export default function App() {
   const [clips, setClips] = useState<Clip[]>([]);
   const [clipRanges, setClipRanges] = useState<Record<string, { start: string; end: string }>>({});
   const [renderingId, setRenderingId] = useState<string | null>(null);
+  const [batchRanges, setBatchRanges] = useState<QueuedClipRange[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchProgress, setBatchProgress] = useState(0);
   const [transcripts, setTranscripts] = useState<Transcript[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [transcribingId, setTranscribingId] = useState<string | null>(null);
@@ -271,6 +276,7 @@ export default function App() {
     setClips([]);
     setTranscripts([]);
     setTasks([]);
+    setBatchRanges([]);
     setApiError("");
     try {
       await Promise.all([
@@ -345,8 +351,49 @@ export default function App() {
     }
   }
 
+  function addClipRangeToBatch(item: Media) {
+    const range = clipRanges[item.id] ?? { start: "0", end: String(Math.min(item.duration_seconds, 30)) };
+    const start = Number(range.start);
+    const end = Number(range.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end > item.duration_seconds) {
+      setApiError("Informe um intervalo válido dentro da duração do vídeo.");
+      return;
+    }
+    setBatchRanges((current) => [...current, { key: crypto.randomUUID(), mediaId: item.id, start, end }]);
+    setApiError("");
+  }
+
+  async function exportClipBatch() {
+    if (!activeProject || batchBusy || batchRanges.length === 0) return;
+    const projectId = activeProject.id;
+    const queue = [...batchRanges];
+    setBatchBusy(true);
+    setBatchProgress(0);
+    setApiError("");
+    let completed = 0;
+    try {
+      for (const queued of queue) {
+        const response = await fetch(`${API}/projects/${projectId}/media/${queued.mediaId}/clips`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ start_seconds: queued.start, end_seconds: queued.end }),
+        });
+        if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível renderizar um dos cortes."));
+        completed += 1;
+        setBatchProgress(completed);
+      }
+      setBatchRanges([]);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "Falha ao exportar o lote.";
+      setApiError(`Lote interrompido: ${completed} de ${queue.length} corte(s) concluído(s). ${detail}`);
+    } finally {
+      try { await refreshClips(projectId); } catch { /* A falha de atualização não apaga os cortes já exportados. */ }
+      setBatchBusy(false);
+    }
+  }
+
   async function renderClip(item: Media) {
-    if (!activeProject || renderingId) return;
+    if (!activeProject || renderingId || batchBusy) return;
     const range = clipRanges[item.id] ?? { start: "0", end: String(Math.min(item.duration_seconds, 30)) };
     const start = Number(range.start);
     const end = Number(range.end);
@@ -612,7 +659,21 @@ export default function App() {
               <p>Transcrição opcional: instale o extra faster-whisper e configure um modelo local; o app não baixa modelos nem envia mídia.</p>
             </form>
 
-            <div className="media-list" aria-live="polite">
+            {batchRanges.length > 0 && <section className="clip-results batch-panel" aria-labelledby="batch-title">
+            <div className="section-heading">
+              <div><h3 id="batch-title">Fila de exportação</h3><p className="muted">{batchBusy ? `Exportando ${batchProgress} de ${batchRanges.length}…` : `${batchRanges.length} intervalo(s) prontos para renderizar em sequência.`}</p></div>
+              <div className="batch-actions">
+                <button className="button primary" type="button" onClick={() => void exportClipBatch()} disabled={batchBusy}>{batchBusy ? "Lote em andamento…" : "Exportar lote"}</button>
+                <button className="button quiet" type="button" onClick={() => setBatchRanges([])} disabled={batchBusy}>Limpar fila</button>
+              </div>
+            </div>
+            <ol className="batch-list">{batchRanges.map((queued, index) => {
+              const source = media.find((entry) => entry.id === queued.mediaId);
+              return <li key={queued.key}><span>{index + 1}. {source?.original_name ?? "Mídia"} · {formatDuration(queued.start)}–{formatDuration(queued.end)}</span><button className="button quiet" type="button" onClick={() => setBatchRanges((current) => current.filter((entry) => entry.key !== queued.key))} disabled={batchBusy} aria-label={`Remover intervalo ${index + 1}`}>Remover</button></li>;
+            })}</ol>
+          </section>}
+
+          <div className="media-list" aria-live="polite">
               {media.length === 0 ? (
                 <div className="empty-state compact"><p>Nenhum vídeo importado neste projeto.</p></div>
               ) : (
@@ -792,9 +853,17 @@ export default function App() {
                               />
                             </label>
                             <button
+                              className="button quiet"
+                              type="button"
+                              disabled={renderingId !== null || batchBusy}
+                              onClick={() => addClipRangeToBatch(item)}
+                            >
+                              Adicionar intervalo ao lote
+                            </button>
+                            <button
                               className="button primary"
                               type="button"
-                              disabled={renderingId !== null}
+                              disabled={renderingId !== null || batchBusy}
                               onClick={() => void renderClip(item)}
                             >
                               {renderingId === item.id ? "Renderizando…" : "Gerar corte MP4"}

@@ -120,3 +120,11 @@ footer { margin-top: 52px; color: var(--color-text-subtle); font-size: 11px; tex
 .search-results strong { font-size: 12px; }
 .search-results p { margin: 4px 0 0; color: var(--color-text-muted); font-size: 12px; line-height: 1.5; }
 .search-results time { flex: 0 0 auto; color: var(--color-text-subtle); font-size: 11px; font-variant-numeric: tabular-nums; }
+
+.batch-panel { padding: 16px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); }
+.batch-panel .section-heading { align-items: flex-start; }
+.batch-panel .section-heading h3 { margin-bottom: 4px; }
+.batch-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.batch-list { display: grid; gap: 6px; margin: 12px 0 0; padding: 0; list-style: none; }
+.batch-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--color-surface-raised); color: var(--color-text-muted); font-size: 12px; }
+@media (max-width: 640px) { .batch-panel .section-heading { display: grid; } .batch-actions { width: 100%; } }
