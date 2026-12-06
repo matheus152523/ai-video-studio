@@ -49,6 +49,7 @@ class HealthRead(BaseModel):
 
 
 ClipAspectRatio = Literal["original", "9:16", "16:9", "1:1"]
+HighlightCategory = Literal["overall", "funny", "emotional", "surprising", "informative", "reaction", "discussion", "story", "gameplay"]
 
 
 class ClipCreate(BaseModel):
@@ -163,3 +164,23 @@ class ClipDraftRead(BaseModel):
     aspect_ratio: ClipAspectRatio
     saved: bool
     updated_at: str | None
+
+
+class LocalHighlight(BaseModel):
+    start_index: int
+    end_index: int
+    start_seconds: float
+    end_seconds: float
+    text: str
+    category: HighlightCategory
+    score: int = Field(ge=0, le=100)
+    rationale: str = Field(min_length=5, max_length=280)
+
+
+class LocalHighlightsRead(BaseModel):
+    transcription_id: str
+    model_name: str
+    transcript_fingerprint: str
+    generated_at: str
+    cached: bool = False
+    highlights: list[LocalHighlight]

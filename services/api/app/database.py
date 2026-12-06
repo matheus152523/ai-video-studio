@@ -133,13 +133,38 @@ def initialize_database() -> None:
             "CREATE INDEX IF NOT EXISTS idx_transcriptions_media ON transcriptions(media_id, created_at DESC)"
         )
         connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS local_highlight_cache (
+                transcription_id TEXT NOT NULL REFERENCES transcriptions(id) ON DELETE CASCADE,
+                transcript_fingerprint TEXT NOT NULL,
+                model_digest TEXT NOT NULL,
+                model_name TEXT NOT NULL,
+                engine_version TEXT NOT NULL,
+                results_json TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (transcription_id, transcript_fingerprint, model_digest, engine_version)
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS local_highlight_jobs (
+                task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+                transcription_id TEXT NOT NULL REFERENCES transcriptions(id) ON DELETE CASCADE,
+                transcript_fingerprint TEXT NOT NULL,
+                model_name TEXT NOT NULL,
+                model_digest TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id, created_at DESC)"
         )
         connection.execute(
             """
             UPDATE tasks
             SET status = 'failed',
-                message = 'Transcription stopped when the local service restarted.',
+                message = 'Local task stopped when the service restarted.',
                 error_message = 'The in-process task was interrupted by a service restart.',
                 updated_at = CURRENT_TIMESTAMP
             WHERE status IN ('queued', 'running')

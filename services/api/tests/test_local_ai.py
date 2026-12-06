@@ -1,0 +1,197 @@
+import json
+
+from fastapi.testclient import TestClient
+
+from app import database, local_ai
+from app.main import app
+
+
+def _test_transcript(client):
+    project = client.post("/api/v1/projects", json={"name": "Local AI test"}).json()
+    media = client.post(
+        f"/api/v1/projects/{project['id']}/media",
+        files={"file": ("source.mp4", b"local synthetic media", "video/mp4")},
+    )
+    assert media.status_code == 201
+    segments = [
+        {"start": 2.0, "end": 3.0, "text": "A character starts telling a story."},
+        {"start": 3.0, "end": 5.0, "text": "The unexpected ending changes the meaning."},
+        {"start": 5.0, "end": 6.0, "text": "Everyone laughs at the conclusion."},
+    ]
+    transcription_id = "local-ai-transcript"
+    with database.connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO transcriptions (
+                id, media_id, language, language_probability, model_name,
+                segments_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                transcription_id,
+                media.json()["id"],
+                "en",
+                0.99,
+                "faster-whisper-local",
+                json.dumps(segments),
+                "2026-01-01T00:00:00+00:00",
+            ),
+        )
+    return transcription_id
+
+
+def test_local_ollama_adapter_uses_loopback_and_validates_json(monkeypatch):
+    import http.client
+
+    monkeypatch.setenv("AI_VIDEO_STUDIO_OLLAMA_MODEL", "editor")
+    calls = []
+
+    class FakeResponse:
+        def __init__(self, status, payload):
+            self.status = status
+            self._payload = json.dumps(payload).encode()
+
+        def read(self, _limit):
+            return self._payload
+
+    class FakeConnection:
+        def __init__(self, host, port, timeout):
+            calls.append({"host": host, "port": port, "timeout": timeout})
+
+        def request(self, method, path, body=None, headers=None):
+            calls[-1].update({"method": method, "path": path, "body": body, "headers": headers})
+
+        def getresponse(self):
+            if calls[-1]["path"] == "/api/tags":
+                return FakeResponse(200, {"models": [{"name": "editor:latest", "digest": "digest-1"}]})
+            return FakeResponse(
+                200,
+                {
+                    "message": {
+                        "content": json.dumps(
+                            {
+                                "highlights": [
+                                    {
+                                        "start_index": 0,
+                                        "end_index": 2,
+                                        "category": "story",
+                                        "score": 82,
+                                        "rationale": "A complete story has an unexpected ending.",
+                                    }
+                                ]
+                            }
+                        )
+                    }
+                },
+            )
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(http.client, "HTTPConnection", FakeConnection)
+    model = local_ai.resolve_model()
+    suggestions = local_ai.suggest_highlights(
+        [
+            {"start": 0, "end": 1, "text": "Story begins."},
+            {"start": 1, "end": 2, "text": "A twist follows."},
+            {"start": 2, "end": 3, "text": "It ends clearly."},
+        ],
+        model,
+    )
+
+    assert model.name == "editor:latest"
+    assert len(suggestions) == 1
+    assert suggestions[0]["score"] == 82
+    assert suggestions[0]["start_seconds"] == 0
+    assert all(call["host"] == "127.0.0.1" and call["port"] == 11434 for call in calls)
+    assert [call["path"] for call in calls] == ["/api/tags", "/api/chat"]
+    assert json.loads(calls[1]["body"])["stream"] is False
+
+
+def test_local_highlights_run_as_task_cache_and_invalidate_after_transcript_edit(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 30.0,
+            "width": 1280,
+            "height": 720,
+            "video_codec": "h264",
+            "audio_codec": "aac",
+        },
+    )
+    monkeypatch.setattr(local_ai, "resolve_model", lambda: local_ai.LocalModel("editor:latest", "digest-1"))
+    generated = []
+
+    def fake_suggest(segments, model, on_progress=None):
+        generated.append([segment["text"] for segment in segments])
+        if on_progress:
+            on_progress(50)
+        return [
+            {
+                "start_index": 0,
+                "end_index": 2,
+                "start_seconds": float(segments[0]["start"]),
+                "end_seconds": float(segments[2]["end"]),
+                "text": " ".join(segment["text"] for segment in segments),
+                "category": "story",
+                "score": 82,
+                "rationale": "A complete story with a clear ending.",
+            }
+        ]
+
+    monkeypatch.setattr(local_ai, "suggest_highlights", fake_suggest)
+    with TestClient(app) as client:
+        transcription_id = _test_transcript(client)
+        started = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        assert started.status_code == 202, started.text
+        task = started.json()
+        state = client.get(f"/api/v1/tasks/{task['id']}")
+        assert state.status_code == 200
+        assert state.json()["status"] == "completed"
+
+        results = client.get(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        assert results.status_code == 200
+        assert results.json()["cached"] is True
+        assert results.json()["highlights"][0]["category"] == "story"
+        assert len(generated) == 1
+
+        cached_task = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        assert cached_task.status_code == 202
+        assert cached_task.json()["status"] == "completed"
+        assert len(generated) == 1
+
+        edited = client.patch(
+            f"/api/v1/transcriptions/{transcription_id}/segments/1",
+            json={"text": "The ending changes after the reveal."},
+        )
+        assert edited.status_code == 200
+        assert client.get(f"/api/v1/transcriptions/{transcription_id}/highlights").status_code == 404
+
+        rerun = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        assert rerun.status_code == 202
+        assert rerun.json()["status"] == "completed"
+        assert len(generated) == 2
+
+
+def test_local_highlight_analysis_requires_a_configured_model(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 10.0,
+            "width": 320,
+            "height": 180,
+            "video_codec": "h264",
+            "audio_codec": None,
+        },
+    )
+    monkeypatch.setattr(
+        local_ai,
+        "resolve_model",
+        lambda: (_ for _ in ()).throw(local_ai.LocalAIUnavailable("Configure um modelo local.")),
+    )
+    with TestClient(app) as client:
+        transcription_id = _test_transcript(client)
+        response = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        assert response.status_code == 503

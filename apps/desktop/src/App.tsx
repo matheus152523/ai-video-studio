@@ -74,6 +74,25 @@ type Transcript = {
   created_at: string;
 };
 
+type LocalHighlight = {
+  start_index: number;
+  end_index: number;
+  start_seconds: number;
+  end_seconds: number;
+  text: string;
+  category: "overall" | "funny" | "emotional" | "surprising" | "informative" | "reaction" | "discussion" | "story" | "gameplay";
+  score: number;
+  rationale: string;
+};
+type LocalHighlights = {
+  transcription_id: string;
+  model_name: string;
+  transcript_fingerprint: string;
+  generated_at: string;
+  cached: boolean;
+  highlights: LocalHighlight[];
+};
+
 const API = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8765/api/v1";
 
 async function errorMessage(response: Response, fallback: string) {
@@ -170,6 +189,11 @@ export default function App() {
   const [transcriptionProgress, setTranscriptionProgress] = useState(0);
   const [transcriptionMessage, setTranscriptionMessage] = useState("");
   const [transcriptDrafts, setTranscriptDrafts] = useState<Record<string, string>>({});
+  const [localHighlights, setLocalHighlights] = useState<Record<string, LocalHighlights>>({});
+  const [highlightAnalysisTaskId, setHighlightAnalysisTaskId] = useState<string | null>(null);
+  const [highlightAnalysisTranscriptId, setHighlightAnalysisTranscriptId] = useState<string | null>(null);
+  const [highlightAnalysisMessage, setHighlightAnalysisMessage] = useState("");
+  const [highlightAnalysisErrors, setHighlightAnalysisErrors] = useState<Record<string, string>>({});
 
   const refresh = useCallback(async () => {
     setConnection("checking");
@@ -486,6 +510,62 @@ export default function App() {
     }
   }
 
+  async function analyzeTranscriptHighlights(transcriptionId: string) {
+    if (highlightAnalysisTaskId) return;
+    setHighlightAnalysisTranscriptId(transcriptionId);
+    setHighlightAnalysisErrors((current) => ({ ...current, [transcriptionId]: "" }));
+    setHighlightAnalysisMessage("Conectando ao modelo local…");
+    try {
+      const started = await fetch(API + "/transcriptions/" + transcriptionId + "/highlights", { method: "POST" });
+      if (!started.ok) throw new Error(await errorMessage(started, "Não foi possível iniciar a análise local."));
+      const task: Task = await started.json();
+      setHighlightAnalysisTaskId(task.id);
+      let state = task;
+      while (state.status !== "completed" && state.status !== "cancelled" && state.status !== "failed") {
+        setHighlightAnalysisMessage(state.message + " · " + Math.round(state.progress) + "%");
+        await new Promise((resolve) => window.setTimeout(resolve, 1000));
+        const response = await fetch(API + "/tasks/" + task.id);
+        if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível consultar a análise local."));
+        state = await response.json() as Task;
+        if (activeProject) await refreshTasks(activeProject.id);
+      }
+      if (state.status === "failed") throw new Error(state.error_message ?? "A análise local falhou.");
+      if (state.status === "cancelled") {
+        setHighlightAnalysisMessage("Análise cancelada.");
+        return;
+      }
+      const resultResponse = await fetch(API + "/transcriptions/" + transcriptionId + "/highlights");
+      if (!resultResponse.ok) throw new Error(await errorMessage(resultResponse, "Não foi possível carregar as sugestões locais."));
+      const result: LocalHighlights = await resultResponse.json();
+      setLocalHighlights((current) => ({ ...current, [transcriptionId]: result }));
+      if (activeProject) await refreshTasks(activeProject.id);
+    } catch (error) {
+      setHighlightAnalysisErrors((current) => ({
+        ...current,
+        [transcriptionId]: error instanceof Error ? error.message : "Falha na análise com modelo local.",
+      }));
+    } finally {
+      setHighlightAnalysisTaskId(null);
+      setHighlightAnalysisTranscriptId(null);
+    }
+  }
+
+  async function cancelHighlightAnalysis() {
+    if (!highlightAnalysisTaskId) return;
+    try {
+      const response = await fetch(API + "/tasks/" + highlightAnalysisTaskId + "/cancel", { method: "POST" });
+      if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível cancelar a análise."));
+      setHighlightAnalysisMessage("Cancelamento solicitado; a tarefa para entre trechos.");
+    } catch (error) {
+      if (highlightAnalysisTranscriptId) {
+        setHighlightAnalysisErrors((current) => ({
+          ...current,
+          [highlightAnalysisTranscriptId]: error instanceof Error ? error.message : "Não foi possível cancelar a análise.",
+        }));
+      }
+    }
+  }
+
   async function saveTranscriptSegment(transcriptId: string, segmentIndex: number) {
     const key = `${transcriptId}:${segmentIndex}`;
     const text = transcriptDrafts[key];
@@ -498,6 +578,8 @@ export default function App() {
       });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível salvar o texto."));
       await refreshTranscriptions(activeProject.id);
+      setLocalHighlights((current) => { const next = { ...current }; delete next[transcriptId]; return next; });
+      setHighlightAnalysisErrors((current) => { const next = { ...current }; delete next[transcriptId]; return next; });
       setTranscriptDrafts((current) => {
         const next = { ...current };
         delete next[key];
@@ -782,6 +864,57 @@ export default function App() {
                                       <a className="button quiet" href={`${API}/transcriptions/${transcript.id}/subtitles?format=srt`}>Baixar SRT</a>
                                       <a className="button quiet" href={`${API}/transcriptions/${transcript.id}/subtitles?format=vtt`}>Baixar VTT</a>
                                     </div>
+                                    <section className="local-ai-panel" aria-label="Análise contextual com modelo local">
+                                      <h3>Análise contextual local</h3>
+                                      <p>Opcional: usa um modelo já instalado no Ollama local. As sugestões são estimativas editoriais; confira o vídeo e o contexto antes de cortar.</p>
+                                      <div className="transcription-action">
+                                        <button
+                                          className="button quiet"
+                                          type="button"
+                                          disabled={highlightAnalysisTaskId !== null}
+                                          onClick={() => void analyzeTranscriptHighlights(transcript.id)}
+                                        >
+                                          {highlightAnalysisTranscriptId === transcript.id
+                                            ? highlightAnalysisMessage || "Analisando…"
+                                            : "Analisar com modelo local"}
+                                        </button>
+                                        {highlightAnalysisTranscriptId === transcript.id && highlightAnalysisTaskId && (
+                                          <button className="button quiet" type="button" onClick={() => void cancelHighlightAnalysis()}>
+                                            Cancelar análise
+                                          </button>
+                                        )}
+                                      </div>
+                                      {highlightAnalysisTranscriptId === transcript.id && <p role="status">{highlightAnalysisMessage}</p>}
+                                      {highlightAnalysisErrors[transcript.id] && <p role="alert">{highlightAnalysisErrors[transcript.id]}</p>}
+                                      {localHighlights[transcript.id] && (
+                                        <div>
+                                          <p>Modelo local: {localHighlights[transcript.id].model_name}{localHighlights[transcript.id].cached ? " · resultado em cache" : ""}. A pontuação não prevê visualizações.</p>
+                                          {localHighlights[transcript.id].highlights.length === 0 ? (
+                                            <p>O modelo não encontrou sugestões neste material.</p>
+                                          ) : (
+                                            <ol className="transcript-segments">
+                                              {localHighlights[transcript.id].highlights.map((suggestion, index) => (
+                                                <li key={suggestion.start_index + ":" + suggestion.end_index + ":" + index}>
+                                                  <time>{formatDuration(suggestion.start_seconds)}</time>
+                                                  <div className="transcript-segment-content">
+                                                    <p>{suggestion.text}</p>
+                                                    <p>{suggestion.category} · estimativa editorial {suggestion.score}/100</p>
+                                                    <p>{suggestion.rationale}</p>
+                                                    <button
+                                                      className="button quiet"
+                                                      type="button"
+                                                      onClick={() => selectClipRange(item.id, suggestion.start_seconds, suggestion.end_seconds)}
+                                                    >
+                                                      Conferir trecho no editor
+                                                    </button>
+                                                  </div>
+                                                </li>
+                                              ))}
+                                            </ol>
+                                          )}
+                                        </div>
+                                      )}
+                                    </section>
                                     {(() => {
                                       const suggestions = suggestHighlights(transcript.segments);
                                       return (
@@ -967,7 +1100,7 @@ export default function App() {
                     return (
                       <li key={task.id}>
                         <span>
-                          {task.kind === "transcription" ? "Transcrição" : task.kind}
+                          {task.kind === "transcription" ? "Transcrição" : task.kind === "highlight_analysis" ? "Análise contextual" : task.kind}
                           {" · "}{statusLabel[task.status] ?? task.status}
                           {task.status === "running" ? " · " + Math.round(task.progress) + "%" : ""}
                           {" · "}{task.message}

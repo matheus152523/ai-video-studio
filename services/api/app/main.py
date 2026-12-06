@@ -18,6 +18,8 @@ from starlette.responses import JSONResponse
 
 from .database import connect, data_directory, initialize_database
 from .hardware import collect_hardware
+from . import local_ai
+from .ai_tasks import run_local_highlight_task
 from .media import MAX_UPLOAD_BYTES, render_clip, save_upload
 from .transcription import run_transcription_task, setup_error as transcription_setup_error
 from .schemas import (
@@ -27,6 +29,7 @@ from .schemas import (
     ClipRead,
     HealthRead,
     HardwareRead,
+    LocalHighlightsRead,
     MediaRead,
     ProjectCreate,
     ProjectRead,
@@ -551,6 +554,143 @@ def get_transcription(transcription_id: str) -> TranscriptRead:
 
 
 
+@app.get(
+    "/api/v1/transcriptions/{transcription_id}/highlights",
+    response_model=LocalHighlightsRead,
+)
+def get_local_highlights(transcription_id: str) -> LocalHighlightsRead:
+    import hashlib
+
+    with connect() as connection:
+        transcript = connection.execute(
+            "SELECT segments_json FROM transcriptions WHERE id=?",
+            (transcription_id,),
+        ).fetchone()
+        if not transcript:
+            raise HTTPException(status_code=404, detail="Transcription not found")
+        fingerprint = hashlib.sha256(transcript["segments_json"].encode("utf-8")).hexdigest()
+        row = connection.execute(
+            """
+            SELECT model_name, results_json, created_at
+            FROM local_highlight_cache
+            WHERE transcription_id=? AND transcript_fingerprint=?
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (transcription_id, fingerprint),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="No local contextual analysis is saved for this transcript.")
+    return LocalHighlightsRead(
+        transcription_id=transcription_id,
+        model_name=row["model_name"],
+        transcript_fingerprint=fingerprint,
+        generated_at=row["created_at"],
+        cached=True,
+        highlights=json.loads(row["results_json"]),
+    )
+
+
+@app.post(
+    "/api/v1/transcriptions/{transcription_id}/highlights",
+    response_model=TaskRead,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def start_local_highlight_analysis(
+    transcription_id: str,
+    background_tasks: BackgroundTasks,
+) -> TaskRead:
+    import hashlib
+
+    try:
+        model = local_ai.resolve_model()
+    except local_ai.LocalAIError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+    task_id = str(uuid4())
+    created_at = now_iso()
+    with connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        transcript = connection.execute(
+            """
+            SELECT t.id, t.media_id, t.segments_json, m.project_id
+            FROM transcriptions AS t
+            JOIN media AS m ON m.id=t.media_id
+            WHERE t.id=?
+            """,
+            (transcription_id,),
+        ).fetchone()
+        if not transcript:
+            raise HTTPException(status_code=404, detail="Transcription not found")
+        segments = json.loads(transcript["segments_json"])
+        if not segments:
+            raise HTTPException(status_code=422, detail="The transcript has no segments to analyze.")
+        if len(segments) > local_ai.MAX_SEGMENTS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"The local analysis limit is {local_ai.MAX_SEGMENTS} transcript segments.",
+            )
+        fingerprint = hashlib.sha256(transcript["segments_json"].encode("utf-8")).hexdigest()
+        cached = connection.execute(
+            """
+            SELECT 1 FROM local_highlight_cache
+            WHERE transcription_id=? AND transcript_fingerprint=?
+                AND model_digest=? AND engine_version=?
+            """,
+            (transcription_id, fingerprint, model.digest, local_ai.ENGINE_VERSION),
+        ).fetchone()
+        active = connection.execute(
+            """
+            SELECT t.id, t.kind, t.project_id, t.media_id, t.status, t.progress,
+                   t.message, t.error_message, t.result_id, t.created_at, t.updated_at
+            FROM tasks AS t
+            JOIN local_highlight_jobs AS j ON j.task_id=t.id
+            WHERE j.transcription_id=? AND t.status IN ('queued','running','cancel_requested')
+            ORDER BY t.created_at DESC LIMIT 1
+            """,
+            (transcription_id,),
+        ).fetchone()
+        if active:
+            return TaskRead(**dict(active))
+        connection.execute(
+            """
+            INSERT INTO tasks (
+                id, kind, project_id, media_id, status, progress, message,
+                error_message, result_id, created_at, updated_at
+            ) VALUES (?, 'highlight_analysis', ?, ?, ?, ?, ?, NULL, ?, ?, ?)
+            """,
+            (
+                task_id,
+                transcript["project_id"],
+                transcript["media_id"],
+                "completed" if cached else "queued",
+                100 if cached else 0,
+                "Análise contextual local já está em cache." if cached else "Aguardando o modelo local.",
+                transcription_id if cached else None,
+                created_at,
+                created_at,
+            ),
+        )
+        connection.execute(
+            """
+            INSERT INTO local_highlight_jobs (
+                task_id, transcription_id, transcript_fingerprint, model_name, model_digest
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (task_id, transcription_id, fingerprint, model.name, model.digest),
+        )
+        task = connection.execute(
+            """
+            SELECT id, kind, project_id, media_id, status, progress, message,
+                   error_message, result_id, created_at, updated_at
+            FROM tasks WHERE id=?
+            """,
+            (task_id,),
+        ).fetchone()
+    if not cached:
+        background_tasks.add_task(run_local_highlight_task, task_id)
+    return TaskRead(**dict(task))
+
+
 def subtitle_timestamp(seconds: float, separator: str) -> str:
     milliseconds = max(0, round(seconds * 1000))
     hours, remainder = divmod(milliseconds, 3_600_000)
@@ -589,6 +729,10 @@ def edit_transcript_segment(
         connection.execute(
             "UPDATE transcriptions SET segments_json = ? WHERE id = ?",
             (encoded, transcription_id),
+        )
+        connection.execute(
+            "DELETE FROM local_highlight_cache WHERE transcription_id = ?",
+            (transcription_id,),
         )
         updated = connection.execute(
             """

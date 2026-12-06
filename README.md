@@ -10,7 +10,7 @@ Plataforma open source e local-first para transformar vídeos autorizados em cor
 - Fase 4 — mídia: importação local, pré-visualização, corte manual e exportação MP4.
 - Fase 5 — transcrição: faster-whisper local opcional, timestamps de segmentos e palavras, cancelamento cooperativo.
 - Fase 6 — revisão: edição do texto por segmento, rascunhos de intervalo salvos localmente, preenchimento do corte a partir de timestamps e exportação de legendas SRT/VTT.
-- Análise local experimental: destaca até cinco segmentos por sinais textuais explicáveis. Não é classificação de viralidade nem modelo de IA; a pessoa revisa cada sugestão.
+- Análise de trechos: triagem experimental por regras de texto e ranking contextual opcional com Ollama local instalado. A análise contextual é uma tarefa cancelável, validada e armazenada em cache local. Pontuações são estimativas editoriais, não classificação de viralidade; confira sugestões antes de cortar.
 
 ## Executar
 
