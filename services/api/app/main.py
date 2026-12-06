@@ -43,7 +43,7 @@ from .schemas import (
     MediaRead,
     ProjectCreate,
     ProjectRead,
-    ProjectRename,
+    ProjectUpdate,
     TaskRead,
     TranscriptRead,
     TranscriptSegmentEdit,
@@ -193,9 +193,16 @@ def health() -> HealthRead:
 def list_projects() -> list[ProjectRead]:
     with connect() as connection:
         rows = connection.execute(
-            "SELECT id, name, created_at, updated_at FROM projects ORDER BY updated_at DESC"
+            "SELECT id, name, created_at, updated_at, is_favorite, tags_json FROM projects ORDER BY is_favorite DESC, updated_at DESC"
         ).fetchall()
-    return [ProjectRead(**dict(row)) for row in rows]
+    return [
+        ProjectRead(**{
+            **dict(row),
+            "is_favorite": bool(row["is_favorite"]),
+            "tags": json.loads(row["tags_json"]),
+        })
+        for row in rows
+    ]
 
 
 @app.post(
@@ -220,21 +227,36 @@ def create_project(payload: ProjectCreate) -> ProjectRead:
 
 
 @app.patch("/api/v1/projects/{project_id}", response_model=ProjectRead)
-def rename_project(project_id: str, payload: ProjectRename) -> ProjectRead:
+def rename_project(project_id: str, payload: ProjectUpdate) -> ProjectRead:
+    if payload.name is None and payload.is_favorite is None and payload.tags is None:
+        raise HTTPException(status_code=422, detail="Provide a project name, favorite state, or tags to update.")
     updated = now_iso()
     with connect() as connection:
-        cursor = connection.execute(
-            "UPDATE projects SET name = ?, updated_at = ? WHERE id = ?",
-            (payload.name, updated, project_id),
-        )
-        if cursor.rowcount == 0:
-            raise HTTPException(status_code=404, detail="Project not found")
         row = connection.execute(
-            "SELECT id, name, created_at, updated_at FROM projects WHERE id = ?",
+            "SELECT id, name, created_at, is_favorite, tags_json FROM projects WHERE id = ?",
             (project_id,),
         ).fetchone()
-    return ProjectRead(**dict(row))
-
+        if not row:
+            raise HTTPException(status_code=404, detail="Project not found")
+        name = payload.name if payload.name is not None else row["name"]
+        is_favorite = payload.is_favorite if payload.is_favorite is not None else bool(row["is_favorite"])
+        tags = payload.tags if payload.tags is not None else json.loads(row["tags_json"])
+        connection.execute(
+            "UPDATE projects SET name = ?, is_favorite = ?, tags_json = ?, updated_at = ? WHERE id = ?",
+            (name, int(is_favorite), json.dumps(tags, ensure_ascii=False), updated, project_id),
+        )
+        result = connection.execute(
+            "SELECT id, name, created_at, updated_at, is_favorite, tags_json FROM projects WHERE id = ?",
+            (project_id,),
+        ).fetchone()
+    return ProjectRead(
+        id=result["id"],
+        name=result["name"],
+        created_at=result["created_at"],
+        updated_at=result["updated_at"],
+        is_favorite=bool(result["is_favorite"]),
+        tags=json.loads(result["tags_json"]),
+    )
 
 @app.get("/api/v1/projects/{project_id}/media", response_model=list[MediaRead])
 def list_project_media(project_id: str) -> list[MediaRead]:
