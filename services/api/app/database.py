@@ -81,3 +81,49 @@ def initialize_database() -> None:
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_clips_project ON clips(project_id, created_at DESC)"
         )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS tasks (
+                id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+                status TEXT NOT NULL,
+                progress REAL NOT NULL DEFAULT 0 CHECK(progress >= 0 AND progress <= 100),
+                message TEXT NOT NULL,
+                error_message TEXT,
+                result_id TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS transcriptions (
+                id TEXT PRIMARY KEY,
+                media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+                language TEXT,
+                language_probability REAL,
+                model_name TEXT NOT NULL,
+                segments_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_transcriptions_media ON transcriptions(media_id, created_at DESC)"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id, created_at DESC)"
+        )
+        connection.execute(
+            """
+            UPDATE tasks
+            SET status = 'failed',
+                message = 'Transcription stopped when the local service restarted.',
+                error_message = 'The in-process task was interrupted by a service restart.',
+                updated_at = CURRENT_TIMESTAMP
+            WHERE status IN ('queued', 'running')
+            """
+        )
