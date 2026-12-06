@@ -173,6 +173,41 @@ def _subtitles_filter(subtitle_file: Path) -> str:
     return f"subtitles=filename='{escaped}'"
 
 
+def _audio_track_filter(
+    total_duration: float,
+    timeline_start_seconds: float,
+    requested_duration_seconds: float | None,
+    fade_in_seconds: float,
+    fade_out_seconds: float,
+    gain: float,
+) -> str:
+    import math
+
+    values = (total_duration, timeline_start_seconds, fade_in_seconds, fade_out_seconds, gain)
+    if not all(math.isfinite(value) for value in values):
+        raise HTTPException(status_code=422, detail="Audio track timing and gain values must be finite.")
+    if total_duration <= 0 or timeline_start_seconds < 0 or timeline_start_seconds >= total_duration:
+        raise HTTPException(status_code=422, detail="Audio track timeline start must be inside the exported video.")
+    remaining = total_duration - timeline_start_seconds
+    if requested_duration_seconds is None:
+        track_duration = remaining
+    else:
+        if not math.isfinite(requested_duration_seconds) or requested_duration_seconds <= 0:
+            raise HTTPException(status_code=422, detail="Audio track duration must be finite and greater than zero.")
+        track_duration = min(requested_duration_seconds, remaining)
+    if fade_in_seconds < 0 or fade_out_seconds < 0 or fade_in_seconds + fade_out_seconds > track_duration:
+        raise HTTPException(status_code=422, detail="Audio fades cannot exceed the selected track duration.")
+
+    filters = [f"[1:a:0]atrim=duration={track_duration:.6f},asetpts=PTS-STARTPTS,volume={gain:.4f}"]
+    if fade_in_seconds > 0:
+        filters.append(f"afade=t=in:st=0:d={fade_in_seconds:.6f}")
+    if fade_out_seconds > 0:
+        filters.append(f"afade=t=out:st={track_duration - fade_out_seconds:.6f}:d={fade_out_seconds:.6f}")
+    delay_ms = round(timeline_start_seconds * 1000)
+    filters.append(f"adelay={delay_ms}:all=1")
+    filters.append(f"apad=whole_dur={total_duration:.6f}[atrack]")
+    return ",".join(filters)
+
 def render_clip(
     source: Path,
     destination: Path,
@@ -188,6 +223,10 @@ def render_clip(
     audio_gain: float = 0.5,
     source_audio_gain: float = 1.0,
     source_has_audio: bool = True,
+    audio_timeline_start_seconds: float = 0.0,
+    audio_duration_seconds: float | None = None,
+    audio_fade_in_seconds: float = 0.0,
+    audio_fade_out_seconds: float = 0.0,
 ) -> int:
     import math
 
@@ -249,7 +288,7 @@ def render_clip(
             command.extend(["-ss", f"{audio_start_seconds:.6f}", "-f", audio_input_format, "-protocol_whitelist", "file,pipe,crypto,data", "-i", str(audio_source)])
             fallback_filter = video_filter if video_filter else "null"
             filters = [f"[0:v:0]{fallback_filter}[vout]"]
-            filters.append(f"[1:a:0]atrim=duration={duration:.6f},asetpts=PTS-STARTPTS,volume={audio_gain:.4f},apad=whole_dur={duration:.6f}[atrack]")
+            filters.append(_audio_track_filter(duration, audio_timeline_start_seconds, audio_duration_seconds, audio_fade_in_seconds, audio_fade_out_seconds, audio_gain))
             if source_has_audio:
                 filters.append(f"[0:a:0]atrim=duration={duration:.6f},asetpts=PTS-STARTPTS,volume={source_audio_gain:.4f},apad=whole_dur={duration:.6f}[abase]")
                 filters.append("[abase][atrack]amix=inputs=2:duration=shortest:dropout_transition=0:normalize=0,alimiter=limit=0.98[aout]")
@@ -303,6 +342,10 @@ def render_clip_sequence(
     audio_start_seconds: float = 0.0,
     audio_gain: float = 0.5,
     source_audio_gain: float = 1.0,
+    audio_timeline_start_seconds: float = 0.0,
+    audio_duration_seconds: float | None = None,
+    audio_fade_in_seconds: float = 0.0,
+    audio_fade_out_seconds: float = 0.0,
 ) -> int:
     import math
 
@@ -377,7 +420,7 @@ def render_clip_sequence(
         final_video_filter = f"{final_video_filter},{_subtitles_filter(subtitle_file)}"
     filters.append(f"[vcat]{final_video_filter}[vout]")
     if audio_source:
-        filters.append(f"[1:a:0]atrim=duration={total_duration:.6f},asetpts=PTS-STARTPTS,volume={audio_gain:.4f},apad=whole_dur={total_duration:.6f}[atrack]")
+        filters.append(_audio_track_filter(total_duration, audio_timeline_start_seconds, audio_duration_seconds, audio_fade_in_seconds, audio_fade_out_seconds, audio_gain))
         if has_audio:
             filters.append(f"[acat]volume={source_audio_gain:.4f},apad=whole_dur={total_duration:.6f}[abase]")
             filters.append("[abase][atrack]amix=inputs=2:duration=shortest:dropout_transition=0:normalize=0,alimiter=limit=0.98[aout]")
