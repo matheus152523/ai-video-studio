@@ -1,3 +1,5 @@
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 from types import SimpleNamespace
@@ -111,10 +113,15 @@ def test_semantic_search_uses_local_embeddings_and_reuses_cache(tmp_path, monkey
         started = client.post("/api/v1/search/semantic", json={"query": "pasta", "limit": 2})
         assert started.status_code == 202
         job_id = started.json()["id"]
-        job = client.get(f"/api/v1/search/semantic/{job_id}")
-        assert job.status_code == 200
-        results = job.json()["results"]
-        assert job.json()["status"] == "completed"
+        for _ in range(100):
+            job = client.get(f"/api/v1/search/semantic/{job_id}")
+            assert job.status_code == 200
+            job_payload = job.json()
+            if job_payload["status"] in {"completed", "failed", "cancelled"}:
+                break
+            time.sleep(0.02)
+        results = job_payload["results"]
+        assert job_payload["status"] == "completed", job_payload
         assert results[0]["text"] == "Ele prepara macarrão em casa."
         assert results[0]["similarity"] > results[1]["similarity"]
         assert len(calls) == 2  # query and the initial transcript batch
