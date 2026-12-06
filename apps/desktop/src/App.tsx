@@ -160,7 +160,10 @@ export default function App() {
   const [restoreMessage, setRestoreMessage] = useState("");
   const [hardware, setHardware] = useState<HardwareReport | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<{ transcription_id: string; media_id: string; media_name: string; project_id: string; project_name: string; language: string | null; start_seconds: number; end_seconds: number; text: string }[]>([]);
+  const [searchMode, setSearchMode] = useState<"literal" | "semantic">("literal");
+  const [semanticJobId, setSemanticJobId] = useState<string | null>(null);
+  const [searchProgress, setSearchProgress] = useState(0);
+  const [searchResults, setSearchResults] = useState<{ transcription_id: string; media_id: string; media_name: string; project_id: string; project_name: string; language: string | null; start_seconds: number; end_seconds: number; text: string; similarity?: number }[]>([]);
   const [pendingSearchJump, setPendingSearchJump] = useState<{ mediaId: string; start: number; end: number } | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchCompleted, setSearchCompleted] = useState(false);
@@ -232,14 +235,53 @@ export default function App() {
     setSearchLoading(true);
     setSearchError("");
     try {
-      const response = await fetch(`${API}/search?q=${encodeURIComponent(searchQuery.trim())}&limit=100`);
-      if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível pesquisar as transcrições."));
-      setSearchResults(await response.json());
+      if (searchMode === "literal") {
+        const response = await fetch(`${API}/search?q=${encodeURIComponent(searchQuery.trim())}&limit=100`);
+        if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível pesquisar as transcrições."));
+        setSearchResults(await response.json());
+      } else {
+        const started = await fetch(`${API}/search/semantic`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query: searchQuery.trim(), limit: 100 }),
+        });
+        if (!started.ok) throw new Error(await errorMessage(started, "Não foi possível iniciar a busca semântica local."));
+        let job = await started.json();
+        setSemanticJobId(job.id);
+        for (let attempt = 0; attempt < 3600; attempt += 1) {
+          setSearchProgress(job.progress ?? 0);
+          if (job.status === "completed") {
+            setSearchResults(job.results ?? []);
+            break;
+          }
+          if (job.status === "failed") throw new Error(job.error_message || "A busca semântica local falhou.");
+          if (job.status === "cancelled") {
+            setSearchResults([]);
+            break;
+          }
+          await new Promise((resolve) => window.setTimeout(resolve, 700));
+          const status = await fetch(`${API}/search/semantic/${job.id}`);
+          if (!status.ok) throw new Error(await errorMessage(status, "Não foi possível acompanhar a busca semântica."));
+          job = await status.json();
+          if (attempt === 3599) throw new Error("A busca semântica excedeu o tempo de espera. O cache local pode continuar sendo reutilizado.");
+        }
+      }
       setSearchCompleted(true);
     } catch (error) {
       setSearchError(error instanceof Error ? error.message : "Falha na busca local.");
     } finally {
       setSearchLoading(false);
+      setSemanticJobId(null);
+    }
+  }
+
+  async function cancelSemanticSearch() {
+    if (!semanticJobId) return;
+    try {
+      const response = await fetch(`${API}/search/semantic/${semanticJobId}/cancel`, { method: "POST" });
+      if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível cancelar a busca local."));
+    } catch (error) {
+      setSearchError(error instanceof Error ? error.message : "Falha ao cancelar a busca.");
     }
   }
 
@@ -812,16 +854,28 @@ export default function App() {
             </div>
           </div>
           <form className="search-form" onSubmit={searchTranscripts}>
-            <label htmlFor="transcript-search">Frase ou palavra (mínimo 2 caracteres)</label>
+            <label htmlFor="search-mode">Modo de busca</label>
+            <select id="search-mode" value={searchMode} disabled={searchLoading} onChange={(event) => {
+              setSearchMode(event.target.value as "literal" | "semantic");
+              setSearchResults([]);
+              setSearchCompleted(false);
+              setSearchError("");
+            }}>
+              <option value="literal">Literal (rápida, sem modelo)</option>
+              <option value="semantic">Semântica (Ollama local)</option>
+            </select>
+            <label htmlFor="transcript-search">Frase ou assunto (mínimo 2 caracteres)</label>
             <div className="form-row">
-              <input id="transcript-search" value={searchQuery} onChange={(event) => { setSearchQuery(event.target.value); setSearchResults([]); setSearchCompleted(false); setSearchError(""); }} maxLength={120} placeholder="Ex.: momento importante" />
-              <button className="button primary" type="submit" disabled={searchLoading || searchQuery.trim().length < 2}>{searchLoading ? "Pesquisando…" : "Pesquisar"}</button>
+              <input id="transcript-search" value={searchQuery} disabled={searchLoading} onChange={(event) => { setSearchQuery(event.target.value); setSearchResults([]); setSearchCompleted(false); setSearchError(""); }} maxLength={120} placeholder="Ex.: conversa sobre viagem" />
+              <button className="button primary" type="submit" disabled={searchLoading || searchQuery.trim().length < 2}>{searchLoading ? (searchMode === "semantic" ? "Indexando e pesquisando…" : "Pesquisando…") : "Pesquisar"}</button>
+              {semanticJobId && <button className="button quiet" type="button" onClick={() => void cancelSemanticSearch()}>Cancelar</button>}
             </div>
           </form>
           {searchError && <p className="diagnostics-error" role="alert">{searchError}</p>}
-          {searchCompleted && !searchLoading && !searchError && <p className="muted search-summary">{searchResults.length ? `${searchResults.length} resultado(s), no máximo 100.` : "Nenhuma correspondência literal nas transcrições já salvas."}</p>}
-          {searchCompleted && searchResults.length > 0 && <ul className="search-results">{searchResults.map((result, index) => <li key={`${result.transcription_id}-${index}`}><div><strong>{result.project_name} · {result.media_name}</strong><p>{result.text}</p><button className="button quiet" type="button" onClick={() => openSearchResult(result)}>Abrir trecho no editor</button></div><time>{formatDuration(result.start_seconds)}–{formatDuration(result.end_seconds)}</time></li>)}</ul>}
-          <p className="muted">Busca literal e semântica ainda não incluída. Usa somente texto local existente; não reanalisa nem envia os vídeos.</p>
+          {searchLoading && searchMode === "semantic" && <p className="muted search-summary" role="status">Busca semântica local · {Math.round(searchProgress)}%</p>}
+          {searchCompleted && !searchLoading && !searchError && <p className="muted search-summary">{searchResults.length ? (searchMode === "semantic" ? `${searchResults.length} resultado(s), ordenados por similaridade.` : `${searchResults.length} correspondência(s) literal(is).`) : (searchMode === "semantic" ? "Nenhuma transcrição disponível para pesquisar." : "Nenhuma correspondência literal nas transcrições já salvas.")}</p>}
+          {searchCompleted && searchResults.length > 0 && <ul className="search-results">{searchResults.map((result, index) => <li key={`${result.transcription_id}-${index}`}><div><strong>{result.project_name} · {result.media_name}</strong><p>{result.text}</p>{searchMode === "semantic" && result.similarity !== undefined && <p>Similaridade local: {Math.round(result.similarity * 100)}%</p>}<button className="button quiet" type="button" onClick={() => openSearchResult(result)}>Abrir trecho no editor</button></div><time>{formatDuration(result.start_seconds)}–{formatDuration(result.end_seconds)}</time></li>)}</ul>}
+          <p className="muted">{searchMode === "semantic" ? "Busca semântica opcional: o Ollama local cria embeddings do texto já transcrito, guarda-os no SQLite local por conteúdo e digest do modelo e reutiliza o cache. Não envia vídeos ou transcrições para serviços externos." : "Busca literal local sobre transcrições já salvas. Não envia vídeos ou texto para serviços externos."}</p>
         </section>
 
         <section className="diagnostics-panel" id="diagnostics" aria-labelledby="diagnostics-title">

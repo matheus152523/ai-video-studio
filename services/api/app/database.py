@@ -137,6 +137,35 @@ def initialize_database() -> None:
         )
         connection.execute(
             """
+            CREATE TABLE IF NOT EXISTS semantic_embeddings (
+                transcription_id TEXT NOT NULL REFERENCES transcriptions(id) ON DELETE CASCADE,
+                segment_index INTEGER NOT NULL CHECK(segment_index >= 0),
+                content_fingerprint TEXT NOT NULL,
+                model_digest TEXT NOT NULL,
+                engine_version TEXT NOT NULL,
+                vector_json TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (transcription_id, segment_index, content_fingerprint, model_digest, engine_version)
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS semantic_search_jobs (
+                id TEXT PRIMARY KEY,
+                query TEXT NOT NULL,
+                limit_count INTEGER NOT NULL DEFAULT 100 CHECK(limit_count BETWEEN 1 AND 250),
+                status TEXT NOT NULL CHECK(status IN ('queued', 'running', 'cancel_requested', 'completed', 'failed', 'cancelled')),
+                progress REAL NOT NULL DEFAULT 0 CHECK(progress >= 0 AND progress <= 100),
+                results_json TEXT,
+                error_message TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
             CREATE TABLE IF NOT EXISTS local_highlight_cache (
                 transcription_id TEXT NOT NULL REFERENCES transcriptions(id) ON DELETE CASCADE,
                 transcript_fingerprint TEXT NOT NULL,
@@ -162,6 +191,14 @@ def initialize_database() -> None:
         )
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id, created_at DESC)"
+        )
+        connection.execute(
+            """
+            UPDATE semantic_search_jobs
+            SET status = 'failed', error_message = 'Busca local interrompida pela reinicialização do serviço.',
+                updated_at = CURRENT_TIMESTAMP
+            WHERE status IN ('queued', 'running', 'cancel_requested')
+            """
         )
         connection.execute(
             """

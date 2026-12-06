@@ -1,5 +1,6 @@
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app import database, local_ai
@@ -273,3 +274,36 @@ def test_clip_subtitles_are_clipped_and_rebased_to_export_time(tmp_path, monkeyp
         assert vtt.status_code == 200
         assert vtt.text.startswith("WEBVTT")
         assert "00:00:00.000 --> 00:00:00.500" in vtt.text
+
+
+def test_local_embedding_uses_ollama_api_and_validates_vectors(monkeypatch):
+    from app import local_ai
+
+    requests = []
+
+    def fake_request(method, path, payload=None):
+        requests.append((method, path, payload))
+        return {"embeddings": [[0.25, -0.5], [1.0, 0.0]]}
+
+    monkeypatch.setattr(local_ai, "_request_json", fake_request)
+    model = local_ai.LocalModel(name="local-embed", digest="digest")
+    vectors = local_ai.embed_texts(["first text", "second text"], model)
+    assert vectors == [[0.25, -0.5], [1.0, 0.0]]
+    assert requests == [(
+        "POST",
+        "/api/embed",
+        {
+            "model": "local-embed",
+            "input": ["first text", "second text"],
+            "truncate": True,
+            "keep_alive": "5m",
+        },
+    )]
+
+    monkeypatch.setattr(
+        local_ai,
+        "_request_json",
+        lambda *args, **kwargs: {"embeddings": [[float("nan")]]},
+    )
+    with pytest.raises(local_ai.LocalAIInvalidResponse):
+        local_ai.embed_texts(["valid"], model)

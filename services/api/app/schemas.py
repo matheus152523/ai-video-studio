@@ -170,6 +170,31 @@ class TranscriptSearchHit(BaseModel):
     text: str
 
 
+class SemanticSearchCreate(BaseModel):
+    query: str = Field(min_length=2, max_length=120)
+    limit: int = Field(default=100, ge=1, le=250)
+
+    @field_validator("query")
+    @classmethod
+    def clean_query(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 2:
+            raise ValueError("Search text must contain at least two characters")
+        return value
+
+
+class SemanticSearchHit(TranscriptSearchHit):
+    similarity: float = Field(ge=-1, le=1)
+
+
+class SemanticSearchJobRead(BaseModel):
+    id: str
+    status: Literal["queued", "running", "cancel_requested", "completed", "failed", "cancelled"]
+    progress: float = Field(ge=0, le=100)
+    error_message: str | None
+    results: list[SemanticSearchHit] = Field(default_factory=list)
+
+
 class ClipDraftUpdate(BaseModel):
     start_seconds: float = Field(ge=0)
     end_seconds: float = Field(gt=0)

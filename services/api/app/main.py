@@ -29,6 +29,7 @@ from . import local_ai
 from .ai_tasks import run_local_highlight_task
 from .media import MAX_UPLOAD_BYTES, render_clip, render_clip_sequence, save_upload
 from .transcription import run_transcription_task, setup_error as transcription_setup_error
+from .semantic_search import run_local_semantic_search
 from .schemas import (
     ClipCreate,
     ClipSequenceCreate,
@@ -47,6 +48,9 @@ from .schemas import (
     TranscriptRead,
     TranscriptSegmentEdit,
     TranscriptSearchHit,
+    SemanticSearchCreate,
+    SemanticSearchHit,
+    SemanticSearchJobRead,
 )
 
 ALLOWED_ORIGINS = {
@@ -546,6 +550,82 @@ def search_transcripts(
             if len(matches) >= limit:
                 return matches
     return matches
+
+
+def semantic_job_from_row(row) -> SemanticSearchJobRead:
+    results = json.loads(row["results_json"]) if row["results_json"] else []
+    return SemanticSearchJobRead(
+        id=row["id"],
+        status=row["status"],
+        progress=row["progress"],
+        error_message=row["error_message"],
+        results=results,
+    )
+
+
+@app.post(
+    "/api/v1/search/semantic",
+    response_model=SemanticSearchJobRead,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def start_semantic_search(
+    payload: SemanticSearchCreate,
+    background_tasks: BackgroundTasks,
+) -> SemanticSearchJobRead:
+    job_id = str(uuid4())
+    timestamp = now_iso()
+    with connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO semantic_search_jobs (
+                id, query, limit_count, status, progress, results_json,
+                error_message, created_at, updated_at
+            ) VALUES (?, ?, ?, 'queued', 0, NULL, NULL, ?, ?)
+            """,
+            (job_id, payload.query, payload.limit, timestamp, timestamp),
+        )
+    background_tasks.add_task(run_local_semantic_search, job_id)
+    return SemanticSearchJobRead(
+        id=job_id, status="queued", progress=0, error_message=None, results=[]
+    )
+
+
+@app.get("/api/v1/search/semantic/{job_id}", response_model=SemanticSearchJobRead)
+def get_semantic_search(job_id: str) -> SemanticSearchJobRead:
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT id, status, progress, results_json, error_message FROM semantic_search_jobs WHERE id = ?",
+            (job_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Semantic search job not found.")
+    return semantic_job_from_row(row)
+
+
+@app.post("/api/v1/search/semantic/{job_id}/cancel", response_model=SemanticSearchJobRead)
+def cancel_semantic_search(job_id: str) -> SemanticSearchJobRead:
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT id, status, progress, results_json, error_message FROM semantic_search_jobs WHERE id = ?",
+            (job_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Semantic search job not found.")
+        if row["status"] == "queued":
+            connection.execute(
+                "UPDATE semantic_search_jobs SET status = 'cancelled', updated_at = ? WHERE id = ?",
+                (now_iso(), job_id),
+            )
+        elif row["status"] == "running":
+            connection.execute(
+                "UPDATE semantic_search_jobs SET status = 'cancel_requested', updated_at = ? WHERE id = ?",
+                (now_iso(), job_id),
+            )
+        row = connection.execute(
+            "SELECT id, status, progress, results_json, error_message FROM semantic_search_jobs WHERE id = ?",
+            (job_id,),
+        ).fetchone()
+    return semantic_job_from_row(row)
 
 
 @app.get("/api/v1/transcriptions/{transcription_id}", response_model=TranscriptRead)

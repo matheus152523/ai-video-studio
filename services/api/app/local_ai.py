@@ -76,11 +76,11 @@ def _request_json(method: str, path: str, payload: dict | None = None) -> dict:
         connection.close()
 
 
-def resolve_model() -> LocalModel:
-    configured = os.environ.get("AI_VIDEO_STUDIO_OLLAMA_MODEL", "").strip()
+def resolve_model(setting: str = "AI_VIDEO_STUDIO_OLLAMA_MODEL") -> LocalModel:
+    configured = os.environ.get(setting, "").strip()
     if not configured:
         raise LocalAIUnavailable(
-            "Configure AI_VIDEO_STUDIO_OLLAMA_MODEL com o nome de um modelo já instalado no Ollama local."
+            f"Configure {setting} com o nome de um modelo já instalado no Ollama local."
         )
     if len(configured) > 200 or any(character.isspace() for character in configured):
         raise LocalAIUnavailable("O nome configurado para o modelo local é inválido.")
@@ -99,6 +99,40 @@ def resolve_model() -> LocalModel:
             return LocalModel(name=name, digest=digest)
     raise LocalAIUnavailable("O modelo configurado não está instalado localmente no Ollama.")
 
+
+
+def resolve_embedding_model() -> LocalModel:
+    return resolve_model("AI_VIDEO_STUDIO_OLLAMA_EMBED_MODEL")
+
+
+def embed_texts(texts: list[str], model: LocalModel) -> list[list[float]]:
+    if not isinstance(texts, list) or not 1 <= len(texts) <= 32:
+        raise LocalAIInputError("A geração de embeddings locais aceita de 1 a 32 textos por lote.")
+    if any(not isinstance(text, str) or not text.strip() or len(text) > 2000 for text in texts):
+        raise LocalAIInputError("A busca semântica contém um segmento vazio ou muito longo.")
+    response = _request_json(
+        "POST",
+        "/api/embed",
+        {"model": model.name, "input": texts, "truncate": True, "keep_alive": "5m"},
+    )
+    raw_embeddings = response.get("embeddings")
+    if not isinstance(raw_embeddings, list) or len(raw_embeddings) != len(texts):
+        raise LocalAIInvalidResponse("Ollama retornou uma quantidade inválida de embeddings.")
+    vectors: list[list[float]] = []
+    dimension = None
+    for raw in raw_embeddings:
+        if not isinstance(raw, list) or not raw:
+            raise LocalAIInvalidResponse("Ollama retornou um vetor vazio.")
+        vector = []
+        for value in raw:
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise LocalAIInvalidResponse("Ollama retornou valores inválidos no embedding.")
+            vector.append(float(value))
+        if dimension is not None and len(vector) != dimension:
+            raise LocalAIInvalidResponse("Ollama retornou vetores com dimensões diferentes.")
+        dimension = len(vector)
+        vectors.append(vector)
+    return vectors
 
 def _response_schema() -> dict:
     return {

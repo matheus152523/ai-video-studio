@@ -5,6 +5,7 @@ Mudanças relevantes do AI Video Studio.
 ## Ainda sem versão publicada — estado atual em desenvolvimento
 
 ### Adicionado
+- Busca semântica local opcional com embeddings Ollama em tarefa cancelável, cache por texto/digest e navegação ao timestamp correspondente.
 - Backup e restauração local de projetos por ZIP, incluindo mídia original, exports, transcrições e rascunhos, com validação de checksums, entradas e caminhos.
 - Biblioteca local de projetos, importação de arquivos, prévia e exportação de cortes MP4.
 - Transcrição opcional com faster-whisper instalado localmente, revisão de segmentos e exportação de SRT/VTT.

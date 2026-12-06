@@ -10,6 +10,7 @@ Plataforma open source e local-first para transformar vídeos autorizados em cor
 - Fase 4 — mídia: importação local, pré-visualização, corte manual e exportação MP4.
 - Fase 5 — transcrição: faster-whisper local opcional, timestamps de segmentos e palavras, cancelamento cooperativo.
 - Fase 6 — edição inicial: cortes diretos, seleção de segmentos da transcrição e montagem de 2–30 intervalos da mesma fonte em MP4, rascunhos locais e exportação de SRT/VTT alinhado, inclusive para montagens e exclusão local de exports sem apagar as fontes; a prévia do MP4 exportado também fica disponível no app.
+- Busca de transcrições: modalidade literal sempre local e modalidade semântica opcional com embeddings de um modelo já instalado no Ollama; os vetores ficam em cache local por conteúdo e modelo. Veja [busca semântica](docs/ai/semantic-search.md).
 - Análise de trechos: triagem experimental por regras de texto e ranking contextual opcional com Ollama local instalado. A análise contextual é uma tarefa cancelável, validada e armazenada em cache local. Pontuações são estimativas editoriais, não classificação de viralidade; confira sugestões antes de cortar.
 
 ## Executar

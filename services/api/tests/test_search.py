@@ -1,4 +1,5 @@
 from fastapi.testclient import TestClient
+from types import SimpleNamespace
 from app import database
 from app.main import app
 
@@ -57,3 +58,69 @@ def test_saved_transcript_search_limits_query_and_result_count(tmp_path, monkeyp
         long = client.get("/api/v1/search", params={"q": "x" * 121})
         assert short.status_code == 422
         assert long.status_code == 422
+
+
+def test_semantic_search_uses_local_embeddings_and_reuses_cache(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 12.5, "width": 1280, "height": 720,
+            "video_codec": "h264", "audio_codec": "aac",
+        },
+    )
+    calls = []
+
+    def fake_embed(texts, model):
+        calls.append(list(texts))
+        vectors = []
+        for text in texts:
+            normalized = text.casefold()
+            if "pasta" in normalized:
+                vectors.append([1.0, 0.0])
+            elif "massa" in normalized or "macarr" in normalized:
+                vectors.append([0.9, 0.1])
+            else:
+                vectors.append([0.0, 1.0])
+        return vectors
+
+    monkeypatch.setattr(
+        "app.semantic_search.local_ai.resolve_embedding_model",
+        lambda: SimpleNamespace(name="local-test-embed", digest="digest-v1"),
+    )
+    monkeypatch.setattr("app.semantic_search.local_ai.embed_texts", fake_embed)
+
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Semantic search"}).json()
+        media = client.post(
+            f"/api/v1/projects/{project['id']}/media",
+            files={"file": ("episode.mp4", b"synthetic media", "video/mp4")},
+        ).json()
+        with database.connect() as connection:
+            connection.execute(
+                """INSERT INTO transcriptions
+                   (id, media_id, language, language_probability, model_name, segments_json, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                ("semantic-transcript", media["id"], "pt", 0.99, "local-test",
+                 '[{"start": 2.0, "end": 4.0, "text": "Ele prepara macarrão em casa."},'
+                 ' {"start": 7.0, "end": 8.0, "text": "O time venceu a partida."}]',
+                 "2026-12-06T00:00:00+00:00"),
+            )
+
+        started = client.post("/api/v1/search/semantic", json={"query": "pasta", "limit": 2})
+        assert started.status_code == 202
+        job_id = started.json()["id"]
+        job = client.get(f"/api/v1/search/semantic/{job_id}")
+        assert job.status_code == 200
+        results = job.json()["results"]
+        assert job.json()["status"] == "completed"
+        assert results[0]["text"] == "Ele prepara macarrão em casa."
+        assert results[0]["similarity"] > results[1]["similarity"]
+        assert len(calls) == 2  # query and the initial transcript batch
+
+        cached = client.post("/api/v1/search/semantic", json={"query": "pasta", "limit": 2}).json()
+        cached_job = client.get(f"/api/v1/search/semantic/{cached['id']}").json()
+        assert cached_job["status"] == "completed"
+        assert len(calls) == 3  # cached segment vectors; only query is embedded again
+        with database.connect() as connection:
+            assert connection.execute("SELECT COUNT(*) FROM semantic_embeddings").fetchone()[0] == 2
