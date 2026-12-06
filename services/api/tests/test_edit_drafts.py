@@ -58,3 +58,43 @@ def test_clip_edit_draft_autosave_persists_and_checks_source_bounds(tmp_path, mo
             json={"start_seconds": 30, "end_seconds": 20},
         )
         assert reversed_range.status_code == 422
+
+def test_legacy_clip_tables_gain_default_aspect_ratio_without_recreating_data(tmp_path, monkeypatch):
+    import sqlite3
+
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    database_file = tmp_path / "studio.sqlite3"
+    with sqlite3.connect(database_file) as connection:
+        connection.executescript(
+            """
+            CREATE TABLE clips (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                media_id TEXT NOT NULL,
+                start_seconds REAL NOT NULL,
+                end_seconds REAL NOT NULL,
+                output_path TEXT NOT NULL UNIQUE,
+                size_bytes INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE clip_drafts (
+                media_id TEXT PRIMARY KEY,
+                start_seconds REAL NOT NULL,
+                end_seconds REAL NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            """
+        )
+
+    from app import database
+
+    database.initialize_database()
+    with database.connect() as connection:
+        clip_columns = {
+            row["name"]: row for row in connection.execute("PRAGMA table_info(clips)")
+        }
+        draft_columns = {
+            row["name"]: row for row in connection.execute("PRAGMA table_info(clip_drafts)")
+        }
+    assert clip_columns["aspect_ratio"]["dflt_value"] == "'original'"
+    assert draft_columns["aspect_ratio"]["dflt_value"] == "'original'"
