@@ -396,6 +396,17 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
         vertical_meta = probe_video(Path(vertical_row["output_path"]))
         assert (vertical_meta["width"], vertical_meta["height"]) == (720, 1280)
 
+        fast_clip = client.post(
+            f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
+            json={"start_seconds": 0.5, "end_seconds": 1.5, "playback_speed": 2},
+        )
+        assert fast_clip.status_code == 201, fast_clip.text
+        assert fast_clip.json()["duration_seconds"] == 0.5
+        with database.connect() as connection:
+            fast_path = connection.execute("SELECT output_path FROM clips WHERE id = ?", (fast_clip.json()["id"],)).fetchone()["output_path"]
+        fast_meta = probe_video(Path(fast_path))
+        assert abs(fast_meta["duration_seconds"] - 0.5) < 0.1
+
         filled = client.post(
             f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
             json={"start_seconds": 0.5, "end_seconds": 1.5, "aspect_ratio": "9:16", "fit_mode": "fill", "focal_x": 1, "focal_y": 0.25},
@@ -434,12 +445,13 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
                     {"start_seconds": 0.1, "end_seconds": 0.5},
                 ],
                 "aspect_ratio": "original",
+                "playback_speed": 2,
             },
         )
         assert montage.status_code == 201, montage.text
         montage_payload = montage.json()
         assert len(montage_payload["segments"]) == 2
-        assert abs(montage_payload["duration_seconds"] - 0.8) < 0.05
+        assert abs(montage_payload["duration_seconds"] - 0.4) < 0.05
         montage_download = client.get(f"/api/v1/clips/{montage_payload['id']}/file")
         assert montage_download.status_code == 200
         assert len(montage_download.content) == montage_payload["size_bytes"]
@@ -465,13 +477,13 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
             )
         montage_srt = client.get(f"/api/v1/clips/{montage_payload['id']}/subtitles?format=srt")
         assert montage_srt.status_code == 200
-        assert "00:00:00,100 --> 00:00:00,300" in montage_srt.text
-        assert "00:00:00,400 --> 00:00:00,600" in montage_srt.text
+        assert "00:00:00,050 --> 00:00:00,150" in montage_srt.text
+        assert "00:00:00,200 --> 00:00:00,300" in montage_srt.text
         assert "Removed gap" not in montage_srt.text
 
         burned_clip = client.post(
             f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
-            json={"start_seconds": 0.1, "end_seconds": 0.4, "burn_captions": True, "audio_media_id": media["id"], "audio_start_seconds": 0.2, "audio_gain": 0.35, "source_audio_gain": 0.75, "audio_timeline_start_seconds": 0.05, "audio_duration_seconds": 0.2, "audio_fade_in_seconds": 0.05, "audio_fade_out_seconds": 0.05},
+            json={"start_seconds": 0.1, "end_seconds": 0.4, "playback_speed": 1.5, "burn_captions": True, "audio_media_id": media["id"], "audio_start_seconds": 0.2, "audio_gain": 0.35, "source_audio_gain": 0.75, "audio_timeline_start_seconds": 0.05, "audio_duration_seconds": 0.2, "audio_fade_in_seconds": 0.05, "audio_fade_out_seconds": 0.05},
         )
         assert burned_clip.status_code == 201, burned_clip.text
         burned_clip_download = client.get(f"/api/v1/clips/{burned_clip.json()['id']}/file")
