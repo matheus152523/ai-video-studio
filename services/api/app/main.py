@@ -53,6 +53,8 @@ from .schemas import (
     TaskRead,
     TranscriptRead,
     TranscriptSegmentEdit,
+    TranscriptSegmentHistoryRead,
+    TranscriptSegmentRevisionRead,
     TranscriptSearchHit,
     SemanticSearchCreate,
     SemanticSearchHit,
@@ -1046,6 +1048,62 @@ def subtitle_timestamp(seconds: float, separator: str) -> str:
     return f"{hours:02}:{minutes:02}:{whole_seconds:02}{separator}{millis:03}"
 
 
+def _transcript_edit_response(connection, transcription_id: str) -> TranscriptRead:
+    row = connection.execute(
+        """SELECT id, media_id, language, language_probability,
+                  model_name, segments_json, created_at
+           FROM transcriptions WHERE id = ?""",
+        (transcription_id,),
+    ).fetchone()
+    return transcript_from_row(row)
+
+
+def _move_transcript_segment_revision(
+    transcription_id: str, segment_index: int, direction: int
+) -> TranscriptRead:
+    import json
+
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT segments_json FROM transcriptions WHERE id = ?", (transcription_id,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Transcription not found")
+        segments = json.loads(row["segments_json"])
+        if segment_index < 0 or segment_index >= len(segments):
+            raise HTTPException(status_code=404, detail="Transcript segment not found")
+        state = connection.execute(
+            """SELECT current_revision FROM transcript_segment_edit_state
+               WHERE transcription_id = ? AND segment_index = ?""",
+            (transcription_id, segment_index),
+        ).fetchone()
+        if not state:
+            raise HTTPException(status_code=409, detail="No edit history is available for this segment")
+        current = int(state["current_revision"])
+        target = current + direction
+        revision = connection.execute(
+            """SELECT text FROM transcript_segment_edit_history
+               WHERE transcription_id = ? AND segment_index = ? AND revision = ?""",
+            (transcription_id, segment_index, target),
+        ).fetchone()
+        if not revision:
+            action = "undo" if direction < 0 else "redo"
+            raise HTTPException(status_code=409, detail=f"Nothing to {action} for this segment")
+        segments[segment_index]["text"] = revision["text"]
+        segments[segment_index]["words"] = []
+        connection.execute(
+            "UPDATE transcriptions SET segments_json = ? WHERE id = ?",
+            (json.dumps(segments, ensure_ascii=False, separators=(",", ":")), transcription_id),
+        )
+        connection.execute(
+            """UPDATE transcript_segment_edit_state SET current_revision = ?
+               WHERE transcription_id = ? AND segment_index = ?""",
+            (target, transcription_id, segment_index),
+        )
+        connection.execute("DELETE FROM local_highlight_cache WHERE transcription_id = ?", (transcription_id,))
+        return _transcript_edit_response(connection, transcription_id)
+
+
 @app.patch(
     "/api/v1/transcriptions/{transcription_id}/segments/{segment_index}",
     response_model=TranscriptRead,
@@ -1059,39 +1117,105 @@ def edit_transcript_segment(
 
     with connect() as connection:
         row = connection.execute(
-            """
-            SELECT id, media_id, language, language_probability,
-                   model_name, segments_json, created_at
-            FROM transcriptions WHERE id = ?
-            """,
-            (transcription_id,),
+            "SELECT segments_json FROM transcriptions WHERE id = ?", (transcription_id,)
         ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Transcription not found")
         segments = json.loads(row["segments_json"])
         if segment_index < 0 or segment_index >= len(segments):
             raise HTTPException(status_code=404, detail="Transcript segment not found")
-        if segments[segment_index].get("text") != payload.text:
+        previous_text = str(segments[segment_index].get("text", ""))
+        if previous_text != payload.text:
+            state = connection.execute(
+                """SELECT current_revision FROM transcript_segment_edit_state
+                   WHERE transcription_id = ? AND segment_index = ?""",
+                (transcription_id, segment_index),
+            ).fetchone()
+            if state:
+                current = int(state["current_revision"])
+            else:
+                current = 0
+                connection.execute(
+                    """INSERT INTO transcript_segment_edit_history
+                       (transcription_id, segment_index, revision, text, created_at)
+                       VALUES (?, ?, 0, ?, ?)""",
+                    (transcription_id, segment_index, previous_text, now_iso()),
+                )
+                connection.execute(
+                    """INSERT INTO transcript_segment_edit_state
+                       (transcription_id, segment_index, current_revision) VALUES (?, ?, 0)""",
+                    (transcription_id, segment_index),
+                )
+            connection.execute(
+                """DELETE FROM transcript_segment_edit_history
+                   WHERE transcription_id = ? AND segment_index = ? AND revision > ?""",
+                (transcription_id, segment_index, current),
+            )
+            next_revision = current + 1
+            connection.execute(
+                """INSERT INTO transcript_segment_edit_history
+                   (transcription_id, segment_index, revision, text, created_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (transcription_id, segment_index, next_revision, payload.text, now_iso()),
+            )
+            connection.execute(
+                """UPDATE transcript_segment_edit_state SET current_revision = ?
+                   WHERE transcription_id = ? AND segment_index = ?""",
+                (next_revision, transcription_id, segment_index),
+            )
             segments[segment_index]["text"] = payload.text
             segments[segment_index]["words"] = []
-        encoded = json.dumps(segments, ensure_ascii=False, separators=(",", ":"))
-        connection.execute(
-            "UPDATE transcriptions SET segments_json = ? WHERE id = ?",
-            (encoded, transcription_id),
-        )
-        connection.execute(
-            "DELETE FROM local_highlight_cache WHERE transcription_id = ?",
-            (transcription_id,),
-        )
-        updated = connection.execute(
-            """
-            SELECT id, media_id, language, language_probability,
-                   model_name, segments_json, created_at
-            FROM transcriptions WHERE id = ?
-            """,
-            (transcription_id,),
-        ).fetchone()
-    return transcript_from_row(updated)
+            connection.execute(
+                "UPDATE transcriptions SET segments_json = ? WHERE id = ?",
+                (json.dumps(segments, ensure_ascii=False, separators=(",", ":")), transcription_id),
+            )
+            connection.execute("DELETE FROM local_highlight_cache WHERE transcription_id = ?", (transcription_id,))
+        return _transcript_edit_response(connection, transcription_id)
+
+
+@app.get(
+    "/api/v1/transcriptions/{transcription_id}/edit-history",
+    response_model=list[TranscriptSegmentHistoryRead],
+)
+def get_transcript_edit_history(transcription_id: str) -> list[TranscriptSegmentHistoryRead]:
+    with connect() as connection:
+        if not connection.execute("SELECT 1 FROM transcriptions WHERE id = ?", (transcription_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="Transcription not found")
+        states = connection.execute(
+            """SELECT segment_index, current_revision FROM transcript_segment_edit_state
+               WHERE transcription_id = ? ORDER BY segment_index""", (transcription_id,)
+        ).fetchall()
+        result = []
+        for state in states:
+            index, current = int(state["segment_index"]), int(state["current_revision"])
+            rows = connection.execute(
+                """SELECT revision, text, created_at FROM transcript_segment_edit_history
+                   WHERE transcription_id = ? AND segment_index = ? ORDER BY revision""",
+                (transcription_id, index),
+            ).fetchall()
+            result.append(TranscriptSegmentHistoryRead(
+                transcription_id=transcription_id, segment_index=index,
+                current_revision=current, can_undo=current > 0,
+                can_redo=any(int(item["revision"]) > current for item in rows),
+                revisions=[TranscriptSegmentRevisionRead(**dict(item)) for item in rows],
+            ))
+        return result
+
+
+@app.post(
+    "/api/v1/transcriptions/{transcription_id}/segments/{segment_index}/undo",
+    response_model=TranscriptRead,
+)
+def undo_transcript_segment_edit(transcription_id: str, segment_index: int) -> TranscriptRead:
+    return _move_transcript_segment_revision(transcription_id, segment_index, -1)
+
+
+@app.post(
+    "/api/v1/transcriptions/{transcription_id}/segments/{segment_index}/redo",
+    response_model=TranscriptRead,
+)
+def redo_transcript_segment_edit(transcription_id: str, segment_index: int) -> TranscriptRead:
+    return _move_transcript_segment_revision(transcription_id, segment_index, 1)
 
 
 @app.get("/api/v1/transcriptions/{transcription_id}/subtitles")
