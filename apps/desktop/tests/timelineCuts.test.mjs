@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { subtractInterval } from "../src/timelineCuts.mjs";
+import { splitInterval, subtractInterval } from "../src/timelineCuts.mjs";
 
 test("splits around an interior transcript phrase", () => {
   assert.deepEqual(subtractInterval(0, 12, 4, 7), {
@@ -35,4 +35,17 @@ test("rejects invalid time ranges", () => {
   assert.throws(() => subtractInterval(2, 2, 1, 3), RangeError);
   assert.throws(() => subtractInterval(0, 2, 3, 2), RangeError);
   assert.throws(() => subtractInterval(0, Number.NaN, 1, 2), TypeError);
+});
+
+
+test("splits a selected interval at the playhead", () => {
+  assert.deepEqual(splitInterval(2, 12, 7), [
+    { start: 2, end: 7 }, { start: 7, end: 12 },
+  ]);
+});
+
+test("rejects split positions that leave a tiny fragment", () => {
+  assert.throws(() => splitInterval(0, 10, 0.02), RangeError);
+  assert.throws(() => splitInterval(0, 10, 9.98), RangeError);
+  assert.throws(() => splitInterval(0, 10, Number.NaN), TypeError);
 });
