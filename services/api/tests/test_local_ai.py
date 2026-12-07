@@ -446,3 +446,69 @@ def test_clip_metadata_model_output_is_structured_and_bounded(monkeypatch):
             [{"start": 1, "end": 2, "text": "The guest explains the result."}],
             model,
         )
+
+
+def test_editor_command_interpreter_returns_allowlisted_proposals(monkeypatch):
+    calls = []
+    raw = {
+        "action": "increase_caption_size", "amount": 12,
+        "aspect_ratio": "original", "fit_mode": "fit", "reason": "Aumenta a leitura das legendas.",
+    }
+    monkeypatch.setattr(local_ai, "_request_json", lambda method, path, payload: (
+        calls.append((method, path, payload)) or {"message": {"content": json.dumps(raw)}}
+    ))
+    proposal = local_ai.interpret_edit_command("  Aumente as legendas  ", local_ai.LocalModel("editor", "digest"))
+    assert proposal == raw
+    assert calls[0][0:2] == ("POST", "/api/chat")
+    assert calls[0][2]["format"]["properties"]["action"]["enum"] == sorted(local_ai.EDIT_COMMAND_ACTIONS)
+    user_prompt = calls[0][2]["messages"][1]["content"]
+    assert '"Aumente as legendas"' in user_prompt
+    assert "transcription" not in user_prompt.lower()
+    assert "video bytes" not in user_prompt.lower()
+
+
+def test_editor_command_interpreter_rejects_malformed_model_output(monkeypatch):
+    monkeypatch.setattr(local_ai, "_request_json", lambda *_: {
+        "message": {"content": json.dumps({
+            "action": ["delete_all"], "amount": 0, "aspect_ratio": "original",
+            "fit_mode": "fit", "reason": "Unsupported action",
+        })}
+    })
+    with pytest.raises(local_ai.LocalAIInvalidResponse):
+        local_ai.interpret_edit_command("Faça algo", local_ai.LocalModel("editor", "digest"))
+
+
+def test_editor_command_interpreter_bounds_input(monkeypatch):
+    monkeypatch.setattr(local_ai, "_request_json", lambda *_: pytest.fail("Model must not be called"))
+    with pytest.raises(local_ai.LocalAIInputError):
+        local_ai.interpret_edit_command("x", local_ai.LocalModel("editor", "digest"))
+    with pytest.raises(local_ai.LocalAIInputError):
+        local_ai.interpret_edit_command("x" * 301, local_ai.LocalModel("editor", "digest"))
+
+
+def test_editor_command_preview_route_uses_only_local_interpreter(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    model = local_ai.LocalModel("editor", "local-digest")
+    calls = []
+    monkeypatch.setattr("app.main.local_ai.resolve_model", lambda: model)
+    monkeypatch.setattr("app.main.local_ai.interpret_edit_command", lambda command, selected: (
+        calls.append((command, selected.name)) or {
+            "action": "set_aspect_ratio", "amount": 0, "aspect_ratio": "9:16",
+            "fit_mode": "fill", "reason": "Cria uma versão vertical.",
+        }
+    ))
+    with TestClient(app) as client:
+        response = client.post("/api/v1/edit-command/preview", json={"command": "  Faça vertical  "})
+    assert response.status_code == 200, response.text
+    assert calls == [("Faça vertical", "editor")]
+    assert response.json()["model_name"] == "editor"
+    assert response.json()["aspect_ratio"] == "9:16"
+
+
+def test_editor_command_preview_route_reports_missing_local_model(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("app.main.local_ai.resolve_model", lambda: (_ for _ in ()).throw(local_ai.LocalAIUnavailable("Ollama indisponível")))
+    with TestClient(app) as client:
+        response = client.post("/api/v1/edit-command/preview", json={"command": "Aumente legendas"})
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Ollama indisponível"
