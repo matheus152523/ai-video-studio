@@ -107,7 +107,8 @@ def initialize_database() -> None:
                 output_path TEXT NOT NULL UNIQUE,
                 size_bytes INTEGER NOT NULL CHECK(size_bytes > 0),
                 created_at TEXT NOT NULL,
-                segments_json TEXT
+                segments_json TEXT,
+                playback_speed REAL NOT NULL DEFAULT 1 CHECK(playback_speed >= 0.5 AND playback_speed <= 2)
             )
             """
         )
@@ -116,6 +117,8 @@ def initialize_database() -> None:
             connection.execute("ALTER TABLE clips ADD COLUMN aspect_ratio TEXT NOT NULL DEFAULT 'original'")
         if "segments_json" not in clip_columns:
             connection.execute("ALTER TABLE clips ADD COLUMN segments_json TEXT")
+        if "playback_speed" not in clip_columns:
+            connection.execute("ALTER TABLE clips ADD COLUMN playback_speed REAL NOT NULL DEFAULT 1")
         if "fit_mode" not in clip_columns:
             connection.execute("ALTER TABLE clips ADD COLUMN fit_mode TEXT NOT NULL DEFAULT 'fit'")
         if "focal_x" not in clip_columns:
