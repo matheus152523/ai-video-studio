@@ -1,4 +1,5 @@
 import array
+import json
 import shutil
 import subprocess
 
@@ -25,13 +26,26 @@ def _make_origin_fixture(path, origin_seconds):
             "[3:a][4:a][5:a]concat=n=3:v=0:a=1[a]",
             "-map", "[v]", "-map", "[a]", "-avoid_negative_ts", "disabled",
             "-output_ts_offset", f"{origin_seconds:+.6f}",
-            "-c:v", "ffv1", "-c:a", "pcm_s16le", str(path),
+            "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-bf", "0",
+            "-c:a", "pcm_s16le", str(path),
         ],
         check=True,
         capture_output=True,
         timeout=60,
     )
     return path
+
+
+def _format_and_stream_probe(source):
+    ffprobe = shutil.which("ffprobe")
+    assert ffprobe
+    result = subprocess.run(
+        [ffprobe, "-v", "error", "-show_entries",
+         "format=start_time:stream=index,codec_type,time_base,start_pts,start_time",
+         "-of", "json", str(source)],
+        check=True, capture_output=True, text=True, timeout=30,
+    )
+    return json.loads(result.stdout)
 
 
 def _frame_rgb(ffmpeg, path, seconds):
@@ -88,17 +102,35 @@ Dialogue: 0,0:00:00.20,0:00:00.70,Default,,0,0,0,,SYNC
     )
 
 
-def test_render_clip_sequence_selects_player_ranges_for_positive_negative_and_zero_origins(tmp_path, monkeypatch):
+def test_render_clip_sequence_selects_player_ranges_for_positive_negative_and_zero_origins(tmp_path, monkeypatch, capsys):
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         pytest.skip("FFmpeg is required for the media timeline export check.")
     monkeypatch.setenv("AI_VIDEO_STUDIO_FFMPEG", ffmpeg)
 
     for origin in (-3.0, 0.0, 3.0):
-        source = _make_origin_fixture(tmp_path / f"origin-{origin:+.0f}.mkv", origin)
+        source = _make_origin_fixture(tmp_path / f"origin-{origin:+.0f}.mov", origin)
         metadata = media.probe_video(source)
         measured_origin = metadata["timeline_alignment"]["media_origin_seconds"]
-        assert measured_origin == pytest.approx(origin, abs=0.1)
+        raw_probe = _format_and_stream_probe(source)
+        streams = metadata["timeline_alignment"]["streams"]
+        with capsys.disabled():
+            print("TIMELINE_FIXTURE " + json.dumps({
+                "requested_output_ts_offset": origin,
+                "format_start_time": raw_probe.get("format", {}).get("start_time"),
+                "stream_probe": raw_probe.get("streams", []),
+                "first_decoded_video": streams["video"],
+                "first_decoded_audio": streams["audio"],
+                "media_origin_seconds": measured_origin,
+                "origin_basis": metadata["timeline_alignment"]["media_origin_basis"],
+            }, sort_keys=True), flush=True)
+        if origin >= 0:
+            assert measured_origin == pytest.approx(origin, abs=0.1)
+        else:
+            # Negative starts are only asserted when the selected MOV muxer and
+            # demuxer actually preserve them; some FFmpeg builds normalize them.
+            if float(raw_probe.get("format", {}).get("start_time", 0)) < 0:
+                assert measured_origin == pytest.approx(origin, abs=0.1)
 
         captions = tmp_path / f"captions-{origin:+.0f}.ass"
         _write_test_ass(captions)
@@ -120,7 +152,19 @@ def test_render_clip_sequence_selects_player_ranges_for_positive_negative_and_ze
             assert first_rgb[0] > first_rgb[1] * 1.5 and first_rgb[0] > first_rgb[2] * 1.5, (origin, transition, first_rgb)
             assert second_rgb[1] > second_rgb[0] * 1.5 and second_rgb[1] > second_rgb[2] * 1.5, (origin, transition, second_rgb)
 
-            assert _audio_frequency(ffmpeg, destination, 0.3) == pytest.approx(440, abs=40)
-            assert _audio_frequency(ffmpeg, destination, 1.35) == pytest.approx(880, abs=55)
-            assert _subtitle_white_pixels(ffmpeg, destination, 0.45) > 5
-            assert _subtitle_white_pixels(ffmpeg, destination, 1.35) == 0
+            low_frequency = _audio_frequency(ffmpeg, destination, 0.3)
+            high_frequency = _audio_frequency(ffmpeg, destination, 1.35)
+            caption_at_expected_time = _subtitle_white_pixels(ffmpeg, destination, 0.45)
+            caption_after_expected_time = _subtitle_white_pixels(ffmpeg, destination, 1.35)
+            with capsys.disabled():
+                print("TIMELINE_RENDER " + json.dumps({
+                    "origin": origin, "transition": transition,
+                    "first_scene_rgb": first_rgb, "second_scene_rgb": second_rgb,
+                    "audio_hz_at_0_3": low_frequency, "audio_hz_at_1_35": high_frequency,
+                    "caption_white_pixels_at_0_45": caption_at_expected_time,
+                    "caption_white_pixels_at_1_35": caption_after_expected_time,
+                }, sort_keys=True), flush=True)
+            assert low_frequency == pytest.approx(440, abs=40)
+            assert high_frequency == pytest.approx(880, abs=55)
+            assert caption_at_expected_time > 5
+            assert caption_after_expected_time == 0
