@@ -879,7 +879,8 @@ export default function App() {
       if (task.status === "completed") {
         const cached = await fetch(API + "/transcriptions/" + transcriptionId + "/metadata?" + params);
         if (!cached.ok) throw new Error(await errorMessage(cached, "Não foi possível carregar os metadados em cache."));
-        setClipMetadata((current) => ({ ...current, [key]: await cached.json() as ClipMetadata }));
+        const cachedMetadata: ClipMetadata = await cached.json();
+        setClipMetadata((current) => ({ ...current, [key]: cachedMetadata }));
         setMetadataMessage("Proposta carregada do cache local.");
         return;
       }
