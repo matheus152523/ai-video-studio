@@ -27,7 +27,7 @@ from starlette.responses import JSONResponse
 from .database import connect, data_directory, initialize_database
 from .hardware import collect_hardware
 from . import local_ai
-from .ai_tasks import run_local_highlight_task
+from .ai_tasks import run_local_highlight_task, run_local_metadata_task
 from .media import MAX_UPLOAD_BYTES, render_clip, render_clip_sequence, save_upload
 from .transcription import run_transcription_task, setup_error as transcription_setup_error
 from .semantic_search import run_local_semantic_search
@@ -40,6 +40,8 @@ from .schemas import (
     ClipSequenceSegment,
     ClipDraftRead,
     ClipDraftUpdate,
+    ClipMetadataCreate,
+    ClipMetadataRead,
     ClipRead,
     HealthRead,
     HardwareRead,
@@ -875,6 +877,165 @@ def start_local_highlight_analysis(
     if not cached:
         background_tasks.add_task(run_ai_task, run_local_highlight_task, task_id)
     return TaskRead(**dict(task))
+
+
+
+@app.get(
+    "/api/v1/transcriptions/{transcription_id}/metadata",
+    response_model=ClipMetadataRead,
+)
+def get_clip_metadata(
+    transcription_id: str,
+    start_seconds: float = Query(ge=0),
+    end_seconds: float = Query(gt=0),
+    style: Literal["balanced", "curiosity", "educational", "playful"] = "balanced",
+) -> ClipMetadataRead:
+    if not math.isfinite(start_seconds) or not math.isfinite(end_seconds) or end_seconds <= start_seconds:
+        raise HTTPException(status_code=422, detail="The metadata interval must have a finite positive duration.")
+    start_seconds = round(start_seconds, 3)
+    end_seconds = round(end_seconds, 3)
+    with connect() as connection:
+        transcript = connection.execute(
+            "SELECT segments_json FROM transcriptions WHERE id=?",
+            (transcription_id,),
+        ).fetchone()
+        if not transcript:
+            raise HTTPException(status_code=404, detail="Transcription not found")
+        fingerprint = hashlib.sha256(transcript["segments_json"].encode("utf-8")).hexdigest()
+        row = connection.execute(
+            """
+            SELECT model_name, result_json, created_at
+            FROM local_clip_metadata_cache
+            WHERE transcription_id=? AND transcript_fingerprint=?
+                AND start_seconds=? AND end_seconds=? AND style=?
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (transcription_id, fingerprint, start_seconds, end_seconds, style),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="No local metadata proposal is saved for this interval.")
+    return ClipMetadataRead(
+        transcription_id=transcription_id,
+        start_seconds=start_seconds,
+        end_seconds=end_seconds,
+        style=style,
+        model_name=row["model_name"],
+        transcript_fingerprint=fingerprint,
+        generated_at=row["created_at"],
+        cached=True,
+        **json.loads(row["result_json"]),
+    )
+
+
+@app.post(
+    "/api/v1/transcriptions/{transcription_id}/metadata",
+    response_model=TaskRead,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def start_clip_metadata_generation(
+    transcription_id: str,
+    payload: ClipMetadataCreate,
+    background_tasks: BackgroundTasks,
+) -> TaskRead:
+    try:
+        model = local_ai.resolve_model()
+    except local_ai.LocalAIError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+    if payload.end_seconds - payload.start_seconds > local_ai.MAX_CLIP_SECONDS:
+        raise HTTPException(status_code=422, detail=f"The selected interval cannot exceed {local_ai.MAX_CLIP_SECONDS} seconds.")
+    start_seconds = round(payload.start_seconds, 3)
+    end_seconds = round(payload.end_seconds, 3)
+    task_id = str(uuid4())
+    created_at = now_iso()
+    with connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        transcript = connection.execute(
+            """
+            SELECT t.id, t.media_id, t.segments_json, m.project_id
+            FROM transcriptions AS t
+            JOIN media AS m ON m.id=t.media_id
+            WHERE t.id=?
+            """,
+            (transcription_id,),
+        ).fetchone()
+        if not transcript:
+            raise HTTPException(status_code=404, detail="Transcription not found")
+        segments = json.loads(transcript["segments_json"])
+        selected = [
+            segment for segment in segments
+            if float(segment.get("end", 0)) > start_seconds
+            and float(segment.get("start", 0)) < end_seconds
+        ]
+        if not selected:
+            raise HTTPException(status_code=422, detail="The interval does not overlap any transcript text.")
+        if len(selected) > 500 or sum(len(str(item.get("text", ""))) for item in selected) > 12000:
+            raise HTTPException(status_code=422, detail="Select a shorter interval with at most 500 transcript segments and 12,000 characters.")
+        fingerprint = hashlib.sha256(transcript["segments_json"].encode("utf-8")).hexdigest()
+        cached = connection.execute(
+            """
+            SELECT 1 FROM local_clip_metadata_cache
+            WHERE transcription_id=? AND transcript_fingerprint=? AND model_digest=?
+                AND engine_version=? AND start_seconds=? AND end_seconds=? AND style=?
+            """,
+            (
+                transcription_id, fingerprint, model.digest, local_ai.METADATA_ENGINE_VERSION,
+                start_seconds, end_seconds, payload.style,
+            ),
+        ).fetchone()
+        active = connection.execute(
+            """
+            SELECT t.id, t.kind, t.project_id, t.media_id, t.status, t.progress, t.message,
+                   t.error_message, t.result_id, t.created_at, t.updated_at
+            FROM tasks AS t
+            JOIN local_clip_metadata_jobs AS j ON j.task_id=t.id
+            WHERE j.transcription_id=? AND j.start_seconds=? AND j.end_seconds=? AND j.style=?
+                AND j.transcript_fingerprint=? AND t.status IN ('queued','running','cancel_requested')
+            ORDER BY t.created_at DESC LIMIT 1
+            """,
+            (transcription_id, start_seconds, end_seconds, payload.style, fingerprint),
+        ).fetchone()
+        if active:
+            return TaskRead(**dict(active))
+        connection.execute(
+            """
+            INSERT INTO tasks (
+                id, kind, project_id, media_id, status, progress, message,
+                error_message, result_id, created_at, updated_at
+            ) VALUES (?, 'metadata_generation', ?, ?, ?, ?, ?, NULL, ?, ?, ?)
+            """,
+            (
+                task_id, transcript["project_id"], transcript["media_id"],
+                "completed" if cached else "queued", 100 if cached else 0,
+                "Metadados locais já estão em cache." if cached else "Aguardando o modelo local.",
+                transcription_id if cached else None, created_at, created_at,
+            ),
+        )
+        if not cached:
+            connection.execute(
+                """
+                INSERT INTO local_clip_metadata_jobs (
+                    task_id, transcription_id, transcript_fingerprint, model_name, model_digest,
+                    start_seconds, end_seconds, style
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    task_id, transcription_id, fingerprint, model.name, model.digest,
+                    start_seconds, end_seconds, payload.style,
+                ),
+            )
+        row = connection.execute(
+            """
+            SELECT id, kind, project_id, media_id, status, progress, message,
+                   error_message, result_id, created_at, updated_at
+            FROM tasks WHERE id=?
+            """,
+            (task_id,),
+        ).fetchone()
+    if not cached:
+        background_tasks.add_task(run_ai_task, run_local_metadata_task, task_id)
+    return TaskRead(**dict(row))
+
 
 
 def subtitle_timestamp(seconds: float, separator: str) -> str:
