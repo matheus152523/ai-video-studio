@@ -11,7 +11,6 @@ def _make_origin_fixture(path, origin_seconds):
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         pytest.skip("FFmpeg is required for the media timeline export check.")
-    shift = f"{origin_seconds:+.6f}/TB"
     subprocess.run(
         [
             ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-copyts",
@@ -22,9 +21,10 @@ def _make_origin_fixture(path, origin_seconds):
             "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=2",
             "-f", "lavfi", "-i", "sine=frequency=1320:sample_rate=48000:duration=2",
             "-filter_complex",
-            "[0:v][1:v][2:v]concat=n=3:v=1:a=0,setpts=PTS" + shift + ",format=yuv420p[v];"
-            "[3:a][4:a][5:a]concat=n=3:v=0:a=1,asetpts=PTS" + shift + "[a]",
+            "[0:v][1:v][2:v]concat=n=3:v=1:a=0,format=yuv420p[v];"
+            "[3:a][4:a][5:a]concat=n=3:v=0:a=1[a]",
             "-map", "[v]", "-map", "[a]", "-avoid_negative_ts", "disabled",
+            "-output_ts_offset", f"{origin_seconds:+.6f}",
             "-c:v", "ffv1", "-c:a", "pcm_s16le", str(path),
         ],
         check=True,
