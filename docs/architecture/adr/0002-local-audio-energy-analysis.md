@@ -11,7 +11,7 @@ As sugestões existentes agrupam segmentos pela diferença entre timestamps da t
 
 Usar filtros nativos do FFmpeg já instalado pelo usuário: silencedetect para períodos abaixo do limiar dBFS e astats para RMS e pico gerais. Analisar a primeira faixa de áudio sem downmix, exigir silêncio em todos os canais e manter os timestamps do arquivo com -copyts. A intensidade continua sendo medida global, sem classificar fala ou eventos.
 
-Executar como tarefa local cancelável, usar protocolos restritos, timeout proporcional, captura de log limitada a 8 MiB e no máximo 20 mil intervalos. Guardar resultados em cache SQLite por conteúdo, versão e configuração. Incrementar a versão do analisador quando semântica de timestamps, canais ou métricas mudar. Com resultado atual, combinar intervalos medidos com os timestamps existentes; sem ele, manter o agrupamento por timestamps.
+Executar como tarefa local cancelável, usar protocolos restritos, timeout proporcional, captura de log limitada a 8 MiB e no máximo 20 mil intervalos. Guardar até 10 variantes recentes por mídia em cache SQLite, identificadas por conteúdo, versão e configuração; se um resultado antigo for removido, uma nova solicitação o calcula novamente. Incrementar a versão do analisador quando semântica de timestamps, canais ou métricas mudar. Com resultado atual, combinar intervalos medidos com os timestamps existentes; sem ele, manter o agrupamento por timestamps.
 
 ## Consequências e limites
 
