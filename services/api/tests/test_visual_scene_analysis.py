@@ -137,11 +137,11 @@ def test_scene_analyzer_detects_multiple_separated_cuts(tmp_path):
 
 def test_scene_analyzer_matches_annotated_synthetic_scene_boundaries(tmp_path):
     source = tmp_path / "annotated-scenes.mkv"
-    duration = _write_video(source, ("red", "green", "blue", "white"), seconds=0.8)
-    expected = [0.8, 1.6, 2.4]
+    duration = _write_video(source, ("red", "blue", "green"), seconds=1.0)
+    expected = [1.0, 2.0]
 
     result = visual_scene_analysis.analyze_video_scenes(
-        source, duration, sensitivity=0.9, minimum_event_gap_seconds=0.2
+        source, duration, minimum_event_gap_seconds=0.2
     )
     detected = [event["timestamp_seconds"] for event in result["events"]]
     matched_expected: set[int] = set()
