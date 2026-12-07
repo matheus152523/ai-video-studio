@@ -98,7 +98,23 @@ type LocalHighlight = {
   rationale: string;
   duplicate_of_start_seconds?: number | null;
 };
-type LocalHighlights = {
+type ClipMetadata = {
+  transcription_id: string;
+  start_seconds: number;
+  end_seconds: number;
+  style: "balanced" | "curiosity" | "educational" | "playful";
+  model_name: string;
+  transcript_fingerprint: string;
+  generated_at: string;
+  cached: boolean;
+  titles: string[];
+  description: string;
+  hashtags: string[];
+  keywords: string[];
+  thumbnail_idea: string;
+  classification: string;
+};
+\ntype LocalHighlights = {
   transcription_id: string;
   model_name: string;
   transcript_fingerprint: string;
@@ -219,6 +235,12 @@ export default function App() {
   const [transcriptionMessage, setTranscriptionMessage] = useState("");
   const [transcriptDrafts, setTranscriptDrafts] = useState<Record<string, string>>({});
   const [localHighlights, setLocalHighlights] = useState<Record<string, LocalHighlights>>({});
+  const [clipMetadata, setClipMetadata] = useState<Record<string, ClipMetadata>>({});
+  const [metadataTaskId, setMetadataTaskId] = useState<string | null>(null);
+  const [metadataTargetKey, setMetadataTargetKey] = useState("");
+  const [metadataMessage, setMetadataMessage] = useState("");
+  const [metadataError, setMetadataError] = useState("");
+  const [metadataStyle, setMetadataStyle] = useState<ClipMetadata["style"]>("balanced");
   const [highlightAnalysisTaskId, setHighlightAnalysisTaskId] = useState<string | null>(null);
   const [highlightAnalysisTranscriptId, setHighlightAnalysisTranscriptId] = useState<string | null>(null);
   const [highlightAnalysisMessage, setHighlightAnalysisMessage] = useState("");
@@ -820,6 +842,86 @@ export default function App() {
     }
   }
 
+  function clipMetadataKey(transcriptionId: string, start: number, end: number, style: ClipMetadata["style"]) {
+    return transcriptionId + ":" + start.toFixed(3) + ":" + end.toFixed(3) + ":" + style;
+  }
+
+  async function generateClipMetadata(transcriptionId: string, start: number, end: number) {
+    if (metadataTaskId) return;
+    const style = metadataStyle;
+    const key = clipMetadataKey(transcriptionId, start, end, style);
+    const params = new URLSearchParams({
+      start_seconds: start.toFixed(3),
+      end_seconds: end.toFixed(3),
+      style,
+    });
+    setMetadataTargetKey(key);
+    setMetadataError("");
+    setMetadataMessage("Verificando propostas salvas…");
+    try {
+      const cachedResponse = await fetch(API + "/transcriptions/" + transcriptionId + "/metadata?" + params);
+      if (cachedResponse.ok) {
+        const result: ClipMetadata = await cachedResponse.json();
+        setClipMetadata((current) => ({ ...current, [key]: result }));
+        setMetadataMessage("Proposta carregada do cache local.");
+        return;
+      }
+      if (cachedResponse.status !== 404) {
+        throw new Error(await errorMessage(cachedResponse, "Não foi possível carregar a proposta salva."));
+      }
+      const started = await fetch(API + "/transcriptions/" + transcriptionId + "/metadata", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ start_seconds: start, end_seconds: end, style }),
+      });
+      if (!started.ok) throw new Error(await errorMessage(started, "Não foi possível gerar metadados locais."));
+      const task: Task = await started.json();
+      if (task.status === "completed") {
+        const cached = await fetch(API + "/transcriptions/" + transcriptionId + "/metadata?" + params);
+        if (!cached.ok) throw new Error(await errorMessage(cached, "Não foi possível carregar os metadados em cache."));
+        setClipMetadata((current) => ({ ...current, [key]: await cached.json() as ClipMetadata }));
+        setMetadataMessage("Proposta carregada do cache local.");
+        return;
+      }
+      setMetadataTaskId(task.id);
+      let state = task;
+      while (state.status !== "completed" && state.status !== "cancelled" && state.status !== "failed") {
+        setMetadataMessage(state.message + " · " + Math.round(state.progress) + "%");
+        await new Promise((resolve) => window.setTimeout(resolve, 1000));
+        const response = await fetch(API + "/tasks/" + task.id);
+        if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível acompanhar a geração de metadados."));
+        state = await response.json() as Task;
+        if (activeProject) await refreshTasks(activeProject.id);
+      }
+      if (state.status === "failed") throw new Error(state.error_message ?? "A geração local falhou.");
+      if (state.status === "cancelled") {
+        setMetadataMessage("Geração cancelada; nenhuma proposta foi salva.");
+        return;
+      }
+      const resultResponse = await fetch(API + "/transcriptions/" + transcriptionId + "/metadata?" + params);
+      if (!resultResponse.ok) throw new Error(await errorMessage(resultResponse, "Não foi possível carregar a proposta gerada."));
+      const result: ClipMetadata = await resultResponse.json();
+      setClipMetadata((current) => ({ ...current, [key]: result }));
+      setMetadataMessage("Propostas locais prontas para revisão.");
+      if (activeProject) await refreshTasks(activeProject.id);
+    } catch (error) {
+      setMetadataError(error instanceof Error ? error.message : "Falha ao gerar metadados locais.");
+    } finally {
+      setMetadataTaskId(null);
+    }
+  }
+
+  async function cancelMetadataGeneration() {
+    if (!metadataTaskId) return;
+    try {
+      const response = await fetch(API + "/tasks/" + metadataTaskId + "/cancel", { method: "POST" });
+      if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível cancelar a tarefa."));
+      setMetadataMessage("Cancelamento solicitado; a resposta local em andamento será descartada.");
+    } catch (error) {
+      setMetadataError(error instanceof Error ? error.message : "Não foi possível cancelar a geração.");
+    }
+  }
+
   async function cancelHighlightAnalysis() {
     if (!highlightAnalysisTaskId) return;
     try {
@@ -1260,6 +1362,37 @@ export default function App() {
                                                     >
                                                       Adicionar à sequência
                                                     </button>
+                                                    <label>
+                                                      Estilo dos metadados
+                                                      <select value={metadataStyle} onChange={(event) => setMetadataStyle(event.target.value as ClipMetadata["style"])}>
+                                                        <option value="balanced">Claro</option>
+                                                        <option value="curiosity">Curiosidade sem clickbait</option>
+                                                        <option value="educational">Informativo</option>
+                                                        <option value="playful">Leve quando o trecho permitir</option>
+                                                      </select>
+                                                    </label>
+                                                    <button className="button quiet" type="button"
+                                                      disabled={metadataTaskId !== null}
+                                                      onClick={() => void generateClipMetadata(transcript.id, suggestion.start_seconds, suggestion.end_seconds)}>
+                                                      {metadataTargetKey === clipMetadataKey(transcript.id, suggestion.start_seconds, suggestion.end_seconds, metadataStyle) && metadataMessage
+                                                        ? metadataMessage : "Gerar títulos e metadados locais"}
+                                                    </button>
+                                                    {metadataTaskId && metadataTargetKey === clipMetadataKey(transcript.id, suggestion.start_seconds, suggestion.end_seconds, metadataStyle) && (
+                                                      <button className="button quiet" type="button" onClick={() => void cancelMetadataGeneration()}>Cancelar geração</button>
+                                                    )}
+                                                    {metadataError && metadataTargetKey === clipMetadataKey(transcript.id, suggestion.start_seconds, suggestion.end_seconds, metadataStyle) && <p role="alert">{metadataError}</p>}
+                                                    {clipMetadata[clipMetadataKey(transcript.id, suggestion.start_seconds, suggestion.end_seconds, metadataStyle)] && (
+                                                      <details>
+                                                        <summary>Revisar títulos, descrição e hashtags</summary>
+                                                        <p>Modelo local: {clipMetadata[clipMetadataKey(transcript.id, suggestion.start_seconds, suggestion.end_seconds, metadataStyle)].model_name}. Confira antes de usar; nada é publicado automaticamente.</p>
+                                                        <ol>{clipMetadata[clipMetadataKey(transcript.id, suggestion.start_seconds, suggestion.end_seconds, metadataStyle)].titles.map((title) => <li key={title}>{title}</li>)}</ol>
+                                                        <p>{clipMetadata[clipMetadataKey(transcript.id, suggestion.start_seconds, suggestion.end_seconds, metadataStyle)].description}</p>
+                                                        <p>{clipMetadata[clipMetadataKey(transcript.id, suggestion.start_seconds, suggestion.end_seconds, metadataStyle)].hashtags.map((tag) => "#" + tag).join(" ")}</p>
+                                                        <p>Palavras-chave: {clipMetadata[clipMetadataKey(transcript.id, suggestion.start_seconds, suggestion.end_seconds, metadataStyle)].keywords.join(", ")}</p>
+                                                        <p>Classificação: {clipMetadata[clipMetadataKey(transcript.id, suggestion.start_seconds, suggestion.end_seconds, metadataStyle)].classification}</p>
+                                                        <p>Ideia de thumbnail: {clipMetadata[clipMetadataKey(transcript.id, suggestion.start_seconds, suggestion.end_seconds, metadataStyle)].thumbnail_idea}</p>
+                                                      </details>
+                                                    )}
                                                   </div>
                                                 </li>
                                               ))}
