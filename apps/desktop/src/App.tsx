@@ -1742,7 +1742,7 @@ export default function App() {
                     return (
                       <li key={task.id}>
                         <span>
-                          {task.kind === "transcription" ? "Transcrição" : task.kind === "highlight_analysis" ? "Análise contextual" : task.kind}
+                          {task.kind === "transcription" ? "Transcrição" : task.kind === "highlight_analysis" ? "Análise contextual" : task.kind === "metadata_generation" ? "Metadados de corte" : task.kind}
                           {" · "}{statusLabel[task.status] ?? task.status}
                           {task.status === "running" ? " · " + Math.round(task.progress) + "%" : ""}
                           {" · "}{task.message}
