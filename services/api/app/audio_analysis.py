@@ -1,0 +1,243 @@
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+from typing import Callable
+
+from fastapi import HTTPException
+
+from .database import connect
+
+ANALYZER_VERSION = "ffmpeg-silencedetect-v1"
+DEFAULT_THRESHOLD_DBFS = -42.0
+DEFAULT_MIN_SILENCE_SECONDS = 0.25
+
+
+class AudioAnalysisError(Exception):
+    pass
+
+
+class AudioAnalysisCancelled(Exception):
+    pass
+
+
+def _finite(value: float, name: str) -> float:
+    if not math.isfinite(value):
+        raise HTTPException(status_code=422, detail=f"{name} must be finite.")
+    return value
+
+
+def analyze_audio(
+    source: Path,
+    duration_seconds: float,
+    threshold_dbfs: float = DEFAULT_THRESHOLD_DBFS,
+    min_silence_seconds: float = DEFAULT_MIN_SILENCE_SECONDS,
+    is_cancelled: Callable[[], bool] | None = None,
+) -> dict[str, object]:
+    duration_seconds = _finite(duration_seconds, "Media duration")
+    threshold_dbfs = _finite(threshold_dbfs, "Silence threshold")
+    min_silence_seconds = _finite(min_silence_seconds, "Minimum silence")
+    if duration_seconds <= 0 or not -80 <= threshold_dbfs <= -10 or not 0.1 <= min_silence_seconds <= 30:
+        raise HTTPException(status_code=422, detail="Audio analysis settings are outside the supported range.")
+    if not source.is_file():
+        raise AudioAnalysisError("The local media file is missing.")
+    configured = os.environ.get("AI_VIDEO_STUDIO_FFMPEG", "ffmpeg")
+    executable = shutil.which(configured)
+    if not executable:
+        raise AudioAnalysisError("FFmpeg is not installed or is unavailable on PATH.")
+
+    filter_chain = (
+        "asetpts=PTS-STARTPTS,aformat=sample_rates=8000:channel_layouts=mono,"
+        f"silencedetect=noise={threshold_dbfs:.2f}dB:d={min_silence_seconds:.3f},"
+        "astats=metadata=0:reset=0"
+    )
+    command = [
+        executable, "-nostdin", "-hide_banner", "-loglevel", "info", "-nostats",
+        "-protocol_whitelist", "file,pipe,crypto,data", "-i", str(source),
+        "-vn", "-ac", "1", "-ar", "8000", "-af", filter_chain, "-f", "null", "-",
+    ]
+    timeout_seconds = min(3600.0, max(300.0, duration_seconds * 6 + 30))
+    started = time.monotonic()
+    try:
+        with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as log_file:
+            process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=log_file, text=True)
+            while process.poll() is None:
+                if is_cancelled and is_cancelled():
+                    process.terminate()
+                    try:
+                        process.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=3)
+                    raise AudioAnalysisCancelled()
+                if time.monotonic() - started > timeout_seconds:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=3)
+                    raise AudioAnalysisError("Local audio analysis timed out.")
+                time.sleep(0.1)
+            log_file.seek(0)
+            output = log_file.read()
+    except AudioAnalysisCancelled:
+        raise
+    except AudioAnalysisError:
+        raise
+    except OSError as error:
+        raise AudioAnalysisError("FFmpeg could not analyze the local audio.") from error
+
+    if process.returncode != 0:
+        raise AudioAnalysisError("FFmpeg could not analyze this audio stream.")
+
+    silence_intervals: list[dict[str, float]] = []
+    pending_start: float | None = None
+    start_pattern = re.compile(r"silence_start:\s*(-?\d+(?:\.\d+)?)")
+    end_pattern = re.compile(r"silence_end:\s*(-?\d+(?:\.\d+)?)")
+    duration_pattern = re.compile(r"silence_duration:\s*(\d+(?:\.\d+)?)")
+    for line in output.splitlines():
+        start_match = start_pattern.search(line)
+        if start_match:
+            pending_start = max(0.0, min(duration_seconds, float(start_match.group(1))))
+        end_match = end_pattern.search(line)
+        if end_match:
+            end = max(0.0, min(duration_seconds, float(end_match.group(1))))
+            duration_match = duration_pattern.search(line)
+            start = pending_start if pending_start is not None else (
+                end - float(duration_match.group(1)) if duration_match else end
+            )
+            start = max(0.0, min(end, start))
+            if end - start >= min_silence_seconds:
+                silence_intervals.append({
+                    "start_seconds": round(start, 3),
+                    "end_seconds": round(end, 3),
+                    "duration_seconds": round(end - start, 3),
+                })
+            pending_start = None
+    if pending_start is not None and duration_seconds - pending_start >= min_silence_seconds:
+        silence_intervals.append({
+            "start_seconds": round(pending_start, 3),
+            "end_seconds": round(duration_seconds, 3),
+            "duration_seconds": round(duration_seconds - pending_start, 3),
+        })
+
+    rms_values = re.findall(r"RMS level dB:\s*(-?inf|-?\d+(?:\.\d+)?)", output, re.IGNORECASE)
+    peak_values = re.findall(r"Peak level dB:\s*(-?inf|-?\d+(?:\.\d+)?)", output, re.IGNORECASE)
+
+    def finite_level(values: list[str]) -> float | None:
+        if not values or values[-1].casefold() in {"inf", "-inf"}:
+            return None
+        value = float(values[-1])
+        return round(value, 2) if math.isfinite(value) else None
+
+    return {
+        "duration_seconds": round(duration_seconds, 3),
+        "sample_rate_hz": 8000,
+        "threshold_dbfs": threshold_dbfs,
+        "minimum_silence_seconds": min_silence_seconds,
+        "rms_dbfs": finite_level(rms_values),
+        "peak_dbfs": finite_level(peak_values),
+        "silence_intervals": silence_intervals,
+        "analyzer_version": ANALYZER_VERSION,
+    }
+
+
+def _task_is_cancelled(task_id: str) -> bool:
+    with connect() as connection:
+        row = connection.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
+    return not row or row["status"] in {"cancel_requested", "cancelled"}
+
+
+def run_audio_analysis_task(task_id: str) -> None:
+    from datetime import datetime, timezone
+
+    now = lambda: datetime.now(timezone.utc).isoformat(timespec="seconds")
+    with connect() as connection:
+        task = connection.execute(
+            """
+            SELECT t.id, t.status, t.media_id, t.result_id, j.threshold_dbfs,
+                   j.min_silence_seconds, m.stored_path, m.duration_seconds
+            FROM tasks t
+            JOIN audio_analysis_jobs j ON j.task_id=t.id
+            JOIN media m ON m.id=t.media_id
+            WHERE t.id=? AND t.kind='audio_analysis'
+            """,
+            (task_id,),
+        ).fetchone()
+        if not task or task["status"] != "queued":
+            return
+        cache = connection.execute(
+            "SELECT result_json FROM audio_analysis_cache WHERE cache_key=?",
+            (task["result_id"],),
+        ).fetchone()
+        if cache:
+            connection.execute(
+                "UPDATE tasks SET status='completed', progress=100, message='Resultado reutilizado do cache local.', error_message=NULL, updated_at=? WHERE id=?",
+                (now(), task_id),
+            )
+            return
+        connection.execute(
+            "UPDATE tasks SET status='running', progress=0, message='Medindo energia e silêncio no áudio local.', updated_at=? WHERE id=?",
+            (now(), task_id),
+        )
+
+    try:
+        result = analyze_audio(
+            Path(task["stored_path"]),
+            float(task["duration_seconds"]),
+            float(task["threshold_dbfs"]),
+            float(task["min_silence_seconds"]),
+            is_cancelled=lambda: _task_is_cancelled(task_id),
+        )
+        if _task_is_cancelled(task_id):
+            raise AudioAnalysisCancelled()
+        result["media_id"] = task["media_id"]
+        result["cached"] = False
+        with connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            current = connection.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
+            if not current or current["status"] != "running":
+                if current and current["status"] == "cancel_requested":
+                    connection.execute(
+                        "UPDATE tasks SET status='cancelled', progress=0, message='Análise de áudio cancelada.', error_message=NULL, updated_at=? WHERE id=?",
+                        (now(), task_id),
+                    )
+                return
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO audio_analysis_cache (
+                    cache_key, media_id, analyzer_version, threshold_dbfs,
+                    min_silence_seconds, result_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    task["result_id"], task["media_id"], ANALYZER_VERSION,
+                    task["threshold_dbfs"], task["min_silence_seconds"],
+                    json.dumps(result, separators=(",", ":")), now(),
+                ),
+            )
+            connection.execute(
+                "UPDATE tasks SET status='completed', progress=100, message='Análise local de energia e silêncio concluída.', error_message=NULL, updated_at=? WHERE id=? AND status='running'",
+                (now(), task_id),
+            )
+    except AudioAnalysisCancelled:
+        with connect() as connection:
+            connection.execute(
+                "UPDATE tasks SET status='cancelled', progress=0, message='Análise de áudio cancelada.', error_message=NULL, updated_at=? WHERE id=? AND status IN ('running','cancel_requested')",
+                (now(), task_id),
+            )
+    except Exception as error:
+        message = error.args[0] if isinstance(error, AudioAnalysisError) and error.args else "Análise local de áudio falhou."
+        with connect() as connection:
+            connection.execute(
+                "UPDATE tasks SET status='failed', progress=0, message='Análise local de áudio falhou.', error_message=?, updated_at=? WHERE id=? AND status IN ('running','cancel_requested')",
+                (str(message)[:200], now(), task_id),
+            )
