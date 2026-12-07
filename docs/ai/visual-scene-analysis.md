@@ -6,9 +6,9 @@ Funcionalidade experimental. O motor usa o filtro `scdet` do FFmpeg para localiz
 
 O motor recebe o vídeo local sem enviar mídia pela rede. Analisa o primeiro stream de vídeo (`0:v:0`), aplica autorrotação padrão do FFmpeg, limita a imagem a 640×360 antes da detecção e processa frames em fluxo. O `setpts=PTS-STARTPTS` define o timestamp do primeiro frame decodificado como zero; os PTS dos frames seguintes são mantidos, inclusive para vídeo com FPS variável. Esses segundos são relativos ao início visual usado pelo player. Áudio, faixas de vídeo posteriores e seus offsets em relação à primeira faixa não alteram os marcadores. Arquivos com timestamps inconsistentes precisam ser conferidos no player.
 
-`scdet` retorna score de mudança em porcentagem. O contrato entrega `intensity` normalizado para 0–1. Sensibilidade (0,1–0,9; padrão 0,6) mapeia para threshold FFmpeg `24 − 25 × sensitivity`; valor maior baixa o threshold. O intervalo mínimo (0,1–30 s; padrão 1 s) junta ocorrências próximas e preserva a de maior intensidade. Os tempos são arredondados para milissegundos. Eventos são `scene_change`; durações de transições graduais não são inferidas.
+`scdet` retorna score de mudança em porcentagem. O parser associa cada score ao registro do mesmo frame, descarta PTS negativos, inválidos, fora da duração ou fora de ordem e conserva eventos em ordem cronológica. O contrato entrega `intensity` normalizado para 0–1. Sensibilidade (0,1–0,9; padrão 0,6) mapeia para threshold FFmpeg `24 − 25 × sensitivity`; valor maior baixa o threshold. O intervalo mínimo (0,1–30 s; padrão 1 s) junta ocorrências próximas e preserva a de maior intensidade. Os tempos são arredondados para milissegundos. Eventos são `scene_change`; durações de transições graduais não são inferidas.
 
-Movimento, animação, flashes e iluminação podem produzir falsos positivos; dissolvências e transições lentas podem não aparecer. Não há benchmark executado neste ambiente nem validação de precisão em mídia real. Veja o [ADR 0003](../architecture/adr/0003-local-visual-scene-analysis.md).
+Movimento, animação, flashes e iluminação podem produzir falsos positivos; dissolvências e transições lentas podem não aparecer. Não há benchmark executado neste computador nem validação de precisão em gravações reais. A CI mede tempo em vídeo sintético e contém um fixture visual anotado com fronteiras esperadas; esses resultados não substituem avaliação independente em material real. Veja o [ADR 0003](../architecture/adr/0003-local-visual-scene-analysis.md).
 
 ## API local
 
@@ -23,11 +23,11 @@ Formato do resultado: identificador da mídia, versão/configuração do analisa
 
 As tabelas SQLite `visual_analysis_jobs` e `visual_analysis_cache` são criadas sem alterar tabelas existentes. A chave de cache contém identidade/hash do conteúdo, versão do analisador, sensibilidade e intervalo mínimo. Até 10 variantes recentes são retidas por mídia; exclusão do projeto/mídia apaga os resultados relacionados. Se uma variante foi removida, a solicitação recalcula.
 
-O motor usa o scheduler local compartilhado, FFmpeg como lista de argumentos sem shell e whitelist de protocolos `file,pipe,crypto,data`. O log temporário tem limite de 8 MiB, o resultado tem limite de 20 mil eventos e o timeout varia de 5 a 60 minutos conforme a duração. Escala limitada e fluxo incremental evitam manter todos os frames na memória. Cancelamento envia terminate e escala para kill após 3 segundos. Um reinício marca a tarefa em execução como interrompida; resultados completos em cache podem ser reabertos.
+O motor usa o scheduler local compartilhado, FFmpeg como lista de argumentos sem shell e whitelist de protocolos `file,pipe,crypto,data`. O log temporário tem limite de 8 MiB, o resultado tem limite de 20 mil eventos e o timeout varia de 5 a 60 minutos conforme a duração. Escala limitada e fluxo incremental evitam manter todos os frames na memória. Cancelamento e falhas durante o acompanhamento encerram o processo com terminate e escalam para kill após 3 segundos. Um reinício marca a tarefa em execução como interrompida; resultados completos em cache podem ser reabertos.
 
 ## Testes e benchmark
 
-O teste automatizado gera mídia FFV1 sintética local para cortes de cores, três cenas, cena preta estática, padrão em movimento pequeno, FPS/resolução distintos, PTS variáveis e deslocados, cache e validação de parâmetros. Também verifica arquivo sem stream de vídeo e cancelamento real do subprocesso.
+Os testes automatizados geram mídia FFV1 sintética local para cortes de cores, três cenas, cena preta estática, padrão em movimento pequeno, FPS/resolução distintos, PTS variáveis e deslocados, múltiplos streams, cache e validação de parâmetros. Um fixture anotado usa vermelho→verde→azul→branco, com três fronteiras esperadas em 0,8/1,6/2,4 s; calcula falsos positivos/falsos negativos com tolerância de 0,15 s e exige 0/0 na sensibilidade 0,9. No run 420, a sensibilidade padrão 0,6 deixou de detectar vermelho→verde neste fixture (1 falso negativo e 0 falso positivo); esse resultado isolado não é uma taxa geral, mas mostra por que a sensibilidade e as limitações precisam ser revisadas. Nenhum desses fixtures estima precisão em gravações. Também se verifica mídia somente de áudio, arquivo corrompido, cancelamento real, encerramento do processo se o callback falhar, timestamps inválidos e rotação quando a build FFmpeg consegue escrever o fixture. O teste de rotação pula explicitamente se o FFmpeg não preservar os metadados.
 
 Para registrar benchmark reproduzível, use Python 3.11+, FFmpeg com `libx264` e `scdet`, execute a partir de `services/api`:
 
@@ -35,9 +35,21 @@ Para registrar benchmark reproduzível, use Python 3.11+, FFmpeg com `libx264` e
 python ../../scripts/benchmark_visual_analysis.py
 ```
 
-O script gera padrões sintéticos de 15 e 60 segundos em 1280×720 e 1920×1080 e reporta sistema operacional, Python, tamanho do arquivo, tempo de análise, fator de tempo real e eventos. Compare resultados apenas em hardware/versões de FFmpeg anotados. A matriz sintética mede custo e não qualidade editorial.
+O script gera padrões `testsrc2` sintéticos de 15 e 60 segundos em 1280×720 e 1920×1080 a 30 FPS, codificados com H.264/libx264, preset ultrafast e CRF 30. Reporta sistema operacional, processador informado pelo sistema, Python, FFmpeg, codec, preset, CRF, FPS, resolução, duração, tamanho do arquivo, tempo de análise e eventos. Compare resultados apenas em hardware/versões de FFmpeg anotados. A matriz sintética mede custo e não qualidade editorial.
 
 O workflow Quality executa esse script após a suíte API; a saída JSON fica no log do job `api`. Essa medida descreve apenas o runner Ubuntu hospedado pelo GitHub. Compare também em computadores de referência Windows/macOS/Linux antes de usar o resultado para dimensionar recursos do produto.
 
-Pendências: rodar e publicar resultados em hardware de referência Windows/macOS/Linux, medir falso positivo/negativo com exemplos anotados, verificar filtro em builds FFmpeg sem `scdet`, exercitar VFR/rotação e offsets multimídia em amostras dedicadas e avaliar detecção gradual antes de prometer suporte.
+### Baseline CI registrada
 
+Execução em 2026-12-07, [Quality run 419](https://github.com/matheus152523/ai-video-studio/actions/runs/47769773208), runner Ubuntu 26.04 hospedado pelo GitHub, kernel Linux 7.0.0-1020-azure x86_64, Python 3.11.18 e FFmpeg 8.0.1-3ubuntu2. O runner não informou modelo de CPU (`platform.processor()` veio vazio). Medida de parede para somente a análise, após gerar cada arquivo sintético `testsrc2` e codificá-lo como H.264 ultrafast:
+
+| Duração | Resolução | Tamanho gerado | Tempo de análise | Fator tempo real | Eventos |
+|---:|---:|---:|---:|---:|---:|
+| 15 s | 1280×720 | 8.686.731 bytes | 0,431 s | 34,831× | 0 |
+| 15 s | 1920×1080 | 17.900.396 bytes | 0,625 s | 24,001× | 0 |
+| 60 s | 1280×720 | 34.853.096 bytes | 1,169 s | 51,313× | 0 |
+| 60 s | 1920×1080 | 71.738.768 bytes | 1,990 s | 30,158× | 0 |
+
+Os padrões contêm movimento sintético simples e nenhuma mudança abrupta; os quatro resultados sem eventos são esperados. Esses tempos medem somente esse runner e codec/padrão altamente compressível; não predizem desempenho em gravações reais, codecs diferentes ou computadores do usuário. O benchmark não mede RSS/memória.
+
+Pendências: rodar e publicar resultados em computadores de referência Windows/macOS/Linux; avaliar falsos positivos e negativos em gravações anotadas e autorizadas; verificar builds FFmpeg sem `scdet`; e avaliar detecção gradual antes de prometer suporte. Rotação, VFR, offset, streams múltiplos e ausência de vídeo têm cobertura sintética na CI, mas não validação abrangente em formatos reais de câmera.

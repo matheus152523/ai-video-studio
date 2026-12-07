@@ -40,5 +40,4 @@ Estado revisado em 2026-12-07. O produto segue em desenvolvimento; fases descrev
 
 ## Próximo incremento recomendado
 
-Revisar a branch `codex/visual-scene-analysis`, aguardar Quality e avaliar os resultados do benchmark reproduzível em hardware documentado. Em seguida, rotular exemplos sintéticos e autorizados para medir falsos positivos/negativos; estudar detecção de transições graduais antes de qualquer fusão multimodal.
-
+Concluir a revisão humana do PR `codex/visual-scene-analysis`. A CI cobre os casos sintéticos e registra benchmark apenas no runner hospedado; medir custo em computadores de referência e falsos positivos/negativos em gravações anotadas e autorizadas antes de tratar a detecção visual como estável ou iniciar fusão multimodal. Estudar transições graduais separadamente.

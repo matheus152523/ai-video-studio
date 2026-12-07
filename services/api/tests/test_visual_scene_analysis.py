@@ -141,7 +141,7 @@ def test_scene_analyzer_matches_annotated_synthetic_scene_boundaries(tmp_path):
     expected = [0.8, 1.6, 2.4]
 
     result = visual_scene_analysis.analyze_video_scenes(
-        source, duration, minimum_event_gap_seconds=0.2
+        source, duration, sensitivity=0.9, minimum_event_gap_seconds=0.2
     )
     detected = [event["timestamp_seconds"] for event in result["events"]]
     matched_expected: set[int] = set()
