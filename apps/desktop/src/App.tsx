@@ -262,6 +262,9 @@ export default function App() {
   });
   const [captionPresetName, setCaptionPresetName] = useState("");
   const [selectedCaptionPresetId, setSelectedCaptionPresetId] = useState("");
+  const [editCommandTexts, setEditCommandTexts] = useState<Record<string, string>>({});
+  const [editCommandProposals, setEditCommandProposals] = useState<Record<string, EditCommandPreview | undefined>>({});
+  const [editCommandLoading, setEditCommandLoading] = useState<Record<string, boolean>>({});
   const [clipAudioMix, setClipAudioMix] = useState<Record<string, AudioMix>>({});
   const [draftSaveStatus, setDraftSaveStatus] = useState<Record<string, DraftStatus | undefined>>({});
   const draftTimers = useRef<Record<string, number>>({});
@@ -1114,6 +1117,59 @@ export default function App() {
     }
   }
 
+  async function previewEditCommand(mediaId: string) {
+    const command = (editCommandTexts[mediaId] ?? "").trim();
+    if (command.length < 2 || command.length > 300) {
+      setApiError("Escreva um comando de 2 a 300 caracteres.");
+      return;
+    }
+    setEditCommandLoading((current) => ({ ...current, [mediaId]: true }));
+    setEditCommandProposals((current) => ({ ...current, [mediaId]: undefined }));
+    try {
+      const response = await fetch(API + "/edit-command/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ command }),
+      });
+      if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível interpretar o comando no modelo local."));
+      const proposal: EditCommandPreview = await response.json();
+      setEditCommandProposals((current) => ({ ...current, [mediaId]: proposal }));
+      setApiError("");
+    } catch (error) {
+      setApiError(error instanceof Error ? error.message : "Falha ao interpretar o comando local.");
+    } finally {
+      setEditCommandLoading((current) => ({ ...current, [mediaId]: false }));
+    }
+  }
+
+  function applyEditCommand(item: Media, transcript: Transcript | undefined) {
+    const proposal = editCommandProposals[item.id];
+    if (!proposal || proposal.action === "unsupported") return;
+    if (proposal.action === "increase_caption_size") {
+      const current = captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE;
+      const fontSize = Math.min(100, current.fontSize + proposal.amount);
+      setCaptionStyles((styles) => ({ ...styles, [item.id]: { ...current, fontSize } }));
+      setApiError(fontSize === current.fontSize ? "A legenda já está no tamanho máximo." : "");
+    } else if (proposal.action === "set_aspect_ratio") {
+      const range = clipRanges[item.id] ?? { start: "0", end: String(Math.min(item.duration_seconds, 30)) };
+      const framing = { ...(clipFraming[item.id] ?? DEFAULT_FRAMING), fitMode: proposal.fit_mode };
+      setClipAspects((current) => ({ ...current, [item.id]: proposal.aspect_ratio }));
+      setClipFraming((current) => ({ ...current, [item.id]: framing }));
+      updateClipRange(item.id, range, proposal.aspect_ratio, framing);
+      setApiError("");
+    } else if (proposal.action === "enable_word_highlight") {
+      const hasWordTimestamps = transcript?.segments.some((segment) => segment.words.length > 0) ?? false;
+      if (!hasWordTimestamps) {
+        setApiError("A proposta precisa de timestamps por palavra. Gere ou atualize a transcrição local antes de aplicar.");
+        return;
+      }
+      setClipBurnCaptions((current) => ({ ...current, [item.id]: true }));
+      setClipHighlightWords((current) => ({ ...current, [item.id]: true }));
+      setApiError("");
+    }
+    setEditCommandProposals((current) => ({ ...current, [item.id]: undefined }));
+  }
+
   function persistCaptionPresets(next: CaptionPreset[]) {
     try {
       window.localStorage.setItem(CAPTION_PRESETS_STORAGE_KEY, JSON.stringify(next));
@@ -1889,6 +1945,36 @@ export default function App() {
                             <button className="button quiet" type="button" disabled={!captionPresetName.trim()} onClick={() => saveCaptionPreset(item)}>Salvar estilo atual</button>
                             <button className="button quiet" type="button" disabled={!selectedCaptionPresetId} onClick={() => applyCaptionPreset(item, transcriptForMedia)}>Aplicar modelo</button>
                             <button className="button quiet" type="button" disabled={!selectedCaptionPresetId} onClick={deleteCaptionPreset}>Excluir modelo</button>
+                            <label>
+                              Comando de edição em linguagem natural
+                              <input type="text" maxLength={300} value={editCommandTexts[item.id] ?? ""}
+                                placeholder="Ex.: Aumente as legendas ou crie uma versão vertical"
+                                onChange={(event) => {
+                                  setEditCommandTexts((current) => ({ ...current, [item.id]: event.target.value }));
+                                  setEditCommandProposals((current) => ({ ...current, [item.id]: undefined }));
+                                }} />
+                              <small>O modelo Ollama local propõe uma mudança revisável. Só o comando é enviado ao serviço local; vídeo e transcrição não são enviados.</small>
+                            </label>
+                            <button className="button quiet" type="button" disabled={editCommandLoading[item.id] ?? false}
+                              onClick={() => void previewEditCommand(item.id)}>
+                              {editCommandLoading[item.id] ? "Interpretando localmente…" : "Pré-visualizar comando"}
+                            </button>
+                            {editCommandProposals[item.id] && (
+                              <div className="local-command-proposal" role="status">
+                                <strong>Proposta de {editCommandProposals[item.id]!.model_name}</strong>
+                                <p>{editCommandProposals[item.id]!.action === "increase_caption_size"
+                                  ? "Aumentar o tamanho da legenda em " + editCommandProposals[item.id]!.amount + " px."
+                                  : editCommandProposals[item.id]!.action === "set_aspect_ratio"
+                                    ? "Mudar o formato para " + editCommandProposals[item.id]!.aspect_ratio + " (" + (editCommandProposals[item.id]!.fit_mode === "fill" ? "preencher" : "ajustar") + ")."
+                                    : editCommandProposals[item.id]!.action === "enable_word_highlight"
+                                      ? "Ativar o destaque palavra por palavra."
+                                      : "Nenhuma ação suportada foi proposta."}</p>
+                                <p>{editCommandProposals[item.id]!.reason}</p>
+                                <button className="button quiet" type="button"
+                                  disabled={editCommandProposals[item.id]!.action === "unsupported"}
+                                  onClick={() => applyEditCommand(item, transcriptForMedia)}>Aplicar proposta</button>
+                              </div>
+                            )}
                             <label>
                               Faixa de áudio adicional
                               <select value={(clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).mediaId}
