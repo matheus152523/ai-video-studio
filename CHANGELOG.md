@@ -5,6 +5,7 @@ Mudanças relevantes do AI Video Studio.
 ## Ainda sem versão publicada — estado atual em desenvolvimento
 
 ### Adicionado
+- Geração local revisável de três títulos, descrição, hashtags, palavras-chave, classificação e conceito de thumbnail por intervalo da transcrição, com cache por texto, modelo, intervalo e estilo.
 - Limite local configurável para tarefas simultâneas de transcrição, busca semântica e análise contextual (padrão 1, faixa 1–8), com valor ativo no diagnóstico do sistema.
 - Favoritos e tags locais por projeto, com migração SQLite compatível e preservação em backup/restauração.
 - Prévia do enquadramento antes do render e reordenação de intervalos na fila de montagens.
