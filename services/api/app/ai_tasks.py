@@ -205,7 +205,10 @@ def run_local_metadata_task(task_id: str) -> None:
             ).fetchone()
             if not current or current["status"] != "running":
                 if current and current["status"] == "cancel_requested":
-                    _finish_cancelled(task_id)
+                    connection.execute(
+                        "UPDATE tasks SET status='cancelled', progress=0, message='Geração de metadados cancelada.', error_message=NULL, updated_at=? WHERE id=? AND status='cancel_requested'",
+                        (_now(), task_id),
+                    )
                 return
             if not latest or hashlib.sha256(latest["segments_json"].encode("utf-8")).hexdigest() != fingerprint:
                 connection.execute(
