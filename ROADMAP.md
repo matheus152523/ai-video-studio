@@ -10,6 +10,10 @@ Estado revisado em 2026-12-07. O produto segue em desenvolvimento; fases descrev
 
 **Parcial.** Há análise de transcrição por regras e ranking contextual opcional com Ollama local. A unidade acústica está incorporada: RMS/pico globais, silêncios locais, cache limitado e cancelável e comparação revisável com transcrição. A unidade visual inicial usa FFmpeg `scdet` em tarefa local cancelável, configura sensibilidade/espaçamento, normaliza timestamps, persiste resultados em cache e permite navegar pelos eventos no player. É experimental: qualidade editorial, falsos positivos/negativos, transições graduais e benchmarks em computadores de referência ainda precisam de validação. Não classificar cenas como interessantes nem chamar pontuações de previsão de viralidade.
 
+### AI Clip Intelligence 2.0 — etapa inicial
+
+Implementados nesta branch: contrato de tempo de mídia com offsets explícitos, métricas temporais de avaliação e harness para o ranking atual. Ainda não há conjunto humano anotado; não há resultados de qualidade. Próximo: medir offsets de áudio/vídeo/transcrição em mídia sintética, integrar RMS/pico por janela com cache versionado e avaliar candidatos por ablação antes de alterar o ranking.
+
 ## Fase C — Reenquadramento inteligente
 
 **Parcial.** Ajuste e preenchimento com foco manual estão disponíveis. Detecção/rastreamento temporal de pessoas, suavização e layouts dinâmicos ainda não existem; avaliar licença, privacidade, desempenho e testes multiplataforma antes de escolher modelos.

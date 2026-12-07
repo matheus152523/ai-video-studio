@@ -22,6 +22,12 @@ Correções aplicadas:
 - Ao reabrir um projeto, restaura resultados concluídos disponíveis; impede chamadas duplicadas no início da análise.
 - Aumenta a cobertura sintética para silêncio total, intervalos iniciais/intermediários/finais, tom, ruído, estéreo, duração divergente, offset de timestamps, concorrência, cache, restart e cancelamento.
 
+## AI Clip Intelligence 2.0 — etapa inicial
+
+Branch `codex/clip-intelligence-v2`, baseada no `main` após merge do PR #2 (`e212be8`). A auditoria encontrou que o ranking existente `context-ranker-v1` usa Ollama local e pontuações editoriais fornecidas pelo modelo; RMS/pico da análise acústica são globais; e o analisador visual normaliza ao primeiro frame, enquanto o áudio preserva PTS com `-copyts`.
+
+Esta unidade adiciona `TimelineAlignment` e harness local de avaliação com IoU e Precision/Recall@K. O harness registra versão/digest do modelo e exige anotações; ainda não existe dataset humano autorizado no repositório, então nenhuma métrica editorial ou comparação foi publicada. A conversão temporal é ferramenta de domínio e ainda não mede/persiste offsets reais nem funde resultados automaticamente. A próxima etapa é extrair offsets em fixtures com streams deslocados e desenvolver métricas acústicas por janela.
+
 ## Verificação
 
 O [Quality, run 414](https://github.com/matheus152523/ai-video-studio/actions/runs/47760325074) passou em API, desktop e verificações de pacote Linux, macOS e Windows. Após o squash, a [Quality 415](https://github.com/matheus152523/ai-video-studio/actions/runs/47764602068) da `main` e o SBOM 300 também passaram.
