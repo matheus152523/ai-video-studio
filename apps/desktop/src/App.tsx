@@ -3,6 +3,7 @@ import { suggestSpeechCuts } from "./speechGaps.mjs";
 import { isTauri } from "@tauri-apps/api/core";
 import { splitInterval, subtractInterval } from "./timelineCuts.mjs";
 import { appendCaptionPreset, parseCaptionPresets, removeCaptionPreset, type CaptionPreset } from "./captionPresets.mjs";
+import { toPlayerPresentationSeconds } from "./mediaTimeline.mjs";
 
 type HardwareReport = {
   operating_system: string;
@@ -102,7 +103,8 @@ type TranscriptEditHistory = { segment_index: number; can_undo: boolean; can_red
 type AudioSilenceInterval = { start_seconds: number; end_seconds: number; duration_seconds: number };
 type AudioAnalysis = { media_id: string; duration_seconds: number; sample_rate_hz: number; threshold_dbfs: number; minimum_silence_seconds: number; rms_dbfs: number | null; peak_dbfs: number | null; silence_intervals: AudioSilenceInterval[]; analyzer_version: string; cached: boolean };
 type VisualSceneEvent = { timestamp_seconds: number; event_type: "scene_change"; intensity: number; duration_seconds: number | null };
-type VisualAnalysis = { media_id: string; duration_seconds: number; sensitivity: number; minimum_event_gap_seconds: number; events: VisualSceneEvent[]; analyzer_version: string; evidence: Record<string, unknown>; limitations: string[]; cached: boolean };
+type TimelineEvidence = { canonical_domain: string; offset_to_canonical_seconds: number | null; offset_status: "measured" | "unknown" };
+type VisualAnalysis = { media_id: string; duration_seconds: number; sensitivity: number; minimum_event_gap_seconds: number; events: VisualSceneEvent[]; analyzer_version: string; evidence: Record<string, unknown>; timeline_alignment: TimelineEvidence | null; limitations: string[]; cached: boolean };
 
 type Transcript = {
   id: string;
@@ -1788,16 +1790,19 @@ export default function App() {
                                       <details>
                                         <summary>Revisar primeiros {Math.min(30, saved.events.length)} eventos ({saved.events.length} no total)</summary>
                                         <ol className="transcript-segments">
-                                          {saved.events.slice(0, 30).map((scene, index) => (
-                                            <li key={`${scene.timestamp_seconds}-${index}`}>
-                                              <time>{formatDuration(scene.timestamp_seconds)}</time>
-                                              <small>Intensidade visual {(scene.intensity * 100).toFixed(0)}%</small>
-                                              <button className="button quiet" type="button" onClick={() => {
-                                                const player = videoPlayers.current[item.id];
-                                                if (player) { player.currentTime = scene.timestamp_seconds; player.focus(); }
-                                              }}>Ir para a mudança</button>
-                                            </li>
-                                          ))}
+                                          {saved.events.slice(0, 30).map((scene, index) => {
+                                            const playerSeconds = toPlayerPresentationSeconds(scene.timestamp_seconds, saved.timeline_alignment);
+                                            return (
+                                              <li key={`${scene.timestamp_seconds}-${index}`}>
+                                                <time>{playerSeconds === null ? `Tempo local ${formatDuration(scene.timestamp_seconds)}` : formatDuration(playerSeconds)}</time>
+                                                <small>Intensidade visual {(scene.intensity * 100).toFixed(0)}%</small>
+                                                <button className="button quiet" type="button" disabled={playerSeconds === null} title={playerSeconds === null ? "Offset para a linha do tempo do player desconhecido." : undefined} onClick={() => {
+                                                  const player = videoPlayers.current[item.id];
+                                                  if (player && playerSeconds !== null) { player.currentTime = playerSeconds; player.focus(); }
+                                                }}>Ir para a mudança</button>
+                                              </li>
+                                            );
+                                          })}
                                         </ol>
                                       </details>
                                     )}
