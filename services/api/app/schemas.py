@@ -152,6 +152,7 @@ class ClipSequenceCreate(BaseModel):
 class ClipCreate(BaseModel):
     start_seconds: float = Field(ge=0)
     end_seconds: float = Field(gt=0)
+    playback_speed: float = Field(default=1.0, ge=0.5, le=2.0, allow_inf_nan=False)
     aspect_ratio: ClipAspectRatio = "original"
     fit_mode: ClipFitMode = "fit"
     focal_x: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
