@@ -795,7 +795,7 @@ export default function App() {
     const affected = batchRanges.filter((entry) => entry.mediaId === item.id && segment.start < entry.end && segment.end > entry.start);
     const sources = affected.length ? affected : [{
       key: "draft", mediaId: item.id, start: selectedStart, end: selectedEnd,
-      playbackSpeed: clipPlaybackSpeed[item.id] ?? 1, qualityPreset: clipQualityPreset[item.id] ?? "standard", aspectRatio: clipAspects[item.id] ?? "original", framing: clipFraming[item.id] ?? DEFAULT_FRAMING,
+      playbackSpeed: clipPlaybackSpeed[item.id] ?? 1, qualityPreset: clipQualityPreset[item.id] ?? "standard", transition: clipTransition[item.id] ?? "cut", transitionDuration: clipTransitionDuration[item.id] ?? 0.25, aspectRatio: clipAspects[item.id] ?? "original", framing: clipFraming[item.id] ?? DEFAULT_FRAMING,
       burnCaptions: clipBurnCaptions[item.id] ?? false, highlightWords: clipHighlightWords[item.id] ?? false,
       captionStyle: captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE, audioMix: clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX,
     }];
