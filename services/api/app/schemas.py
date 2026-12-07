@@ -282,6 +282,28 @@ class SemanticSearchCreate(BaseModel):
         return value
 
 
+class EditCommandCreate(BaseModel):
+    command: str = Field(min_length=2, max_length=300)
+
+    @field_validator("command")
+    @classmethod
+    def clean_command(cls, value: str) -> str:
+        value = " ".join(value.split())
+        if len(value) < 2:
+            raise ValueError("Editor command must contain at least two characters")
+        return value
+
+
+class EditCommandPreviewRead(BaseModel):
+    command: str
+    model_name: str
+    action: Literal["increase_caption_size", "set_aspect_ratio", "enable_word_highlight", "unsupported"]
+    amount: int = Field(ge=0, le=25)
+    aspect_ratio: ClipAspectRatio
+    fit_mode: ClipFitMode
+    reason: str = Field(min_length=1, max_length=160)
+
+
 class SemanticSearchHit(TranscriptSearchHit):
     similarity: float = Field(ge=-1, le=1)
 
