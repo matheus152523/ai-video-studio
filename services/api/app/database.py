@@ -308,6 +308,7 @@ def initialize_database() -> None:
                 analyzer_version TEXT NOT NULL,
                 threshold_dbfs REAL NOT NULL,
                 min_silence_seconds REAL NOT NULL,
+                window_seconds REAL NOT NULL DEFAULT 1.0,
                 result_json TEXT NOT NULL,
                 created_at TEXT NOT NULL
             )
@@ -319,10 +320,17 @@ def initialize_database() -> None:
                 task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
                 cache_key TEXT NOT NULL,
                 threshold_dbfs REAL NOT NULL,
-                min_silence_seconds REAL NOT NULL
+                min_silence_seconds REAL NOT NULL,
+                window_seconds REAL NOT NULL DEFAULT 1.0
             )
             """
         )
+        audio_cache_columns = {row["name"] for row in connection.execute("PRAGMA table_info(audio_analysis_cache)")}
+        if "window_seconds" not in audio_cache_columns:
+            connection.execute("ALTER TABLE audio_analysis_cache ADD COLUMN window_seconds REAL NOT NULL DEFAULT 1.0")
+        audio_job_columns = {row["name"] for row in connection.execute("PRAGMA table_info(audio_analysis_jobs)")}
+        if "window_seconds" not in audio_job_columns:
+            connection.execute("ALTER TABLE audio_analysis_jobs ADD COLUMN window_seconds REAL NOT NULL DEFAULT 1.0")
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS visual_analysis_cache (

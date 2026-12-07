@@ -10,6 +10,10 @@ Estado revisado em 2026-12-07. O produto segue em desenvolvimento; fases descrev
 
 **Parcial.** Há análise de transcrição por regras e ranking contextual opcional com Ollama local. A unidade acústica está incorporada: RMS/pico globais, silêncios locais, cache limitado e cancelável e comparação revisável com transcrição. A unidade visual inicial usa FFmpeg `scdet` em tarefa local cancelável, configura sensibilidade/espaçamento, normaliza timestamps, persiste resultados em cache e permite navegar pelos eventos no player. É experimental: qualidade editorial, falsos positivos/negativos, transições graduais e benchmarks em computadores de referência ainda precisam de validação. Não classificar cenas como interessantes nem chamar pontuações de previsão de viralidade.
 
+### AI Clip Intelligence 2.0 — etapa inicial
+
+Implementados nesta branch: contrato de tempo de mídia com offsets explícitos, métricas temporais de avaliação e harness para o ranking atual. Ainda não há conjunto humano anotado; não há resultados de qualidade. Próximo: medir offsets de áudio/vídeo/transcrição em mídia sintética, persistir e validar offsets reais em fixtures multimodais; a API já expõe RMS/pico por janelas locais, e o próximo passo é integrar essa evidência à geração e avaliação de candidatos, com ablação antes de alterar o ranking.
+
 ## Fase C — Reenquadramento inteligente
 
 **Parcial.** Ajuste e preenchimento com foco manual estão disponíveis. Detecção/rastreamento temporal de pessoas, suavização e layouts dinâmicos ainda não existem; avaliar licença, privacidade, desempenho e testes multiplataforma antes de escolher modelos.
@@ -40,4 +44,4 @@ Estado revisado em 2026-12-07. O produto segue em desenvolvimento; fases descrev
 
 ## Próximo incremento recomendado
 
-Concluir a revisão humana do PR `codex/visual-scene-analysis`. A CI cobre os casos sintéticos e registra benchmark apenas no runner hospedado; medir custo em computadores de referência e falsos positivos/negativos em gravações anotadas e autorizadas antes de tratar a detecção visual como estável ou iniciar fusão multimodal. Estudar transições graduais separadamente.
+Concluir a revisão humana do [PR #3](https://github.com/matheus152523/ai-video-studio/pull/3); não fazer merge automaticamente. Após merge confirmado pelo mantenedor, criar `codex/multimodal-timeline-alignment` a partir da `main` atualizada. Medir e persistir a origem real dos streams de áudio/vídeo/transcrição, validar PTS e mapeamento do player com fixtures de offset/VFR/múltiplas faixas e expor métricas acústicas no editor. Só então preparar geração de candidatos com evidências temporais rastreáveis; manter `context-ranker-v1` como referência e não fundir scores antes de avaliação por ablação.

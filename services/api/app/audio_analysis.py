@@ -14,8 +14,9 @@ from typing import Callable
 from fastapi import HTTPException
 
 from .database import connect
+from .audio_window_metrics import DEFAULT_WINDOW_SECONDS, MAX_WINDOW_SECONDS, MIN_WINDOW_SECONDS, parse_energy_windows
 
-ANALYZER_VERSION = "ffmpeg-silencedetect-v2"
+ANALYZER_VERSION = "ffmpeg-audio-window-v1"
 DEFAULT_THRESHOLD_DBFS = -42.0
 DEFAULT_MIN_SILENCE_SECONDS = 0.25
 MAX_ANALYSIS_LOG_BYTES = 8 * 1024 * 1024
@@ -58,11 +59,13 @@ def analyze_audio(
     threshold_dbfs: float = DEFAULT_THRESHOLD_DBFS,
     min_silence_seconds: float = DEFAULT_MIN_SILENCE_SECONDS,
     is_cancelled: Callable[[], bool] | None = None,
+    window_seconds: float = DEFAULT_WINDOW_SECONDS,
 ) -> dict[str, object]:
     duration_seconds = _finite(duration_seconds, "Media duration")
     threshold_dbfs = _finite(threshold_dbfs, "Silence threshold")
     min_silence_seconds = _finite(min_silence_seconds, "Minimum silence")
-    if duration_seconds <= 0 or not -80 <= threshold_dbfs <= -10 or not 0.1 <= min_silence_seconds <= 30:
+    window_seconds = _finite(window_seconds, "Energy window")
+    if duration_seconds <= 0 or not -80 <= threshold_dbfs <= -10 or not 0.1 <= min_silence_seconds <= 30 or not MIN_WINDOW_SECONDS <= window_seconds <= MAX_WINDOW_SECONDS:
         raise HTTPException(status_code=422, detail="Audio analysis settings are outside the supported range.")
     if not source.is_file():
         raise AudioAnalysisError("The local media file is missing.")
@@ -70,43 +73,61 @@ def analyze_audio(
     executable = shutil.which(configured)
     if not executable:
         raise AudioAnalysisError("FFmpeg is not installed or is unavailable on PATH.")
+    executable = str(Path(executable).resolve())
 
+    window_samples = round(window_seconds * 8000)
     filter_chain = (
         "aformat=sample_rates=8000,"
         f"silencedetect=noise={threshold_dbfs:.2f}dB:d={min_silence_seconds:.3f},"
-        "astats=metadata=0:reset=0"
+        "astats@global=metadata=0:reset=0,"
+        f"asetnsamples=n={window_samples}:p=0,"
+        "astats@window=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level+Peak_level,"
+        "ametadata=mode=print:file=energy-windows.txt"
     )
     command = [
         executable, "-nostdin", "-hide_banner", "-loglevel", "info", "-nostats", "-copyts",
-        "-protocol_whitelist", "file,pipe,crypto,data", "-i", str(source),
+        "-protocol_whitelist", "file,pipe,crypto,data", "-i", str(source.resolve()),
         "-map", "0:a:0", "-ar", "8000", "-af", filter_chain, "-f", "null", "-",
     ]
     timeout_seconds = min(3600.0, max(300.0, duration_seconds * 6 + 30))
     started = time.monotonic()
     try:
-        with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as log_file:
-            process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=log_file, text=True)
-            while process.poll() is None:
-                if is_cancelled and is_cancelled():
-                    _stop_process(process)
-                    raise AudioAnalysisCancelled()
-                if time.monotonic() - started > timeout_seconds:
-                    _stop_process(process)
-                    raise AudioAnalysisError("Local audio analysis timed out.")
+        with tempfile.TemporaryDirectory(prefix="ai-video-audio-windows-") as metadata_directory:
+            metadata_path = Path(metadata_directory) / "energy-windows.txt"
+            with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="replace") as log_file:
+                process = subprocess.Popen(
+                    command, stdout=subprocess.DEVNULL, stderr=log_file, text=True, cwd=metadata_directory
+                )
+                while process.poll() is None:
+                    if is_cancelled and is_cancelled():
+                        _stop_process(process)
+                        raise AudioAnalysisCancelled()
+                    if time.monotonic() - started > timeout_seconds:
+                        _stop_process(process)
+                        raise AudioAnalysisError("Local audio analysis timed out.")
+                    if os.fstat(log_file.fileno()).st_size > MAX_ANALYSIS_LOG_BYTES:
+                        _stop_process(process)
+                        raise AudioAnalysisError("FFmpeg produced too many analysis events; increase the minimum silence duration.")
+                    if metadata_path.exists() and metadata_path.stat().st_size > MAX_ANALYSIS_LOG_BYTES:
+                        _stop_process(process)
+                        raise AudioAnalysisError("FFmpeg produced too many energy windows to store safely.")
+                    time.sleep(0.1)
                 if os.fstat(log_file.fileno()).st_size > MAX_ANALYSIS_LOG_BYTES:
-                    _stop_process(process)
                     raise AudioAnalysisError("FFmpeg produced too many analysis events; increase the minimum silence duration.")
-                time.sleep(0.1)
-            if os.fstat(log_file.fileno()).st_size > MAX_ANALYSIS_LOG_BYTES:
-                raise AudioAnalysisError("FFmpeg produced too many analysis events; increase the minimum silence duration.")
-            log_file.seek(0)
-            output = log_file.read()
+                if metadata_path.exists() and metadata_path.stat().st_size > MAX_ANALYSIS_LOG_BYTES:
+                    raise AudioAnalysisError("FFmpeg produced too many energy windows to store safely.")
+                log_file.seek(0)
+                output = log_file.read()
+            metadata_output = metadata_path.read_text(encoding="utf-8", errors="replace") if metadata_path.exists() else ""
     except AudioAnalysisCancelled:
         raise
     except AudioAnalysisError:
         raise
     except OSError as error:
         raise AudioAnalysisError("FFmpeg could not analyze the local audio.") from error
+    finally:
+        if "process" in locals() and process.poll() is None:
+            _stop_process(process)
 
     if process.returncode != 0:
         raise AudioAnalysisError("FFmpeg could not analyze this audio stream.")
@@ -140,8 +161,13 @@ def analyze_audio(
     # FFmpeg reports the terminal PTS for a silence interval at end-of-stream.
     # Never extend it to the video's duration because audio may end earlier.
 
-    rms_values = re.findall(r"RMS level dB:\s*(-?inf|-?\d+(?:\.\d+)?)", output, re.IGNORECASE)
-    peak_values = re.findall(r"Peak level dB:\s*(-?inf|-?\d+(?:\.\d+)?)", output, re.IGNORECASE)
+    global_stats = "\n".join(line for line in output.splitlines() if "astats@global" in line)
+    rms_values = re.findall(r"RMS level dB:\s*(-?inf|-?\d+(?:\.\d+)?)", global_stats, re.IGNORECASE)
+    peak_values = re.findall(r"Peak level dB:\s*(-?inf|-?\d+(?:\.\d+)?)", global_stats, re.IGNORECASE)
+    try:
+        energy_windows = parse_energy_windows(metadata_output, duration_seconds, window_seconds)
+    except ValueError as error:
+        raise AudioAnalysisError("FFmpeg returned invalid or excessive energy-window metadata.") from error
 
     def finite_level(values: list[str]) -> float | None:
         if not values or values[-1].casefold() in {"inf", "-inf"}:
@@ -154,10 +180,13 @@ def analyze_audio(
         "sample_rate_hz": 8000,
         "threshold_dbfs": threshold_dbfs,
         "minimum_silence_seconds": min_silence_seconds,
+        "window_seconds": window_seconds,
+        "energy_windows": energy_windows,
         "rms_dbfs": finite_level(rms_values),
         "peak_dbfs": finite_level(peak_values),
         "silence_intervals": silence_intervals,
         "analyzer_version": ANALYZER_VERSION,
+        "timestamp_basis": "audio presentation timestamps preserved with -copyts",
     }
 
 
@@ -177,7 +206,7 @@ def run_audio_analysis_task(task_id: str) -> None:
         task = connection.execute(
             """
             SELECT t.id, t.status, t.media_id, t.result_id, j.threshold_dbfs,
-                   j.min_silence_seconds, m.stored_path, m.duration_seconds
+                   j.min_silence_seconds, j.window_seconds, m.stored_path, m.duration_seconds
             FROM tasks t
             JOIN audio_analysis_jobs j ON j.task_id=t.id
             JOIN media m ON m.id=t.media_id
@@ -211,6 +240,7 @@ def run_audio_analysis_task(task_id: str) -> None:
             float(task["threshold_dbfs"]),
             float(task["min_silence_seconds"]),
             is_cancelled=lambda: _task_is_cancelled(task_id),
+            window_seconds=float(task["window_seconds"]),
         )
         if _task_is_cancelled(task_id):
             raise AudioAnalysisCancelled()
@@ -230,12 +260,12 @@ def run_audio_analysis_task(task_id: str) -> None:
                 """
                 INSERT OR IGNORE INTO audio_analysis_cache (
                     cache_key, media_id, analyzer_version, threshold_dbfs,
-                    min_silence_seconds, result_json, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    min_silence_seconds, window_seconds, result_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     task["result_id"], task["media_id"], ANALYZER_VERSION,
-                    task["threshold_dbfs"], task["min_silence_seconds"],
+                    task["threshold_dbfs"], task["min_silence_seconds"], task["window_seconds"],
                     json.dumps(result, separators=(",", ":")), now(),
                 ),
             )
