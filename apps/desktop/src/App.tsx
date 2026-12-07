@@ -1266,6 +1266,10 @@ export default function App() {
                       start: "0",
                       end: String(Math.min(item.duration_seconds, 30)),
                     };
+                    const transcriptForMedia = transcripts.find((transcript) => transcript.media_id === item.id);
+                    const metadataKeyForRange = transcriptForMedia
+                      ? clipMetadataKey(transcriptForMedia.id, Number(range.start), Number(range.end), metadataStyle)
+                      : "";
                     return (
                       <li className="media-card" key={item.id}>
                         <div className="project-icon" aria-hidden="true">▶</div>
@@ -1667,6 +1671,33 @@ export default function App() {
                                 onChange={(event) => updateClipRange(item.id, { ...range, end: event.target.value })}
                               />
                             </label>
+                            {transcriptForMedia && (
+                              <>
+                                <label>
+                                  Estilo dos metadados
+                                  <select value={metadataStyle} onChange={(event) => setMetadataStyle(event.target.value as ClipMetadata["style"])}>
+                                    <option value="balanced">Claro</option>
+                                    <option value="curiosity">Curiosidade sem clickbait</option>
+                                    <option value="educational">Informativo</option>
+                                    <option value="playful">Leve quando o trecho permitir</option>
+                                  </select>
+                                </label>
+                                <button className="button quiet" type="button" disabled={metadataTaskId !== null}
+                                  onClick={() => void generateClipMetadata(transcriptForMedia.id, Number(range.start), Number(range.end))}>
+                                  {metadataTargetKey === metadataKeyForRange && metadataMessage ? metadataMessage : "Gerar metadados para este intervalo"}
+                                </button>
+                                {metadataTaskId && metadataTargetKey === metadataKeyForRange && (
+                                  <button className="button quiet" type="button" onClick={() => void cancelMetadataGeneration()}>Cancelar geração</button>
+                                )}
+                                {metadataError && metadataTargetKey === metadataKeyForRange && <p role="alert">{metadataError}</p>}
+                                {clipMetadata[metadataKeyForRange] && (
+                                  <details>
+                                    <summary>Revisar metadados gerados localmente</summary>
+                                    <pre>{JSON.stringify(clipMetadata[metadataKeyForRange], null, 2)}</pre>
+                                  </details>
+                                )}
+                              </>
+                            )}
                             <button
                               className="button quiet"
                               type="button"
