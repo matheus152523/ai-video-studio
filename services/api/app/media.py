@@ -14,6 +14,7 @@ from .database import data_directory
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024 * 1024
 ALLOWED_EXTENSIONS = {".mp4", ".mkv", ".mov", ".webm", ".m4v", ".avi"}
+QUALITY_CRF = {"compact": 27, "standard": 20, "high": 17}
 INPUT_FORMATS = {
     ".mp4": "mov",
     ".mkv": "matroska",
@@ -228,9 +229,13 @@ def render_clip(
     audio_fade_in_seconds: float = 0.0,
     audio_fade_out_seconds: float = 0.0,
     playback_speed: float = 1.0,
+    quality_preset: str = "standard",
 ) -> int:
     import math
 
+    if quality_preset not in QUALITY_CRF:
+        raise HTTPException(status_code=422, detail="Unsupported export quality preset.")
+    crf = QUALITY_CRF[quality_preset]
     if not math.isfinite(playback_speed) or not 0.5 <= playback_speed <= 2.0:
         raise HTTPException(status_code=422, detail="Playback speed must be between 0.5 and 2.0.")
     if not math.isfinite(start_seconds) or not math.isfinite(end_seconds):
@@ -308,7 +313,7 @@ def render_clip(
             command.extend(["-vf", timed_video_filter])
         if source_has_audio and not audio_source:
             command.extend(["-af", f"atempo={playback_speed:.6f}"])
-        command.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(temporary_path)])
+        command.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(temporary_path)])
         result = subprocess.run(command, capture_output=True, text=True, timeout=900, check=False)
     except subprocess.TimeoutExpired as error:
         temporary_path.unlink(missing_ok=True)
@@ -357,9 +362,13 @@ def render_clip_sequence(
     audio_fade_in_seconds: float = 0.0,
     audio_fade_out_seconds: float = 0.0,
     playback_speed: float = 1.0,
+    quality_preset: str = "standard",
 ) -> int:
     import math
 
+    if quality_preset not in QUALITY_CRF:
+        raise HTTPException(status_code=422, detail="Unsupported export quality preset.")
+    crf = QUALITY_CRF[quality_preset]
     if not math.isfinite(playback_speed) or not 0.5 <= playback_speed <= 2.0:
         raise HTTPException(status_code=422, detail="Playback speed must be between 0.5 and 2.0.")
     output_sizes = {"9:16": (720, 1280), "16:9": (1280, 720), "1:1": (1080, 1080)}
@@ -460,7 +469,7 @@ def render_clip_sequence(
     command.extend(["-t", f"{output_duration:.6f}", "-filter_complex", ";".join(filters), "-map", "[vout]"])
     if audio_source or has_audio:
         command.extend(["-map", "[aspeed]"])
-    command.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(temporary_path)])
+    command.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(temporary_path)])
     try:
         result = subprocess.run(
             command, capture_output=True, text=True, timeout=900, check=False
