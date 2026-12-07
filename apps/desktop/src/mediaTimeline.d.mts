@@ -8,3 +8,5 @@ export function toPlayerPresentationSeconds(
   localSeconds: number,
   timelineAlignment: TimelineEvidence | null | undefined,
 ): number | null;
+
+export function isPlayerPresentationTimestampBasis(timestampBasis: string | null | undefined): boolean;
