@@ -990,10 +990,10 @@ def start_clip_metadata_generation(
             FROM tasks AS t
             JOIN local_clip_metadata_jobs AS j ON j.task_id=t.id
             WHERE j.transcription_id=? AND j.start_seconds=? AND j.end_seconds=? AND j.style=?
-                AND j.transcript_fingerprint=? AND t.status IN ('queued','running','cancel_requested')
+                AND j.transcript_fingerprint=? AND j.model_digest=? AND t.status IN ('queued','running','cancel_requested')
             ORDER BY t.created_at DESC LIMIT 1
             """,
-            (transcription_id, start_seconds, end_seconds, payload.style, fingerprint),
+            (transcription_id, start_seconds, end_seconds, payload.style, fingerprint, model.digest),
         ).fetchone()
         if active:
             return TaskRead(**dict(active))
