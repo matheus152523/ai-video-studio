@@ -36,6 +36,9 @@ def evaluate_dataset(dataset: dict, model_name: str | None = None) -> dict:
             raise ValueError("each case must include transcript segments")
         if len(case["segments"]) > local_ai.MAX_SEGMENTS:
             raise ValueError("a case contains too many transcript segments")
+        source_license = case.get("source_license")
+        if not isinstance(source_license, str) or not source_license.strip() or len(source_license) > 500:
+            raise ValueError("each case must document source authorization and license")
         annotations = case.get("relevant_intervals")
         if not isinstance(annotations, list) or len(annotations) > 1000:
             raise ValueError("each case must include relevant_intervals, even when empty")

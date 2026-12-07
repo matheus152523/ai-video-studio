@@ -12,7 +12,7 @@ Estado revisado em 2026-12-07. O produto segue em desenvolvimento; fases descrev
 
 ### AI Clip Intelligence 2.0 — etapa inicial
 
-Implementados nesta branch: contrato de tempo de mídia com offsets explícitos, métricas temporais de avaliação e harness para o ranking atual. Ainda não há conjunto humano anotado; não há resultados de qualidade. Próximo: medir offsets de áudio/vídeo/transcrição em mídia sintética, integrar RMS/pico por janela com cache versionado e avaliar candidatos por ablação antes de alterar o ranking.
+Implementados nesta branch: contrato de tempo de mídia com offsets explícitos, métricas temporais de avaliação e harness para o ranking atual. Ainda não há conjunto humano anotado; não há resultados de qualidade. Próximo: medir offsets de áudio/vídeo/transcrição em mídia sintética, persistir e validar offsets reais em fixtures multimodais; a API já expõe RMS/pico por janelas locais, e o próximo passo é integrar essa evidência à geração e avaliação de candidatos, com ablação antes de alterar o ranking.
 
 ## Fase C — Reenquadramento inteligente
 

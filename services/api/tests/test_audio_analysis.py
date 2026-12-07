@@ -77,11 +77,31 @@ def test_analyze_audio_finds_synthetic_silence_and_energy_levels(tmp_path, monke
     assert result["sample_rate_hz"] == 8000
     assert result["rms_dbfs"] is not None
     assert result["peak_dbfs"] is not None
+    assert result["window_seconds"] == 1.0
+    assert len(result["energy_windows"]) == 2
+    assert all(window["end_seconds"] > window["start_seconds"] for window in result["energy_windows"])
     assert len(result["silence_intervals"]) == 1
     silence = result["silence_intervals"][0]
     assert abs(silence["start_seconds"] - 0.4) < 0.08
     assert abs(silence["end_seconds"] - 1.2) < 0.08
     assert abs((silence["end_seconds"] - silence["start_seconds"]) - 0.8) < 0.1
+
+
+def test_windowed_energy_records_level_changes_with_timestamps(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    source = tmp_path / "quiet-loud-silence.wav"
+    duration = _write_portions(source, [(0.5, (0.05,)), (0.5, (0.4,)), (0.5, (0.0,))])
+
+    result = audio_analysis.analyze_audio(source, duration, window_seconds=0.5)
+
+    windows = result["energy_windows"]
+    assert len(windows) == 3
+    assert [item["start_seconds"] for item in windows] == [0.0, 0.5, 1.0]
+    assert windows[0]["relative_change_db"] is None
+    assert windows[1]["change_direction"] == "increase"
+    assert windows[1]["relative_change_db"] >= 10
+    assert windows[2]["change_direction"] == "decrease"
+    assert windows[2]["rms_dbfs"] == -120.0
 
 
 def test_audio_analysis_rejects_media_without_audio_before_queueing(tmp_path, monkeypatch):
@@ -137,6 +157,13 @@ def test_audio_analysis_caches_results_by_media_and_settings(tmp_path, monkeypat
         assert changed_task["analysis"]["cached"] is False
         assert len(calls) == 2
 
+        changed_window = client.post(url, json={"threshold_dbfs": -42, "min_silence_seconds": 0.2, "window_seconds": 0.5})
+        assert changed_window.status_code == 202
+        window_task = client.get(f"/api/v1/tasks/{changed_window.json()['id']}/audio-analysis").json()
+        assert window_task["analysis"]["window_seconds"] == 0.5
+        assert window_task["analysis"]["cached"] is False
+        assert len(calls) == 3
+
 
 def test_audio_analysis_cancels_running_decoder_and_does_not_cache(tmp_path, monkeypatch):
     monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
@@ -144,7 +171,7 @@ def test_audio_analysis_cancels_running_decoder_and_does_not_cache(tmp_path, mon
     scheduled = []
     started = threading.Event()
 
-    def wait_for_cancel(source, duration, threshold, minimum, is_cancelled=None):
+    def wait_for_cancel(source, duration, threshold, minimum, is_cancelled=None, **kwargs):
         started.set()
         while not is_cancelled():
             time.sleep(0.01)
@@ -324,6 +351,28 @@ def test_identical_active_requests_share_one_task_but_changed_settings_do_not(tm
     assert first.json()["id"] == duplicate.json()["id"]
     assert distinct.json()["id"] != first.json()["id"]
     assert len(scheduled) == 2
+
+
+def test_audio_window_columns_migrate_existing_databases(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    with database.connect() as connection:
+        connection.execute("""CREATE TABLE audio_analysis_cache (
+            cache_key TEXT PRIMARY KEY, media_id TEXT NOT NULL, analyzer_version TEXT NOT NULL,
+            threshold_dbfs REAL NOT NULL, min_silence_seconds REAL NOT NULL,
+            result_json TEXT NOT NULL, created_at TEXT NOT NULL
+        )""")
+        connection.execute("""CREATE TABLE audio_analysis_jobs (
+            task_id TEXT PRIMARY KEY, cache_key TEXT NOT NULL,
+            threshold_dbfs REAL NOT NULL, min_silence_seconds REAL NOT NULL
+        )""")
+
+    database.initialize_database()
+
+    with database.connect() as connection:
+        cache_columns = {row["name"] for row in connection.execute("PRAGMA table_info(audio_analysis_cache)")}
+        job_columns = {row["name"] for row in connection.execute("PRAGMA table_info(audio_analysis_jobs)")}
+    assert "window_seconds" in cache_columns
+    assert "window_seconds" in job_columns
 
 
 def test_unfinished_audio_task_is_marked_failed_on_database_restart(tmp_path, monkeypatch):

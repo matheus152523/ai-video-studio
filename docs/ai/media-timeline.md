@@ -2,13 +2,12 @@
 
 ## Referencial comum
 
-FusÃ£o usa segundos da linha do tempo de apresentaÃ§Ã£o da mÃ­dia original como domÃ­nio canÃ´nico. Um timestamp relativo ao primeiro frame visual precisa do PTS inicial do vÃ­deo para ser convertido; uma posiÃ§Ã£o relativa ao inÃ­cio do Ã¡udio precisa do PTS inicial do Ã¡udio. Timestamps de transcriÃ§Ã£o precisam registrar a origem usada pelo transcritor. Um offset desconhecido nÃ£o pode ser tratado como zero.
+A fusão usa segundos da linha do tempo de apresentação da mídia original como domínio canônico. Um timestamp relativo ao primeiro frame visual precisa do PTS inicial do vídeo para ser convertido; uma posição relativa ao início do áudio precisa do PTS inicial da faixa. Timestamps de transcrição precisam registrar a origem usada pelo transcritor. Um offset desconhecido não pode ser tratado como zero.
 
-`app.media_timeline.TimelineAlignment` implementa conversÃ£o explÃ­cita entre tempos locais de Ã¡udio, vÃ­deo e transcriÃ§Ã£o e o tempo da mÃ­dia, alÃ©m da origem atual do editor. O valor `video_offset_seconds` deve vir da inspeÃ§Ã£o real do stream; o contrato nÃ£o o infere de FPS. Por isso, suporta VFR sem transformar timestamps em Ã­ndices de frame.
+`app.media_timeline.TimelineAlignment` converte tempos locais de áudio, vídeo e transcrição para o tempo da mídia e depois para a origem atual do editor. O valor `video_offset_seconds` deve vir da inspeção real do stream; o contrato não o infere de FPS. Por isso, suporta VFR sem transformar timestamps em índices de frame.
 
-Os resultados atuais ainda tÃªm referenciais diferentes: a anÃ¡lise acÃºstica usa `-copyts`, enquanto a visual normaliza ao primeiro frame decodificado. Este mÃ³dulo fornece conversÃµes e testes; a API ainda nÃ£o grava os offsets medidos de cada mÃ­dia nem funde automaticamente as modalidades. AtÃ© que esses offsets sejam persistidos e fornecidos, os resultados permanecem evidÃªncias separadas.
+A auditoria encontrou três referências diferentes: a análise acústica preserva PTS com `-copyts`; o analisador visual define o primeiro frame decodificado como zero; e a transcrição extrai o primeiro áudio para WAV sem preservar PTS, fazendo os tempos do Whisper relativos ao início do WAV. Até que os offsets sejam medidos e persistidos por mídia, os resultados continuam evidências separadas. A API ainda não funde os sinais.
 
 ## Testes
 
-Fixtures unitÃ¡rios cobrem streams deslocados, offsets negativos, ida e volta, origem do editor e rejeiÃ§Ã£o de offset desconhecido/nÃ£o finito. Testes com contÃªineres, PTS reais, mÃºltiplas faixas, VFR e duraÃ§Ãµes diferentes ainda precisam validar a extraÃ§Ã£o dos offsets antes da integraÃ§Ã£o automÃ¡tica.
-
+Fixtures unitários cobrem streams deslocados, offsets negativos, ida e volta, origem do editor e rejeição de offset desconhecido/não finito. Os testes com contêineres, PTS reais, múltiplas faixas, VFR e durações diferentes ainda precisam validar a extração dos offsets antes da integração automática.

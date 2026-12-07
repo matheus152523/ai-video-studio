@@ -1,14 +1,14 @@
-# AvaliaÃ§Ã£o da inteligÃªncia de cortes
+# Avaliação da inteligência de cortes
 
 ## Baseline atual
 
-O algoritmo existente Ã© `local_ai.suggest_highlights` (`context-ranker-v1`). Ele divide a transcriÃ§Ã£o em blocos com sobreposiÃ§Ã£o, solicita propostas estruturadas ao modelo Ollama local, valida os Ã­ndices/duraÃ§Ãµes/categorias e ordena por pontuaÃ§Ã£o editorial fornecida pelo modelo. SugestÃµes temporalmente redundantes podem ser removidas; similaridade textual Ã© sinalizada. Portanto, os resultados dependem do digest do modelo e nÃ£o constituem uma baseline determinÃ­stica entre modelos.
+O algoritmo existente é `local_ai.suggest_highlights` (`context-ranker-v1`). Ele divide a transcrição em blocos com sobreposição, solicita propostas estruturadas ao modelo Ollama local, valida índices/durações/categorias e ordena por pontuação editorial fornecida pelo modelo. Sugestões temporalmente redundantes podem ser removidas; similaridade textual é sinalizada. Os resultados dependem do digest do modelo e não são uma baseline determinística entre modelos.
 
-O script `scripts/evaluate_highlight_baseline.py` executa esse algoritmo em transcriÃ§Ãµes e anotaÃ§Ãµes locais. O relatÃ³rio registra algoritmo, modelo/digest, casos, Precision@K, Recall@K e IoU temporal. A correspondÃªncia Ã© gulosa, uma sugestÃ£o para uma anotaÃ§Ã£o, preservando a ordem do ranking. O limiar IoU padrÃ£o Ã© 0,5; isso Ã© uma convenÃ§Ã£o de avaliaÃ§Ã£o configurÃ¡vel, nÃ£o um limite editorial validado.
+O script `scripts/evaluate_highlight_baseline.py` executa esse algoritmo em transcrições e anotações locais. O relatório registra algoritmo, modelo/digest, casos, Precision@K, Recall@K e IoU temporal. A correspondência é gulosa, uma sugestão para uma anotação, preservando a ordem do ranking. O limiar IoU padrão é 0,5; é uma convenção configurável de avaliação, não um limite editorial validado.
 
 ## Formato do conjunto
 
-Arquivo JSON UTF-8, sem necessidade de incluir arquivos de mÃ­dia:
+Arquivo JSON UTF-8, sem necessidade de incluir arquivos de mídia:
 
 ```json
 {
@@ -17,7 +17,7 @@ Arquivo JSON UTF-8, sem necessidade de incluir arquivos de mÃ­dia:
   "cases": [
     {
       "id": "caso-001",
-      "source_license": "origem, autorizaÃ§Ã£o e licenÃ§a da mÃ­dia",
+      "source_license": "origem, autorização e licença da mídia",
       "segments": [
         {"start": 0.0, "end": 1.2, "text": "fala transcrita"}
       ],
@@ -29,19 +29,18 @@ Arquivo JSON UTF-8, sem necessidade de incluir arquivos de mÃ­dia:
 }
 ```
 
-Use apenas gravaÃ§Ãµes autorizadas e anotaÃ§Ãµes revisadas. Cada caso precisa declarar os intervalos relevantes, inclusive uma lista vazia quando os avaliadores nÃ£o encontrarem um trecho que atenda aos critÃ©rios documentados. NÃ£o distribua mÃ­dia protegida; o formato armazena somente texto, intervalos, procedÃªncia e licenÃ§a.
+Use apenas gravações autorizadas e anotações revisadas. Cada caso deve declarar os intervalos relevantes, inclusive uma lista vazia quando os avaliadores não identificarem um trecho que atenda aos critérios. Não distribua mídia protegida; o formato armazena texto, intervalos, procedência e licença.
 
-Execute com um modelo jÃ¡ instalado no Ollama e selecionado por `AI_VIDEO_STUDIO_OLLAMA_MODEL`:
+Execute com um modelo já instalado no Ollama e selecionado por `AI_VIDEO_STUDIO_OLLAMA_MODEL`:
 
 ```powershell
 python scripts/evaluate_highlight_baseline.py dataset.json --output baseline.json
 ```
 
-O script nÃ£o baixa modelos nem envia conteÃºdo para serviÃ§os externos. O acesso ao Ollama Ã© feito no loopback local jÃ¡ usado pelo produto.
+O script não baixa modelos nem envia conteúdo para serviços externos. O acesso ao Ollama é local. O arquivo de entrada é limitado a 16 MiB e 1.000 casos.
 
-## Estado inicial e limitaÃ§Ãµes
+## Estado e limitações
 
-Na criaÃ§Ã£o desta infraestrutura nÃ£o havia conjunto humano anotado no repositÃ³rio. Assim, nenhum valor de qualidade editorial ou comparaÃ§Ã£o algoritmo antigo/novo Ã© publicado. Os testes unitÃ¡rios verificam apenas cÃ¡lculos de IoU, precisÃ£o/recall e limites de entrada com fixtures artificiais; nÃ£o medem utilidade de cortes.
+Na criação desta infraestrutura não havia conjunto humano anotado no repositório. Assim, nenhum valor de qualidade editorial ou comparação entre o algoritmo atual e um novo é publicado. Testes unitários verificam cálculos de IoU, precisão/recall e entrada inválida com fixtures artificiais; não medem utilidade de cortes.
 
-Antes de ajustar pesos, criar uma avaliaÃ§Ã£o multimodal ou promover um novo ranking, registrar o digest do modelo, conjunto, critÃ©rios, versÃµes e split de ajuste/avaliaÃ§Ã£o. Avaliar texto, Ã¡udio e vÃ­deo por ablaÃ§Ã£o no mesmo conjunto separado. PontuaÃ§Ã£o editorial nÃ£o Ã© probabilidade de viralidade nem confianÃ§a estatÃ­stica.
-
+Antes de ajustar pesos, criar avaliação multimodal ou promover um novo ranking, registrar digest do modelo, conjunto, critérios, versões e splits separados para ajuste/avaliação. Avaliar texto, áudio e vídeo por ablação no mesmo conjunto separado. Pontuação editorial não é probabilidade de viralidade nem confiança estatística.

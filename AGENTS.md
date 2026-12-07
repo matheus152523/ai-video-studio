@@ -13,6 +13,7 @@
 - Tarefas longas devem ser canceláveis, reportar estado real e evitar expor caminhos ou conteúdo em erros/logs.
 - A análise visual deve usar a primeira faixa de vídeo e timestamps normalizados pelo primeiro frame decodificado; mantenha cache, limites, timeout e cancelamento coerentes com a análise acústica.
 - Ao combinar modalidades, use `app.media_timeline`; não assuma que PTS ou origens relativas de áudio, vídeo, transcrição e editor são intercambiáveis.
+- Métricas por janela devem ser incrementais, ter limites de memória/log/resultado, PTS explícito, resolução na chave de cache e versão do analisador atualizada.
 
 ## Interface
 - Interface React/TypeScript em `apps/desktop`; mantenha acessibilidade e estados de erro.
