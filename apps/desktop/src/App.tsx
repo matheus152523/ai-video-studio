@@ -1,6 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
-import { subtractInterval } from "./timelineCuts.mjs";
+import { splitInterval, subtractInterval } from "./timelineCuts.mjs";
 
 type HardwareReport = {
   operating_system: string;
@@ -707,6 +707,33 @@ export default function App() {
     Object.values(draftTimers.current).forEach((timer) => window.clearTimeout(timer));
   }, []);
 
+  function queuedClipRange(item: Media, start: number, end: number): QueuedClipRange {
+    return { key: crypto.randomUUID(), mediaId: item.id, start, end,
+      aspectRatio: clipAspects[item.id] ?? "original", framing: clipFraming[item.id] ?? DEFAULT_FRAMING,
+      burnCaptions: clipBurnCaptions[item.id] ?? false, highlightWords: clipHighlightWords[item.id] ?? false,
+      captionStyle: captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE, audioMix: clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX };
+  }
+
+  function splitClipAtPlayhead(item: Media) {
+    const selected = clipRanges[item.id] ?? { start: "0", end: String(Math.min(item.duration_seconds, 30)) };
+    const start = Number(selected.start);
+    const end = Number(selected.end);
+    const position = videoPlayers.current[item.id]?.currentTime;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start || end > item.duration_seconds || position === undefined) {
+      setApiError("Selecione um intervalo válido e posicione o player antes de dividi-lo.");
+      return;
+    }
+    try {
+      const parts = splitInterval(start, end, position);
+      setBatchRanges((current) => [...current, ...parts.map((part) => queuedClipRange(item, part.start, part.end))]);
+      setApiError("");
+    } catch (error) {
+      setApiError(error instanceof Error ? error.message === "The split position must leave two usable intervals"
+        ? "A posição atual precisa deixar pelo menos 0,05 s em cada parte do corte."
+        : "Não foi possível dividir o intervalo selecionado." : "Não foi possível dividir o intervalo selecionado.");
+    }
+  }
+
   function addClipRangeToBatch(item: Media, override?: { start: number; end: number }) {
     const range = clipRanges[item.id] ?? { start: "0", end: String(Math.min(item.duration_seconds, 30)) };
     const start = override?.start ?? Number(range.start);
@@ -715,7 +742,7 @@ export default function App() {
       setApiError("Informe um intervalo válido dentro da duração do vídeo.");
       return;
     }
-    setBatchRanges((current) => [...current, { key: crypto.randomUUID(), mediaId: item.id, start, end, aspectRatio: clipAspects[item.id] ?? "original", framing: clipFraming[item.id] ?? DEFAULT_FRAMING, burnCaptions: clipBurnCaptions[item.id] ?? false, highlightWords: clipHighlightWords[item.id] ?? false, captionStyle: captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE, audioMix: clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX }]);
+    setBatchRanges((current) => [...current, queuedClipRange(item, start, end)]);
     setApiError("");
   }
 
@@ -1855,6 +1882,9 @@ export default function App() {
                                 onChange={(event) => updateClipRange(item.id, { ...range, start: event.target.value })}
                               />
                             </label>
+                            <button className="button quiet" type="button" onClick={() => splitClipAtPlayhead(item)}>
+                              Dividir no playhead e adicionar à sequência
+                            </button>
                             <label>
                               Fim (s)
                               <input
