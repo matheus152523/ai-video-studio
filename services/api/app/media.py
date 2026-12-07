@@ -326,7 +326,7 @@ def render_clip(
         rendered_duration = float(rendered_metadata["duration_seconds"])
         expected_duration = (end_seconds - start_seconds) / playback_speed
         if rendered_duration <= 0 or abs(rendered_duration - expected_duration) > max(0.35, expected_duration * 0.04):
-            raise HTTPException(status_code=422, detail="Rendered clip duration is invalid.")
+            raise HTTPException(status_code=422, detail=f"Rendered clip duration {rendered_duration:.3f}s does not match the expected {expected_duration:.3f}s.")
         os.replace(temporary_path, destination)
         return destination.stat().st_size
     except Exception:
