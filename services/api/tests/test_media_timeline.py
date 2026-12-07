@@ -132,7 +132,8 @@ def test_media_import_persists_alignment_and_transcript_api_returns_it(tmp_path,
         fingerprint = hashlib.sha256(segments_json.encode("utf-8")).hexdigest()
         export_path = tmp_path / "data" / "exports" / project["id"] / "timeline-clip.mp4"
         export_path.parent.mkdir(parents=True, exist_ok=True)
-        export_path.write_bytes(b"fixture clip")
+        clip_bytes = b"fixture clip"
+        export_path.write_bytes(clip_bytes)
         with database.connect() as connection:
             connection.execute(
                 """INSERT INTO transcriptions
@@ -165,9 +166,9 @@ def test_media_import_persists_alignment_and_transcript_api_returns_it(tmp_path,
                 """INSERT INTO clips (
                     id, project_id, media_id, start_seconds, end_seconds,
                     output_path, size_bytes, created_at
-                ) VALUES (?, ?, ?, 1.5, 2.5, ?, 10, ?)""",
+                ) VALUES (?, ?, ?, 1.5, 2.5, ?, ?, ?)""",
                 ("timeline-clip", project["id"], media_payload["id"],
-                 str(export_path), datetime.now(timezone.utc).isoformat()),
+                 str(export_path), len(clip_bytes), datetime.now(timezone.utc).isoformat()),
             )
         clip_subtitles = client.get("/api/v1/clips/timeline-clip/subtitles?format=srt")
         assert clip_subtitles.status_code == 200, clip_subtitles.text
