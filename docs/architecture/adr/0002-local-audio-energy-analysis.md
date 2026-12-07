@@ -5,12 +5,14 @@
 
 ## Contexto
 
-As sugestões existentes agrupam segmentos pela diferença entre timestamps da transcrição. Elas podem sugerir intervalos longos quando o áudio contém fala baixa ou ruído e não oferecem evidência acústica. A primeira unidade multimodal precisa complementar o fluxo atual sem exigir modelo ou dependência Python adicional.
+As sugestões existentes agrupam segmentos pela diferença entre timestamps da transcrição. Essa diferença não prova que houve silêncio. A primeira unidade acústica deve complementar o fluxo atual sem exigir modelo ou dependência Python adicional, preservando a linha do tempo e canais da mídia.
 
 ## Decisão
 
-Usar filtros nativos do FFmpeg instalado pelo usuário: `silencedetect` para localizar períodos abaixo de um limiar dBFS e `astats` para RMS e pico gerais. Executar em tarefa local cancelável, limitar protocolos de entrada, guardar resultados em cache SQLite pela mídia e configuração, e combinar silêncios com os timestamps existentes somente na camada de sugestões. Sem resultado acústico atual, manter o agrupamento anterior.
+Usar filtros nativos do FFmpeg já instalado pelo usuário: silencedetect para períodos abaixo do limiar dBFS e astats para RMS e pico gerais. Analisar a primeira faixa de áudio sem downmix, exigir silêncio em todos os canais e manter os timestamps do arquivo com -copyts. A intensidade continua sendo medida global, sem classificar fala ou eventos.
+
+Executar como tarefa local cancelável, usar protocolos restritos, timeout proporcional, captura de log limitada a 8 MiB e no máximo 20 mil intervalos. Guardar resultados em cache SQLite por conteúdo, versão e configuração. Incrementar a versão do analisador quando semântica de timestamps, canais ou métricas mudar. Com resultado atual, combinar intervalos medidos com os timestamps existentes; sem ele, manter o agrupamento por timestamps.
 
 ## Consequências e limites
 
-Não é introduzido pacote de análise de áudio adicional. O cálculo não classifica fala, música ou eventos e as medidas RMS/pico são globais; não há curva temporal por janela. A detecção depende do limiar escolhido. A mídia sem faixa de áudio é rejeitada. Os resultados são revisáveis e não alteram a fonte.
+Não é introduzido pacote de análise de áudio adicional. Uma faixa estéreo não é reduzida a mono; ainda assim, o limiar não distingue fala, música ou eventos, e RMS/pico não formam uma curva temporal. Ruído, faixa de áudio com atraso ou duração diferente da imagem e timestamps incomuns exigem revisão visual. Resultados são revisáveis e não alteram a fonte.
