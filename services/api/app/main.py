@@ -1695,7 +1695,6 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
         duration_seconds=(payload.end_seconds - payload.start_seconds) / payload.playback_speed,
         playback_speed=payload.playback_speed,
         quality_preset=payload.quality_preset,
-        quality_preset=payload.quality_preset,
         aspect_ratio=payload.aspect_ratio,
         fit_mode=payload.fit_mode,
         focal_x=payload.focal_x,
@@ -1791,8 +1790,8 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
                 """
                 INSERT INTO clips (
                     id, project_id, media_id, start_seconds, end_seconds,
-                    aspect_ratio, fit_mode, focal_x, focal_y, output_path, size_bytes, created_at, segments_json, playback_speed
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    aspect_ratio, fit_mode, focal_x, focal_y, output_path, size_bytes, created_at, segments_json, playback_speed, quality_preset
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     clip_id, project_id, media_id, clip_start, clip_end,
