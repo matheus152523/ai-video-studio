@@ -1290,7 +1290,7 @@ def download_clip_subtitles(
     with connect() as connection:
         clip = connection.execute(
             """
-            SELECT c.media_id, c.start_seconds, c.end_seconds, c.segments_json AS clip_segments_json,
+            SELECT c.media_id, c.start_seconds, c.end_seconds, c.playback_speed, c.segments_json AS clip_segments_json,
                    t.segments_json
             FROM clips AS c
             LEFT JOIN transcriptions AS t ON t.media_id = c.media_id
@@ -1326,15 +1326,15 @@ def download_clip_subtitles(
             end = min(range_end, float(segment["end"]))
             if end <= start:
                 continue
-            output_start = output_offset + start - range_start
-            output_end = output_offset + end - range_start
+            output_start = output_offset + (start - range_start) / float(clip["playback_speed"])
+            output_end = output_offset + (end - range_start) / float(clip["playback_speed"])
             separator = "," if format == "srt" else "."
             cue = (
                 f"{subtitle_timestamp(output_start, separator)} --> "
                 f"{subtitle_timestamp(output_end, separator)}\n{text}"
             )
             blocks.append((output_start, cue))
-        output_offset += range_end - range_start
+        output_offset += (range_end - range_start) / float(clip["playback_speed"])
     blocks.sort(key=lambda item: item[0])
     cues = [item[1] for item in blocks]
 
