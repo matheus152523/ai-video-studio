@@ -42,6 +42,8 @@ from .schemas import (
     ClipDraftUpdate,
     ClipMetadataCreate,
     ClipMetadataRead,
+    EditCommandCreate,
+    EditCommandPreviewRead,
     ClipRead,
     HealthRead,
     HardwareRead,
@@ -188,6 +190,19 @@ def media_from_row(row) -> MediaRead:
 def hardware_diagnostics() -> HardwareRead:
     """Return local resource details without transmitting them outside this device."""
     return HardwareRead(**collect_hardware())
+
+
+@app.post("/api/v1/edit-command/preview", response_model=EditCommandPreviewRead)
+def preview_local_edit_command(payload: EditCommandCreate) -> EditCommandPreviewRead:
+    """Use only the configured local Ollama model to propose an allowlisted editor change."""
+    try:
+        model = local_ai.resolve_model()
+        proposal = local_ai.interpret_edit_command(payload.command, model)
+    except local_ai.LocalAIInputError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except local_ai.LocalAIError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    return EditCommandPreviewRead(command=payload.command, model_name=model.name, **proposal)
 
 
 @app.get("/api/v1/health", response_model=HealthRead)
