@@ -3,7 +3,7 @@ import { suggestSpeechCuts } from "./speechGaps.mjs";
 import { isTauri } from "@tauri-apps/api/core";
 import { splitInterval, subtractInterval } from "./timelineCuts.mjs";
 import { appendCaptionPreset, parseCaptionPresets, removeCaptionPreset, type CaptionPreset } from "./captionPresets.mjs";
-import { toPlayerPresentationSeconds } from "./mediaTimeline.mjs";
+import { isPlayerPresentationTimestampBasis, toPlayerPresentationSeconds } from "./mediaTimeline.mjs";
 
 type HardwareReport = {
   operating_system: string;
@@ -149,6 +149,7 @@ type LocalHighlights = {
   transcript_fingerprint: string;
   generated_at: string;
   cached: boolean;
+  timestamp_basis: "transcript_local_seconds" | "player_presentation_seconds";
   highlights: LocalHighlight[];
 };
 
@@ -1960,6 +1961,9 @@ export default function App() {
                                       {localHighlights[transcript.id] && (
                                         <div>
                                           <p>Modelo local: {localHighlights[transcript.id].model_name}{localHighlights[transcript.id].cached ? " · resultado em cache" : ""}. A pontuação não prevê visualizações.</p>
+                                          {!isPlayerPresentationTimestampBasis(localHighlights[transcript.id].timestamp_basis) && (
+                                            <p role="status">Offset da transcrição desconhecido: os tempos estão no relógio local e não podem ser enviados ao player ou à montagem.</p>
+                                          )}
                                           {localHighlights[transcript.id].highlights.length === 0 ? (
                                             <p>O modelo não encontrou sugestões neste material.</p>
                                           ) : (
@@ -1977,6 +1981,7 @@ export default function App() {
                                                     <button
                                                       className="button quiet"
                                                       type="button"
+                                                      disabled={!isPlayerPresentationTimestampBasis(localHighlights[transcript.id].timestamp_basis)}
                                                       onClick={() => selectClipRange(item.id, suggestion.start_seconds, suggestion.end_seconds)}
                                                     >
                                                       Conferir trecho no editor
@@ -1984,6 +1989,7 @@ export default function App() {
                                                     <button
                                                       className="button quiet"
                                                       type="button"
+                                                      disabled={!isPlayerPresentationTimestampBasis(localHighlights[transcript.id].timestamp_basis)}
                                                       onClick={() => addClipRangeToBatch(item, { start: suggestion.start_seconds, end: suggestion.end_seconds })}
                                                     >
                                                       Adicionar à sequência
@@ -1998,7 +2004,7 @@ export default function App() {
                                                       </select>
                                                     </label>
                                                     <button className="button quiet" type="button"
-                                                      disabled={metadataTaskId !== null}
+                                                      disabled={metadataTaskId !== null || !isPlayerPresentationTimestampBasis(localHighlights[transcript.id].timestamp_basis)}
                                                       onClick={() => void generateClipMetadata(transcript.id, suggestion.start_seconds, suggestion.end_seconds)}>
                                                       {metadataTargetKey === clipMetadataKey(transcript.id, suggestion.start_seconds, suggestion.end_seconds, metadataStyle) && metadataMessage
                                                         ? metadataMessage : "Gerar títulos e metadados locais"}

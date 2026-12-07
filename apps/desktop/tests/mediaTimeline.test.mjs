@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { toPlayerPresentationSeconds } from "../src/mediaTimeline.mjs";
+import { isPlayerPresentationTimestampBasis, toPlayerPresentationSeconds } from "../src/mediaTimeline.mjs";
 
 const measuredAlignment = {
   canonical_domain: "player_presentation_seconds",
@@ -25,4 +25,10 @@ test("rejects invalid local times, offsets, and negative mapped player times", (
   assert.equal(toPlayerPresentationSeconds(Number.NaN, measuredAlignment), null);
   assert.equal(toPlayerPresentationSeconds(1, { ...measuredAlignment, offset_to_canonical_seconds: Number.NaN }), null);
   assert.equal(toPlayerPresentationSeconds(0.25, { ...measuredAlignment, offset_to_canonical_seconds: -1 }), null);
+});
+
+test("allows player actions only for timestamps explicitly expressed in the player domain", () => {
+  assert.equal(isPlayerPresentationTimestampBasis("player_presentation_seconds"), true);
+  assert.equal(isPlayerPresentationTimestampBasis("transcript_local_seconds"), false);
+  assert.equal(isPlayerPresentationTimestampBasis(undefined), false);
 });
