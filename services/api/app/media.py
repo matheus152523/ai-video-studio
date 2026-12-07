@@ -245,6 +245,9 @@ def render_clip(
             status_code=422,
             detail="A clip may be at most 5 minutes long.",
         )
+    output_duration = (end_seconds - start_seconds) / playback_speed
+    if output_duration > MAX_CLIP_SECONDS:
+        raise HTTPException(status_code=422, detail="A rendered clip may be at most 5 minutes long.")
 
     configured = os.environ.get("AI_VIDEO_STUDIO_FFMPEG", "ffmpeg")
     executable = shutil.which(configured)
@@ -298,9 +301,9 @@ def render_clip(
             else:
                 filters.append(f"[atrack]atrim=duration={duration:.6f}[aout]")
             filters.append(f"[aout]atempo={playback_speed:.6f}[aspeed]")
-            command.extend(["-t", f"{duration:.6f}", "-filter_complex", ";".join(filters), "-map", "[vout]", "-map", "[aspeed]"])
+            command.extend(["-t", f"{output_duration:.6f}", "-filter_complex", ";".join(filters), "-map", "[vout]", "-map", "[aspeed]"])
         else:
-            command.extend(["-t", f"{end_seconds - start_seconds:.6f}", "-map", "0:v:0", "-map", "0:a:0?"])
+            command.extend(["-t", f"{output_duration:.6f}", "-map", "0:v:0", "-map", "0:a:0?"])
             timed_video_filter = f"{video_filter},setpts=PTS/{playback_speed:.6f}" if video_filter else f"setpts=PTS/{playback_speed:.6f}"
             command.extend(["-vf", timed_video_filter])
         if source_has_audio and not audio_source:
@@ -324,7 +327,7 @@ def render_clip(
     try:
         rendered_metadata = probe_video(temporary_path)
         rendered_duration = float(rendered_metadata["duration_seconds"])
-        expected_duration = (end_seconds - start_seconds) / playback_speed
+        expected_duration = output_duration
         if rendered_duration <= 0 or abs(rendered_duration - expected_duration) > max(0.35, expected_duration * 0.04):
             raise HTTPException(status_code=422, detail=f"Rendered clip duration {rendered_duration:.3f}s does not match the expected {expected_duration:.3f}s.")
         os.replace(temporary_path, destination)
@@ -379,6 +382,9 @@ def render_clip_sequence(
         total_duration += end - start
     if total_duration > MAX_CLIP_SECONDS:
         raise HTTPException(status_code=422, detail="A montage may be at most 5 minutes long.")
+    output_duration = total_duration / playback_speed
+    if output_duration > MAX_CLIP_SECONDS:
+        raise HTTPException(status_code=422, detail="A rendered montage may be at most 5 minutes long.")
 
     configured = os.environ.get("AI_VIDEO_STUDIO_FFMPEG", "ffmpeg")
     executable = shutil.which(configured)
@@ -451,7 +457,7 @@ def render_clip_sequence(
     ]
     if audio_source:
         command.extend(["-ss", f"{audio_start_seconds:.6f}", "-f", audio_input_format, "-protocol_whitelist", "file,pipe,crypto,data", "-i", str(audio_source)])
-    command.extend(["-t", f"{total_duration:.6f}", "-filter_complex", ";".join(filters), "-map", "[vout]"])
+    command.extend(["-t", f"{output_duration:.6f}", "-filter_complex", ";".join(filters), "-map", "[vout]"])
     if audio_source or has_audio:
         command.extend(["-map", "[aspeed]"])
     command.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(temporary_path)])
@@ -474,7 +480,7 @@ def render_clip_sequence(
     try:
         rendered = probe_video(temporary_path)
         duration = float(rendered["duration_seconds"])
-        expected_duration = total_duration / playback_speed
+        expected_duration = output_duration
         if duration <= 0 or abs(duration - expected_duration) > max(0.35, expected_duration * 0.04):
             raise HTTPException(status_code=422, detail="Rendered montage duration is invalid.")
         os.replace(temporary_path, destination)
