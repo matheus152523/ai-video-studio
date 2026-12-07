@@ -971,3 +971,61 @@ def test_collection_membership_and_deletion_preserve_projects(tmp_path, monkeypa
         deleted = client.delete(f"/api/v1/collections/{collection['id']}")
         assert deleted.status_code == 204
         assert client.get("/api/v1/collections").json() == []
+
+def test_transcript_segment_edit_history_undo_redo_and_branching(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 4.0, "width": 640, "height": 360,
+            "video_codec": "h264", "audio_codec": "aac",
+        },
+    )
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Transcript history"}).json()
+        media = client.post(
+            f"/api/v1/projects/{project['id']}/media",
+            files={"file": ("source.mp4", b"local media bytes", "video/mp4")},
+        ).json()
+        with database.connect() as connection:
+            connection.execute(
+                """INSERT INTO transcriptions (
+                    id, media_id, language, language_probability, model_name, segments_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                ("history-transcript", media["id"], "en", 0.99, "test-model",
+                 json.dumps([{"start": 0, "end": 1, "text": "Original",
+                              "words": [{"start": 0, "end": 1, "text": "Original"}]}]),
+                 "2026-01-01T00:00:00+00:00"),
+            )
+        edit = client.patch(
+            "/api/v1/transcriptions/history-transcript/segments/0", json={"text": "First edit"}
+        )
+        assert edit.status_code == 200
+        assert edit.json()["segments"][0]["words"] == []
+        history_url = "/api/v1/transcriptions/history-transcript/edit-history"
+        history = client.get(history_url).json()[0]
+        assert history["can_undo"] is True and history["can_redo"] is False
+        assert [item["text"] for item in history["revisions"]] == ["Original", "First edit"]
+
+        undo = client.post("/api/v1/transcriptions/history-transcript/segments/0/undo")
+        assert undo.status_code == 200
+        assert undo.json()["segments"][0]["text"] == "Original"
+        assert undo.json()["segments"][0]["words"] == []
+        assert client.get(history_url).json()[0]["can_redo"] is True
+
+        redo = client.post("/api/v1/transcriptions/history-transcript/segments/0/redo")
+        assert redo.status_code == 200
+        assert redo.json()["segments"][0]["text"] == "First edit"
+        assert client.post("/api/v1/transcriptions/history-transcript/segments/0/redo").status_code == 409
+
+        client.post("/api/v1/transcriptions/history-transcript/segments/0/undo")
+        branch = client.patch(
+            "/api/v1/transcriptions/history-transcript/segments/0", json={"text": "Replacement"}
+        )
+        assert branch.status_code == 200
+        assert client.post("/api/v1/transcriptions/history-transcript/segments/0/redo").status_code == 409
+        assert [item["text"] for item in client.get(history_url).json()[0]["revisions"]] == [
+            "Original", "Replacement"
+        ]
