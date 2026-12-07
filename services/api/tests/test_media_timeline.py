@@ -68,7 +68,7 @@ def _write_offset_vfr_multistream(path):
             "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=2",
             "-itsoffset", "0.5", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
             "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=2",
-            "-filter:v:0", "setpts=PTS+0.25/TB+0.02*floor(N/5)/TB",
+            "-filter:v:0", "setpts=PTS+0.2/TB+0.02*floor(N/5)/TB",
             "-map", "0:v:0", "-map", "1:a:0", "-map", "2:a:0",
             "-fps_mode:v", "vfr", "-c:v", "ffv1", "-c:a", "pcm_s16le", str(path),
         ],
@@ -90,7 +90,7 @@ def test_probe_extracts_offsets_from_first_presentation_timestamps_with_vfr_and_
     assert streams["audio"]["stream_index"] == 1
     assert streams["video"]["timestamp_basis"] == "first_decoded_presentation_timestamp"
     assert streams["audio"]["timestamp_basis"] == "first_decoded_presentation_timestamp"
-    assert alignment["video_offset_seconds"] == pytest.approx(0.25, abs=0.02)
+    assert alignment["video_offset_seconds"] == pytest.approx(0.2, abs=0.02)
     assert alignment["audio_offset_seconds"] == pytest.approx(0.5, abs=0.02)
     assert alignment["transcript_offset_seconds"] == alignment["audio_offset_seconds"]
 
@@ -122,7 +122,7 @@ def test_media_import_persists_alignment_and_transcript_api_returns_it(tmp_path,
         )
         assert uploaded.status_code == 201, uploaded.text
         media_payload = uploaded.json()
-        assert media_payload["timeline_alignment"]["video_offset_seconds"] == pytest.approx(0.25, abs=0.02)
+        assert media_payload["timeline_alignment"]["video_offset_seconds"] == pytest.approx(0.2, abs=0.02)
 
         listed = client.get(f"/api/v1/projects/{project['id']}/media").json()
         assert listed[0]["timeline_alignment"] == media_payload["timeline_alignment"]

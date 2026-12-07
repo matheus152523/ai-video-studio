@@ -261,7 +261,18 @@ def test_clip_subtitles_are_clipped_and_rebased_to_export_time(tmp_path, monkeyp
     monkeypatch.setattr(
         "app.media.probe_video",
         lambda path: {"duration_seconds": 30.0, "width": 1280, "height": 720,
-                "video_codec": "h264", "audio_codec": "aac"},
+                "video_codec": "h264", "audio_codec": "aac",
+                "timeline_alignment": {
+                    "contract_version": "media-presentation-v1",
+                    "canonical_domain": "player_presentation_seconds",
+                    "media_origin_seconds": 0.0,
+                    "media_origin_basis": "test fixture",
+                    "audio_offset_seconds": 0.0,
+                    "video_offset_seconds": 0.0,
+                    "transcript_offset_seconds": 0.0,
+                    "transcript_timestamp_basis": "test fixture",
+                    "streams": {"audio": None, "video": None},
+                }},
     )
     with TestClient(app) as client:
         transcription_id = _test_transcript(client)
