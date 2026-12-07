@@ -20,6 +20,7 @@ DEFAULT_THRESHOLD_DBFS = -42.0
 DEFAULT_MIN_SILENCE_SECONDS = 0.25
 MAX_ANALYSIS_LOG_BYTES = 8 * 1024 * 1024
 MAX_SILENCE_INTERVALS = 20_000
+MAX_CACHED_RESULTS_PER_MEDIA = 10
 
 
 class AudioAnalysisError(Exception):
@@ -237,6 +238,18 @@ def run_audio_analysis_task(task_id: str) -> None:
                     task["threshold_dbfs"], task["min_silence_seconds"],
                     json.dumps(result, separators=(",", ":")), now(),
                 ),
+            )
+            connection.execute(
+                """
+                DELETE FROM audio_analysis_cache
+                WHERE media_id=? AND cache_key NOT IN (
+                    SELECT cache_key FROM audio_analysis_cache
+                    WHERE media_id=?
+                    ORDER BY created_at DESC, rowid DESC
+                    LIMIT ?
+                )
+                """,
+                (task["media_id"], task["media_id"], MAX_CACHED_RESULTS_PER_MEDIA),
             )
             connection.execute(
                 "UPDATE tasks SET status='completed', progress=100, message='Análise local de energia e silêncio concluída.', error_message=NULL, updated_at=? WHERE id=? AND status='running'",
