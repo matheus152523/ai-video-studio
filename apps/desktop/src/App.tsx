@@ -756,7 +756,7 @@ export default function App() {
         setApiError("A frase ocupa todos os itens da sequência; escolha um trecho menor para preservar vídeo.");
         return;
       }
-      if (nextQueue.length === 1) {
+      if (nextQueue.length === 1 && nextQueue[0].mediaId === item.id) {
         const remaining = nextQueue[0];
         setBatchRanges([]);
         updateClipRange(item.id, { start: String(remaining.start), end: String(remaining.end) }, remaining.aspectRatio, remaining.framing);
