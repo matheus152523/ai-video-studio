@@ -303,12 +303,9 @@ def render_clip(
             if video_filter:
                 command.extend(["-vf", video_filter])
         command.extend(["-filter:v", f"setpts=PTS/{playback_speed:.6f}"])
-    if source_has_audio or audio_source:
-        command.extend(["-filter:a", f"atempo={playback_speed:.6f}"])
-    command.extend(["-filter:v", f"setpts=PTS/{playback_speed:.6f}"])
-    if has_audio or audio_source:
-        command.extend(["-filter:a", f"atempo={playback_speed:.6f}"])
-    command.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(temporary_path)])
+        if source_has_audio or audio_source:
+            command.extend(["-filter:a", f"atempo={playback_speed:.6f}"])
+        command.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(temporary_path)])
         result = subprocess.run(command, capture_output=True, text=True, timeout=900, check=False)
     except subprocess.TimeoutExpired as error:
         temporary_path.unlink(missing_ok=True)
@@ -455,6 +452,9 @@ def render_clip_sequence(
         command.extend(["-map", "[aout]"])
     elif has_audio:
         command.extend(["-map", "[acat]"])
+    command.extend(["-filter:v", f"setpts=PTS/{playback_speed:.6f}"])
+    if has_audio or audio_source:
+        command.extend(["-filter:a", f"atempo={playback_speed:.6f}"])
     command.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(temporary_path)])
     try:
         result = subprocess.run(
