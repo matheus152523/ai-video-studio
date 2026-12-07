@@ -185,3 +185,46 @@ def test_render_clip_sequence_selects_player_ranges_for_positive_negative_and_ze
             assert high_frequency == pytest.approx(expected_high_frequency, abs=55)
             assert caption_at_expected_time > 5
             assert caption_after_expected_time == 0
+        if origin < 0 and float(raw_probe.get("format", {}).get("start_time", 0)) < 0:
+            # The first video sample is delayed by 250 ms relative to audio.
+            # Begin both edits before it and ensure the rendered timeline keeps
+            # that gap instead of resetting each stream to its own first sample.
+            for transition in ("cut", "crossfade"):
+                early_destination = tmp_path / f"render-early-{transition}.mp4"
+                media.render_clip_sequence(
+                    source,
+                    early_destination,
+                    [{"start_seconds": 0.0, "end_seconds": 1.0}, {"start_seconds": 1.0, "end_seconds": 2.0}],
+                    has_audio=True,
+                    subtitle_file=captions,
+                    transition=transition,
+                    transition_duration_seconds=0.2,
+                    media_origin_seconds=measured_origin,
+                )
+                early_alignment = media.probe_video(early_destination)["timeline_alignment"]
+                early_video = early_alignment["streams"]["video"]
+                early_audio = early_alignment["streams"]["audio"]
+                with capsys.disabled():
+                    print("TIMELINE_EARLY_TRACK " + json.dumps({
+                        "transition": transition,
+                        "source_video_offset_seconds": streams["video"]["offset_seconds"],
+                        "source_audio_offset_seconds": streams["audio"]["offset_seconds"],
+                        "export_video": early_video,
+                        "export_audio": early_audio,
+                    }, sort_keys=True), flush=True)
+                assert early_alignment["video_offset_seconds"] == pytest.approx(
+                    streams["video"]["offset_seconds"], abs=0.06
+                )
+                assert early_alignment["audio_offset_seconds"] == pytest.approx(
+                    streams["audio"]["offset_seconds"], abs=0.06
+                )
+                assert early_video["first_presentation_seconds"] - early_audio["first_presentation_seconds"] >= 0.18
+                early_frame = _frame_rgb(ffmpeg, early_destination, 0.4)
+                expected_early_frame = _frame_rgb(ffmpeg, source, 0.4)
+                assert max(abs(a - b) for a, b in zip(early_frame, expected_early_frame)) < 45
+                assert _audio_frequency(ffmpeg, early_destination, 0.1) == pytest.approx(
+                    _audio_frequency(ffmpeg, source, 0.1), abs=40
+                )
+                assert _subtitle_white_pixels(ffmpeg, early_destination, 0.45) > 5
+                assert _subtitle_white_pixels(ffmpeg, early_destination, 0.9) == 0
+
