@@ -8,6 +8,7 @@ import struct
 import threading
 import time
 import pytest
+import random
 import wave
 from datetime import datetime, timezone
 
@@ -293,7 +294,8 @@ def test_steady_synthetic_background_noise_is_not_classified_as_silence(tmp_path
     monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
     source = tmp_path / "background-noise.wav"
     sample_rate = 16_000
-    samples = [int(0.04 * 32767 * math.sin(index * 1.37)) for index in range(sample_rate)]
+    generator = random.Random(42)
+    samples = [int(generator.uniform(-0.04, 0.04) * 32767) for _ in range(sample_rate)]
     with wave.open(str(source), "wb") as output:
         output.setnchannels(1)
         output.setsampwidth(2)
