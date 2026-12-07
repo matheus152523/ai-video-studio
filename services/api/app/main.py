@@ -1355,6 +1355,17 @@ def start_clip_metadata_generation(
 
 
 
+def _player_subtitle_interval(start_seconds: float, end_seconds: float, offset_seconds: float) -> tuple[float, float] | None:
+    start = start_seconds + offset_seconds
+    end = end_seconds + offset_seconds
+    if end <= 0:
+        return None
+    start = max(0.0, start)
+    if end <= start:
+        return None
+    return start, end
+
+
 def subtitle_timestamp(seconds: float, separator: str) -> str:
     milliseconds = max(0, round(seconds * 1000))
     hours, remainder = divmod(milliseconds, 3_600_000)
@@ -1561,10 +1572,12 @@ def download_subtitles(
         text = str(segment.get("text", "")).strip()
         if not text:
             continue
-        start = float(segment["start"]) + alignment.transcript_offset_seconds
-        end = float(segment["end"]) + alignment.transcript_offset_seconds
-        if end <= start:
+        interval = _player_subtitle_interval(
+            float(segment["start"]), float(segment["end"]), alignment.transcript_offset_seconds
+        )
+        if interval is None:
             continue
+        start, end = interval
         separator = "," if format == "srt" else "."
         cue = (
             f"{subtitle_timestamp(start, separator)} --> "

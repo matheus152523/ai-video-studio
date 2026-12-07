@@ -10,11 +10,16 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import database, media
-from app.main import app, create_ass_caption_file
+from app.main import app, create_ass_caption_file, _player_subtitle_interval
 from app.media_timeline import TimelineAlignment, source_timeline_evidence
 
 
 class TimelineAlignmentTests(unittest.TestCase):
+    def test_player_subtitle_interval_clips_or_drops_negative_presentation_times(self):
+        self.assertIsNone(_player_subtitle_interval(0.25, 0.75, -1.0))
+        self.assertEqual(_player_subtitle_interval(0.5, 1.5, -1.0), (0.0, 0.5))
+        self.assertEqual(_player_subtitle_interval(1.0, 2.0, -0.5), (0.5, 1.5))
+
     def test_stream_offsets_map_to_one_media_timeline(self):
         alignment = TimelineAlignment(
             audio_offset_seconds=0.5,
