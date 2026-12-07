@@ -115,7 +115,8 @@ def test_render_clip_sequence_selects_player_ranges_for_positive_negative_and_ze
     monkeypatch.setenv("AI_VIDEO_STUDIO_FFMPEG", ffmpeg)
 
     for origin in (0.0, 3.0, -3.0):
-        source = _make_origin_fixture(tmp_path / f"origin-{origin:+.0f}.mov", origin)
+        suffix = ".mkv" if origin < 0 else ".mov"
+        source = _make_origin_fixture(tmp_path / f"origin-{origin:+.0f}{suffix}", origin)
         metadata = media.probe_video(source)
         measured_origin = metadata["timeline_alignment"]["media_origin_seconds"]
         raw_probe = _format_and_stream_probe(source)
