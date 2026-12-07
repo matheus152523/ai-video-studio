@@ -156,7 +156,7 @@ def test_scene_analysis_rejects_invalid_parameters(tmp_path, values):
 def _register_media(client, tmp_path):
     project = client.post("/api/v1/projects", json={"name": "Visual scene test"}).json()
     source = tmp_path / "scene.mkv"
-    duration = _write_video(source, ("red", "green"))
+    duration = _write_video(source, ("red", "blue"))
     media_id = "visual-scene-test"
     with database.connect() as connection:
         connection.execute(
