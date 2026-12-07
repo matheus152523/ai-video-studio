@@ -718,6 +718,51 @@ export default function App() {
     setApiError("");
   }
 
+  function removeTranscriptSegmentFromSequence(item: Media, segment: Transcript["segments"][number]) {
+    const selected = clipRanges[item.id] ?? { start: "0", end: String(Math.min(item.duration_seconds, 30)) };
+    const selectedStart = Number(selected.start);
+    const selectedEnd = Number(selected.end);
+    if (!Number.isFinite(selectedStart) || !Number.isFinite(selectedEnd) || selectedStart < 0 || selectedEnd <= selectedStart || selectedEnd > item.duration_seconds) {
+      setApiError("Selecione um intervalo válido antes de remover uma frase.");
+      return;
+    }
+
+    const affected = batchRanges.filter((entry) => entry.mediaId === item.id && segment.start < entry.end && segment.end > entry.start);
+    const sources = affected.length ? affected : [{
+      key: "draft", mediaId: item.id, start: selectedStart, end: selectedEnd,
+      aspectRatio: clipAspects[item.id] ?? "original", framing: clipFraming[item.id] ?? DEFAULT_FRAMING,
+      burnCaptions: clipBurnCaptions[item.id] ?? false, highlightWords: clipHighlightWords[item.id] ?? false,
+      captionStyle: captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE, audioMix: clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX,
+    }];
+    let removedDuration = 0;
+    const replacements = new Map<string, QueuedClipRange[]>();
+    for (const source of sources) {
+      const cutStart = Math.max(source.start, segment.start);
+      const cutEnd = Math.min(source.end, segment.end);
+      if (cutEnd <= cutStart) continue;
+      removedDuration += cutEnd - cutStart;
+      const parts: QueuedClipRange[] = [];
+      if (cutStart - source.start >= 0.05) parts.push({ ...source, key: crypto.randomUUID(), end: cutStart });
+      if (source.end - cutEnd >= 0.05) parts.push({ ...source, key: crypto.randomUUID(), start: cutEnd });
+      replacements.set(source.key, parts);
+    }
+    if (removedDuration <= 0) {
+      setApiError("A frase não cruza o intervalo selecionado nem os itens da sequência.");
+      return;
+    }
+    if (affected.length) {
+      setBatchRanges((current) => current.flatMap((entry) => replacements.get(entry.key) ?? [entry]));
+    } else {
+      const parts = replacements.get("draft") ?? [];
+      if (parts.length === 0) {
+        setApiError("A frase ocupa todo o intervalo selecionado; escolha um trecho maior para preservar vídeo.");
+        return;
+      }
+      setBatchRanges((current) => [...current, ...parts]);
+    }
+    setApiError("");
+  }
+
   async function exportMontageBatch() {
     if (!activeProject || batchBusy || batchRanges.length < 2) return;
     const queue = [...batchRanges];
@@ -1593,6 +1638,9 @@ export default function App() {
                                                 >
                                                   Salvar texto
                                                 </button>
+                                                <button className="button quiet" type="button"
+                                                  title="Exclui o intervalo de fala dos itens correspondentes da sequência; o vídeo original não é alterado."
+                                                  onClick={() => removeTranscriptSegmentFromSequence(item, segment)}>Remover frase da sequência</button>
                                                 <button className="button quiet" type="button"
                                                   disabled={!transcriptEditHistory[transcript.id]?.[index]?.can_undo}
                                                   onClick={() => void moveTranscriptSegmentHistory(transcript.id, index, "undo")}>Desfazer</button>
