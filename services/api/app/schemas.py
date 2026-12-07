@@ -108,6 +108,7 @@ class HealthRead(BaseModel):
 
 
 ClipAspectRatio = Literal["original", "9:16", "16:9", "1:1"]
+ClipQualityPreset = Literal["compact", "standard", "high"]
 ClipFitMode = Literal["fit", "fill"]
 ClipCaptionPosition = Literal["top", "center", "bottom"]
 HighlightCategory = Literal["overall", "funny", "emotional", "surprising", "informative", "reaction", "discussion", "story", "gameplay"]
@@ -128,6 +129,7 @@ class ClipSequenceSegment(BaseModel):
 
 class ClipSequenceCreate(BaseModel):
     segments: list[ClipSequenceSegment] = Field(min_length=2, max_length=30)
+    quality_preset: ClipQualityPreset = "standard"
     playback_speed: float = Field(default=1.0, ge=0.5, le=2.0, allow_inf_nan=False)
     aspect_ratio: ClipAspectRatio = "original"
     fit_mode: ClipFitMode = "fit"
@@ -152,6 +154,7 @@ class ClipSequenceCreate(BaseModel):
 class ClipCreate(BaseModel):
     start_seconds: float = Field(ge=0)
     end_seconds: float = Field(gt=0)
+    quality_preset: ClipQualityPreset = "standard"
     playback_speed: float = Field(default=1.0, ge=0.5, le=2.0, allow_inf_nan=False)
     aspect_ratio: ClipAspectRatio = "original"
     fit_mode: ClipFitMode = "fit"
@@ -181,6 +184,7 @@ class ClipRead(BaseModel):
     end_seconds: float
     duration_seconds: float
     playback_speed: float = Field(default=1.0, ge=0.5, le=2.0, allow_inf_nan=False)
+    quality_preset: ClipQualityPreset = "standard"
     aspect_ratio: ClipAspectRatio
     fit_mode: ClipFitMode
     focal_x: float
