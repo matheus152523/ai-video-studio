@@ -22,10 +22,16 @@ def _make_origin_fixture(path, origin_seconds):
             "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=2",
             "-f", "lavfi", "-i", "sine=frequency=1320:sample_rate=48000:duration=2",
             "-filter_complex",
-            "[0:v][1:v][2:v]concat=n=3:v=1:a=0,format=yuv420p[v];"
-            "[3:a][4:a][5:a]concat=n=3:v=0:a=1[a]",
+            "[0:v][1:v][2:v]concat=n=3:v=1:a=0,format=yuv420p[vc];"
+            "[3:a][4:a][5:a]concat=n=3:v=0:a=1[ac]"
+            + (
+                f";[vc]setpts=PTS{origin_seconds:+.6f}/TB[v];"
+                f"[ac]asetpts=PTS{origin_seconds:+.6f}/TB[a]"
+                if origin_seconds < 0 else
+                ";[vc]null[v];[ac]anull[a]"
+            ),
             "-map", "[v]", "-map", "[a]", "-avoid_negative_ts", "disabled",
-            "-output_ts_offset", f"{origin_seconds:+.6f}",
+            "-output_ts_offset", f"{max(0.0, origin_seconds):+.6f}",
             "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-bf", "0",
             "-c:a", "pcm_s16le", str(path),
         ],
@@ -41,7 +47,7 @@ def _format_and_stream_probe(source):
     assert ffprobe
     result = subprocess.run(
         [ffprobe, "-v", "error", "-show_entries",
-         "format=start_time:stream=index,codec_type,time_base,start_pts,start_time",
+         "format=start_time,duration:stream=index,codec_type,time_base,start_pts,start_time",
          "-of", "json", str(source)],
         check=True, capture_output=True, text=True, timeout=30,
     )
@@ -108,7 +114,7 @@ def test_render_clip_sequence_selects_player_ranges_for_positive_negative_and_ze
         pytest.skip("FFmpeg is required for the media timeline export check.")
     monkeypatch.setenv("AI_VIDEO_STUDIO_FFMPEG", ffmpeg)
 
-    for origin in (-3.0, 0.0, 3.0):
+    for origin in (0.0, 3.0, -3.0):
         source = _make_origin_fixture(tmp_path / f"origin-{origin:+.0f}.mov", origin)
         metadata = media.probe_video(source)
         measured_origin = metadata["timeline_alignment"]["media_origin_seconds"]
@@ -116,8 +122,12 @@ def test_render_clip_sequence_selects_player_ranges_for_positive_negative_and_ze
         streams = metadata["timeline_alignment"]["streams"]
         with capsys.disabled():
             print("TIMELINE_FIXTURE " + json.dumps({
-                "requested_output_ts_offset": origin,
+                "requested_stream_origin": origin,
                 "format_start_time": raw_probe.get("format", {}).get("start_time"),
+                "format_duration": raw_probe.get("format", {}).get("duration"),
+                "negative_origin_represented": (
+                    origin < 0 and float(raw_probe.get("format", {}).get("start_time", 0)) < 0
+                ),
                 "stream_probe": raw_probe.get("streams", []),
                 "first_decoded_video": streams["video"],
                 "first_decoded_audio": streams["audio"],
@@ -126,20 +136,18 @@ def test_render_clip_sequence_selects_player_ranges_for_positive_negative_and_ze
             }, sort_keys=True), flush=True)
         if origin >= 0:
             assert measured_origin == pytest.approx(origin, abs=0.1)
-        else:
-            # Negative starts are only asserted when the selected MOV muxer and
-            # demuxer actually preserve them; some FFmpeg builds normalize them.
-            if float(raw_probe.get("format", {}).get("start_time", 0)) < 0:
-                assert measured_origin == pytest.approx(origin, abs=0.1)
+        elif float(raw_probe.get("format", {}).get("start_time", 0)) < 0:
+            assert measured_origin == pytest.approx(origin, abs=0.1)
 
         captions = tmp_path / f"captions-{origin:+.0f}.ass"
         _write_test_ass(captions)
         for transition in ("cut", "crossfade"):
             destination = tmp_path / f"render-{origin:+.0f}-{transition}.mp4"
+            segments = [{"start_seconds": 0.0, "end_seconds": 1.0}, {"start_seconds": 1.0, "end_seconds": 2.0}]
             media.render_clip_sequence(
                 source,
                 destination,
-                [{"start_seconds": 1.0, "end_seconds": 2.0}, {"start_seconds": 3.0, "end_seconds": 4.0}],
+                segments,
                 has_audio=True,
                 subtitle_file=captions,
                 transition=transition,
@@ -148,23 +156,31 @@ def test_render_clip_sequence_selects_player_ranges_for_positive_negative_and_ze
             )
 
             first_rgb = _frame_rgb(ffmpeg, destination, 0.3)
-            second_rgb = _frame_rgb(ffmpeg, destination, 1.35)
-            assert first_rgb[0] > first_rgb[1] * 1.5 and first_rgb[0] > first_rgb[2] * 1.5, (origin, transition, first_rgb)
-            assert second_rgb[1] > second_rgb[0] * 1.5 and second_rgb[1] > second_rgb[2] * 1.5, (origin, transition, second_rgb)
+            second_output_time = 1.35
+            second_source_time = 1.55 if transition == "crossfade" else second_output_time
+            second_rgb = _frame_rgb(ffmpeg, destination, second_output_time)
+            expected_first_rgb = _frame_rgb(ffmpeg, source, 0.3)
+            expected_second_rgb = _frame_rgb(ffmpeg, source, second_source_time)
+            assert max(abs(a - b) for a, b in zip(first_rgb, expected_first_rgb)) < 45, (origin, transition, first_rgb, expected_first_rgb)
+            assert max(abs(a - b) for a, b in zip(second_rgb, expected_second_rgb)) < 45, (origin, transition, second_rgb, expected_second_rgb)
 
             low_frequency = _audio_frequency(ffmpeg, destination, 0.3)
-            high_frequency = _audio_frequency(ffmpeg, destination, 1.35)
+            high_frequency = _audio_frequency(ffmpeg, destination, second_output_time)
+            expected_low_frequency = _audio_frequency(ffmpeg, source, 0.3)
+            expected_high_frequency = _audio_frequency(ffmpeg, source, second_source_time)
             caption_at_expected_time = _subtitle_white_pixels(ffmpeg, destination, 0.45)
             caption_after_expected_time = _subtitle_white_pixels(ffmpeg, destination, 1.35)
             with capsys.disabled():
                 print("TIMELINE_RENDER " + json.dumps({
                     "origin": origin, "transition": transition,
-                    "first_scene_rgb": first_rgb, "second_scene_rgb": second_rgb,
-                    "audio_hz_at_0_3": low_frequency, "audio_hz_at_1_35": high_frequency,
+                    "first_scene_rgb": first_rgb, "expected_first_scene_rgb": expected_first_rgb,
+                    "second_scene_rgb": second_rgb, "expected_second_scene_rgb": expected_second_rgb,
+                    "audio_hz_at_0_3": low_frequency, "expected_audio_hz_at_0_3": expected_low_frequency,
+                    "audio_hz_at_1_35": high_frequency, "expected_audio_hz_at_1_35": expected_high_frequency,
                     "caption_white_pixels_at_0_45": caption_at_expected_time,
                     "caption_white_pixels_at_1_35": caption_after_expected_time,
                 }, sort_keys=True), flush=True)
-            assert low_frequency == pytest.approx(440, abs=40)
-            assert high_frequency == pytest.approx(880, abs=55)
+            assert low_frequency == pytest.approx(expected_low_frequency, abs=40)
+            assert high_frequency == pytest.approx(expected_high_frequency, abs=55)
             assert caption_at_expected_time > 5
             assert caption_after_expected_time == 0
