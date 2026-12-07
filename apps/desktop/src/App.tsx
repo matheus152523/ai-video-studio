@@ -123,6 +123,39 @@ type LocalHighlights = {
   highlights: LocalHighlight[];
 };
 
+
+type SpeechCutSuggestion = { start: number; end: number; text: string; segmentCount: number };
+
+function suggestSpeechCuts(
+  segments: Transcript["segments"],
+  mediaDuration: number,
+  pauseThreshold: number,
+  contextPadding: number,
+): SpeechCutSuggestion[] {
+  const ordered = segments
+    .filter((segment) => Number.isFinite(segment.start) && Number.isFinite(segment.end)
+      && segment.start >= 0 && segment.end > segment.start && segment.text.trim().length > 0)
+    .map((segment) => ({ start: segment.start, end: segment.end, text: segment.text.trim() }))
+    .sort((left, right) => left.start - right.start);
+  const groups: { start: number; end: number; text: string[]; segmentCount: number }[] = [];
+  for (const segment of ordered) {
+    const previous = groups[groups.length - 1];
+    if (previous && segment.start - previous.end <= pauseThreshold) {
+      previous.end = Math.max(previous.end, segment.end);
+      previous.text.push(segment.text);
+      previous.segmentCount += 1;
+    } else {
+      groups.push({ start: segment.start, end: segment.end, text: [segment.text], segmentCount: 1 });
+    }
+  }
+  return groups.map((group) => ({
+    start: Math.max(0, group.start - contextPadding),
+    end: Math.min(mediaDuration, group.end + contextPadding),
+    text: group.text.join(" ").slice(0, 1200),
+    segmentCount: group.segmentCount,
+  })).filter((group) => group.end > group.start);
+}
+
 const API = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8765/api/v1";
 
 async function errorMessage(response: Response, fallback: string) {
@@ -228,6 +261,8 @@ export default function App() {
   const [batchProgress, setBatchProgress] = useState(0);
   const [batchTotal, setBatchTotal] = useState(0);
   const [transcripts, setTranscripts] = useState<Transcript[]>([]);
+  const [speechPauseThreshold, setSpeechPauseThreshold] = useState(1.5);
+  const [speechCutPadding, setSpeechCutPadding] = useState(0.2);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [transcribingId, setTranscribingId] = useState<string | null>(null);
   const [transcriptionTaskId, setTranscriptionTaskId] = useState<string | null>(null);
@@ -1305,6 +1340,76 @@ export default function App() {
                                       <a className="button quiet" href={`${API}/transcriptions/${transcript.id}/subtitles?format=srt`}>Baixar SRT</a>
                                       <a className="button quiet" href={`${API}/transcriptions/${transcript.id}/subtitles?format=vtt`}>Baixar VTT</a>
                                     </div>
+
+                                    {(() => {
+                                      const speechCuts = suggestSpeechCuts(
+                                        transcript.segments,
+                                        item.duration_seconds,
+                                        speechPauseThreshold,
+                                        speechCutPadding,
+                                      );
+                                      const tooManyCuts = speechCuts.length > 30;
+                                      return (
+                                        <section className="local-ai-panel" aria-label="Sugestões de corte por pausas na fala">
+                                          <h3>Reduzir pausas longas da fala</h3>
+                                          <p>Os intervalos são inferidos pelos timestamps da transcrição; não há medição da energia do áudio. Confira cada trecho antes de montar.</p>
+                                          <div className="transcription-action">
+                                            <label>
+                                              Separar quando a pausa passar de (s)
+                                              <input type="number" min="0.3" max="30" step="0.1" value={speechPauseThreshold}
+                                                onChange={(event) => setSpeechPauseThreshold(Number(event.target.value))} />
+                                            </label>
+                                            <label>
+                                              Margem de contexto (s)
+                                              <input type="number" min="0" max="2" step="0.05" value={speechCutPadding}
+                                                onChange={(event) => setSpeechCutPadding(Number(event.target.value))} />
+                                            </label>
+                                          </div>
+                                          {speechCuts.length === 0 ? (
+                                            <p>Nenhum segmento de fala válido foi encontrado.</p>
+                                          ) : tooManyCuts ? (
+                                            <p role="alert">Foram sugeridos {speechCuts.length} intervalos. A montagem aceita até 30; aumente o limiar de pausa para agrupar mais fala.</p>
+                                          ) : (
+                                            <>
+                                              <ol className="transcript-segments">
+                                                {speechCuts.map((cut, index) => (
+                                                  <li key={index}>
+                                                    <time>{formatDuration(cut.start)}–{formatDuration(cut.end)}</time>
+                                                    <div className="transcript-segment-content">
+                                                      <p>{cut.text}</p>
+                                                      <small>{cut.segmentCount} segmentos de transcrição</small>
+                                                      <button className="button quiet" type="button"
+                                                        onClick={() => selectClipRange(item.id, cut.start, cut.end)}>
+                                                        Conferir intervalo
+                                                      </button>
+                                                    </div>
+                                                  </li>
+                                                ))}
+                                              </ol>
+                                              {speechCuts.length === 1 ? (
+                                                <button className="button quiet" type="button"
+                                                  onClick={() => selectClipRange(item.id, speechCuts[0].start, speechCuts[0].end)}>
+                                                  Usar este intervalo no editor
+                                                </button>
+                                              ) : (
+                                                <button className="button quiet" type="button"
+                                                  disabled={batchRanges.length + speechCuts.length > 30}
+                                                  onClick={() => {
+                                                    if (batchRanges.length + speechCuts.length > 30) {
+                                                      setApiError("A fila de montagem aceita até 30 intervalos.");
+                                                      return;
+                                                    }
+                                                    speechCuts.forEach((cut) => addClipRangeToBatch(item, { start: cut.start, end: cut.end }));
+                                                  }}>
+                                                  Adicionar {speechCuts.length} partes revisadas à montagem
+                                                </button>
+                                              )}
+                                            </>
+                                          )}
+                                        </section>
+                                      );
+                                    })()}
+
                                     <section className="local-ai-panel" aria-label="Análise contextual com modelo local">
                                       <h3>Análise contextual local</h3>
                                       <p>Opcional: usa um modelo já instalado no Ollama local. As sugestões são estimativas editoriais; confira o vídeo e o contexto antes de cortar.</p>
