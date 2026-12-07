@@ -21,7 +21,7 @@ O workflow SBOM resolve dependências Python, Node e Rust e exige mais de um com
 
 ## Verificação
 
-- [x] Passar workflow [Quality](../.github/workflows/quality.yml) em cada plataforma alvo no CI. O [run 384](https://github.com/matheus152523/ai-video-studio/actions/runs/47735434985) passou API, desktop, Debian, DMG e MSI; inclui renderização sintética em velocidade ajustada, sincronização de montagem e timestamps de legenda reescalados. O teste de velocidade confirma arquivo de 2× com metade da duração original.
+- [x] Passar workflow [Quality](../.github/workflows/quality.yml) em cada plataforma alvo no CI. O [run 401](https://github.com/matheus152523/ai-video-studio/actions/runs/47737901126) passou API, desktop, Debian, DMG e MSI; inclui corte em 2× com metade da duração, timestamps SRT/VTT reescalados e exportação H.264 no perfil compacto. O run 384 também validou renderização sintética em velocidade ajustada e sincronização de montagem.
 - [ ] Testar importação, renderização, interrupção e recuperação com mídia sintética e casos autorizados.
 - [ ] Executar transcrição real com modelos locais identificados e registrar requisitos medidos de RAM/tempo.
 - [ ] Validar diagnóstico de hardware em máquinas reais, incluindo GPU não NVIDIA, disponibilidade de CUDA e armazenamento restrito; o relatório atual é informativo e não ajusta paralelismo ou uso de GPU.
