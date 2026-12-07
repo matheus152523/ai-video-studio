@@ -227,9 +227,12 @@ def render_clip(
     audio_duration_seconds: float | None = None,
     audio_fade_in_seconds: float = 0.0,
     audio_fade_out_seconds: float = 0.0,
+    playback_speed: float = 1.0,
 ) -> int:
     import math
 
+    if not math.isfinite(playback_speed) or not 0.5 <= playback_speed <= 2.0:
+        raise HTTPException(status_code=422, detail="Playback speed must be between 0.5 and 2.0.")
     if not math.isfinite(start_seconds) or not math.isfinite(end_seconds):
         raise HTTPException(status_code=422, detail="Clip times must be finite numbers.")
     if start_seconds < 0 or end_seconds <= start_seconds:
@@ -299,7 +302,13 @@ def render_clip(
             command.extend(["-t", f"{end_seconds - start_seconds:.6f}", "-map", "0:v:0", "-map", "0:a:0?"])
             if video_filter:
                 command.extend(["-vf", video_filter])
-        command.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(temporary_path)])
+        command.extend(["-filter:v", f"setpts=PTS/{playback_speed:.6f}"])
+    if source_has_audio or audio_source:
+        command.extend(["-filter:a", f"atempo={playback_speed:.6f}"])
+    command.extend(["-filter:v", f"setpts=PTS/{playback_speed:.6f}"])
+    if has_audio or audio_source:
+        command.extend(["-filter:a", f"atempo={playback_speed:.6f}"])
+    command.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(temporary_path)])
         result = subprocess.run(command, capture_output=True, text=True, timeout=900, check=False)
     except subprocess.TimeoutExpired as error:
         temporary_path.unlink(missing_ok=True)
@@ -318,7 +327,8 @@ def render_clip(
     try:
         rendered_metadata = probe_video(temporary_path)
         rendered_duration = float(rendered_metadata["duration_seconds"])
-        if rendered_duration <= 0 or rendered_duration > (end_seconds - start_seconds) + 0.25:
+        expected_duration = (end_seconds - start_seconds) / playback_speed
+        if rendered_duration <= 0 or abs(rendered_duration - expected_duration) > max(0.35, expected_duration * 0.04):
             raise HTTPException(status_code=422, detail="Rendered clip duration is invalid.")
         os.replace(temporary_path, destination)
         return destination.stat().st_size
@@ -346,9 +356,12 @@ def render_clip_sequence(
     audio_duration_seconds: float | None = None,
     audio_fade_in_seconds: float = 0.0,
     audio_fade_out_seconds: float = 0.0,
+    playback_speed: float = 1.0,
 ) -> int:
     import math
 
+    if not math.isfinite(playback_speed) or not 0.5 <= playback_speed <= 2.0:
+        raise HTTPException(status_code=422, detail="Playback speed must be between 0.5 and 2.0.")
     output_sizes = {"9:16": (720, 1280), "16:9": (1280, 720), "1:1": (1080, 1080)}
     if aspect_ratio != "original" and aspect_ratio not in output_sizes:
         raise HTTPException(status_code=422, detail="Unsupported output aspect ratio.")
@@ -462,7 +475,8 @@ def render_clip_sequence(
     try:
         rendered = probe_video(temporary_path)
         duration = float(rendered["duration_seconds"])
-        if duration <= 0 or abs(duration - total_duration) > max(0.35, len(normalized) * 0.08):
+        expected_duration = total_duration / playback_speed
+        if duration <= 0 or abs(duration - expected_duration) > max(0.35, expected_duration * 0.04):
             raise HTTPException(status_code=422, detail="Rendered montage duration is invalid.")
         os.replace(temporary_path, destination)
         return destination.stat().st_size
