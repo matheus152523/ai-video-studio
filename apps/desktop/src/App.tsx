@@ -26,7 +26,7 @@ const CAPTION_PRESETS_STORAGE_KEY = "ai-video-studio.caption-presets.v1";
 const DEFAULT_FRAMING: ClipFraming = { fitMode: "fit", focalX: 0.5, focalY: 0.5 };
 type AudioMix = { mediaId: string; start: number; timelineStart: number; duration: number | null; fadeIn: number; fadeOut: number; gain: number; sourceGain: number };
 const DEFAULT_AUDIO_MIX: AudioMix = { mediaId: "", start: 0, timelineStart: 0, duration: null, fadeIn: 0, fadeOut: 0, gain: 0.5, sourceGain: 1 };
-type QueuedClipRange = { key: string; mediaId: string; start: number; end: number; aspectRatio: ClipAspectRatio; framing: ClipFraming; burnCaptions: boolean; highlightWords: boolean; captionStyle: CaptionStyle; audioMix: AudioMix };
+type QueuedClipRange = { key: string; mediaId: string; start: number; end: number; playbackSpeed: number; aspectRatio: ClipAspectRatio; framing: ClipFraming; burnCaptions: boolean; highlightWords: boolean; captionStyle: CaptionStyle; audioMix: AudioMix };
 type ClipRange = { start: string; end: string };
 type DraftStatus = "saving" | "saved" | "error";
 
@@ -261,6 +261,7 @@ export default function App() {
   const [importing, setImporting] = useState(false);
   const [clips, setClips] = useState<Clip[]>([]);
   const [clipRanges, setClipRanges] = useState<Record<string, ClipRange>>({});
+  const [clipPlaybackSpeed, setClipPlaybackSpeed] = useState<Record<string, number>>({});
   const [clipAspects, setClipAspects] = useState<Record<string, ClipAspectRatio>>({});
   const [clipFraming, setClipFraming] = useState<Record<string, ClipFraming>>({});
   const [clipBurnCaptions, setClipBurnCaptions] = useState<Record<string, boolean>>({});
@@ -712,7 +713,7 @@ export default function App() {
         const response = await fetch(`${API}/media/${mediaId}/edit-draft`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ start_seconds: start, end_seconds: end, aspect_ratio: aspectRatio, fit_mode: framing.fitMode, focal_x: framing.focalX, focal_y: framing.focalY }),
+          body: JSON.stringify({ start_seconds: start, end_seconds: end, playback_speed: clipPlaybackSpeed[item.id] ?? 1, aspect_ratio: aspectRatio, fit_mode: framing.fitMode, focal_x: framing.focalX, focal_y: framing.focalY }),
         });
         if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível salvar o rascunho."));
         setDraftSaveStatus((current) => ({ ...current, [mediaId]: "saved" }));
@@ -729,7 +730,7 @@ export default function App() {
   }, []);
 
   function queuedClipRange(item: Media, start: number, end: number): QueuedClipRange {
-    return { key: crypto.randomUUID(), mediaId: item.id, start, end,
+    return { key: crypto.randomUUID(), mediaId: item.id, start, end, playbackSpeed: clipPlaybackSpeed[item.id] ?? 1,
       aspectRatio: clipAspects[item.id] ?? "original", framing: clipFraming[item.id] ?? DEFAULT_FRAMING,
       burnCaptions: clipBurnCaptions[item.id] ?? false, highlightWords: clipHighlightWords[item.id] ?? false,
       captionStyle: captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE, audioMix: clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX };
@@ -779,7 +780,7 @@ export default function App() {
     const affected = batchRanges.filter((entry) => entry.mediaId === item.id && segment.start < entry.end && segment.end > entry.start);
     const sources = affected.length ? affected : [{
       key: "draft", mediaId: item.id, start: selectedStart, end: selectedEnd,
-      aspectRatio: clipAspects[item.id] ?? "original", framing: clipFraming[item.id] ?? DEFAULT_FRAMING,
+      playbackSpeed: clipPlaybackSpeed[item.id] ?? 1, aspectRatio: clipAspects[item.id] ?? "original", framing: clipFraming[item.id] ?? DEFAULT_FRAMING,
       burnCaptions: clipBurnCaptions[item.id] ?? false, highlightWords: clipHighlightWords[item.id] ?? false,
       captionStyle: captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE, audioMix: clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX,
     }];
@@ -835,7 +836,7 @@ export default function App() {
     if (!activeProject || batchBusy || batchRanges.length < 2) return;
     const queue = [...batchRanges];
     if (new Set(queue.map((entry) => entry.mediaId)).size !== 1 ||
-        queue.some((entry) => entry.aspectRatio !== queue[0].aspectRatio || entry.framing.fitMode !== queue[0].framing.fitMode || entry.framing.focalX !== queue[0].framing.focalX || entry.framing.focalY !== queue[0].framing.focalY || entry.burnCaptions !== queue[0].burnCaptions || entry.highlightWords !== queue[0].highlightWords || JSON.stringify(entry.captionStyle) !== JSON.stringify(queue[0].captionStyle) || JSON.stringify(entry.audioMix) !== JSON.stringify(queue[0].audioMix))) {
+        queue.some((entry) => entry.playbackSpeed !== queue[0].playbackSpeed || entry.aspectRatio !== queue[0].aspectRatio || entry.framing.fitMode !== queue[0].framing.fitMode || entry.framing.focalX !== queue[0].framing.focalX || entry.framing.focalY !== queue[0].framing.focalY || entry.burnCaptions !== queue[0].burnCaptions || entry.highlightWords !== queue[0].highlightWords || JSON.stringify(entry.captionStyle) !== JSON.stringify(queue[0].captionStyle) || JSON.stringify(entry.audioMix) !== JSON.stringify(queue[0].audioMix))) {
       setApiError("Para combinar, use intervalos do mesmo vídeo e do mesmo formato de saída.");
       return;
     }
@@ -851,6 +852,7 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           segments: queue.map(({ start, end }) => ({ start_seconds: start, end_seconds: end })),
+          playback_speed: queue[0].playbackSpeed,
           aspect_ratio: queue[0].aspectRatio,
           fit_mode: queue[0].framing.fitMode,
           focal_x: queue[0].framing.focalX,
@@ -2044,6 +2046,12 @@ export default function App() {
                                 </label>
                               </>
                             )}
+                            <label>
+                              Velocidade de reprodução ({(clipPlaybackSpeed[item.id] ?? 1).toFixed(2)}×)
+                              <input type="range" min="0.5" max="2" step="0.25" value={clipPlaybackSpeed[item.id] ?? 1}
+                                onChange={(event) => setClipPlaybackSpeed((current) => ({ ...current, [item.id]: Number(event.target.value) }))} />
+                              <span>O vídeo, o áudio e as legendas queimadas permanecem sincronizados. A duração final muda com a velocidade.</span>
+                            </label>
                             <label>
                               Início (s)
                               <input
