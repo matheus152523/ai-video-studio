@@ -234,6 +234,8 @@ export default function App() {
   const [apiError, setApiError] = useState("");
   const [connection, setConnection] = useState<"checking" | "online" | "offline">("checking");
   const [activeProject, setActiveProject] = useState<Project | null>(null);
+  const activeProjectIdRef = useRef<string | null>(null);
+  const audioAnalysisStarts = useRef(new Set<string>());
   const [media, setMedia] = useState<Media[]>([]);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [importing, setImporting] = useState(false);
@@ -447,15 +449,21 @@ export default function App() {
     setTranscriptEditHistory(Object.fromEntries(histories));
   }, []);
 
-  const refreshTasks = useCallback(async (projectId: string) => {
+  const refreshTasks = useCallback(async (projectId: string): Promise<Task[]> => {
     const response = await fetch(`${API}/projects/${projectId}/tasks`);
     if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível carregar as tarefas."));
-    setTasks(await response.json());
+    const loadedTasks: Task[] = await response.json();
+    setTasks(loadedTasks);
+    return loadedTasks;
   }, []);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    activeProjectIdRef.current = activeProject?.id ?? null;
+  }, [activeProject?.id]);
 
   useEffect(() => {
     if (!pendingSearchJump || !media.some((item) => item.id === pendingSearchJump.mediaId)) return;
@@ -515,20 +523,42 @@ export default function App() {
   }
 
   async function openProject(project: Project) {
+    activeProjectIdRef.current = project.id;
     setActiveProject(project);
     setMedia([]);
     setClips([]);
     setTranscripts([]);
     setTasks([]);
+    setAudioAnalyses({});
+    setAudioAnalysisTasks({});
+    setAudioAnalysisErrors({});
     setBatchRanges([]);
     setApiError("");
     try {
+      const tasksPromise = refreshTasks(project.id);
       await Promise.all([
         refreshMedia(project.id),
         refreshClips(project.id),
         refreshTranscriptions(project.id),
-        refreshTasks(project.id),
+        tasksPromise,
       ]);
+      const projectTasks = await tasksPromise;
+      if (activeProjectIdRef.current !== project.id) return;
+
+      const latestCompleted = new Map<string, Task>();
+      for (const task of projectTasks) {
+        if (task.kind === "audio_analysis" && task.status === "completed" && !latestCompleted.has(task.media_id)) {
+          latestCompleted.set(task.media_id, task);
+        }
+      }
+      const restored = await Promise.all(Array.from(latestCompleted, async ([mediaId, task]) => {
+        const response = await fetch(`${API}/tasks/${task.id}/audio-analysis`);
+        if (!response.ok) return null;
+        const payload: { analysis: AudioAnalysis | null } = await response.json();
+        return payload.analysis ? [mediaId, payload.analysis] as const : null;
+      }));
+      if (activeProjectIdRef.current !== project.id) return;
+      setAudioAnalyses((current) => ({ ...current, ...Object.fromEntries(restored.filter((item): item is readonly [string, AudioAnalysis] => item !== null)) }));
     } catch (error) {
       setApiError(error instanceof Error ? error.message : "Falha ao abrir projeto.");
     }
@@ -1246,9 +1276,13 @@ export default function App() {
 
 
   async function startAudioAnalysis(item: Media) {
-    if (!activeProject) return;
+    if (!activeProject || audioAnalysisStarts.current.has(item.id)) return;
+    audioAnalysisStarts.current.add(item.id);
     const previous = audioAnalysisTasks[item.id];
-    if (previous && ["queued", "running", "cancel_requested"].includes(previous.status)) return;
+    if (previous && ["queued", "running", "cancel_requested"].includes(previous.status)) {
+      audioAnalysisStarts.current.delete(item.id);
+      return;
+    }
     setAudioAnalysisErrors((current) => ({ ...current, [item.id]: "" }));
     try {
       const started = await fetch(`${API}/projects/${activeProject.id}/media/${item.id}/audio-analysis`, {
@@ -1281,6 +1315,8 @@ export default function App() {
       }
     } catch (error) {
       setAudioAnalysisErrors((current) => ({ ...current, [item.id]: error instanceof Error ? error.message : "Falha na análise local de áudio." }));
+    } finally {
+      audioAnalysisStarts.current.delete(item.id);
     }
   }
 
