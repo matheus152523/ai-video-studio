@@ -1157,9 +1157,13 @@ export default function App() {
     if (!proposal || proposal.action === "unsupported") return;
     if (proposal.action === "increase_caption_size") {
       const current = captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE;
-      const fontSize = Math.min(100, current.fontSize + proposal.amount);
+      const fontSize = current.fontSize + proposal.amount;
+      if (fontSize > 100) {
+        setApiError("A proposta ultrapassa o limite de 100 px. Ajuste o tamanho atual ou peça um aumento menor.");
+        return;
+      }
       setCaptionStyles((styles) => ({ ...styles, [item.id]: { ...current, fontSize } }));
-      setApiError(fontSize === current.fontSize ? "A legenda já está no tamanho máximo." : "");
+      setApiError("");
     } else if (proposal.action === "set_aspect_ratio") {
       const range = clipRanges[item.id] ?? { start: "0", end: String(Math.min(item.duration_seconds, 30)) };
       const framing = { ...(clipFraming[item.id] ?? DEFAULT_FRAMING), fitMode: proposal.fit_mode };
