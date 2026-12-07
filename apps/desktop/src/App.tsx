@@ -80,6 +80,16 @@ type Task = {
   created_at: string;
 };
 
+type EditCommandPreview = {
+  command: string;
+  model_name: string;
+  action: "increase_caption_size" | "set_aspect_ratio" | "enable_word_highlight" | "unsupported";
+  amount: number;
+  aspect_ratio: ClipAspectRatio;
+  fit_mode: ClipFitMode;
+  reason: string;
+};
+
 type TranscriptEditHistory = { segment_index: number; can_undo: boolean; can_redo: boolean };
 
 type Transcript = {
