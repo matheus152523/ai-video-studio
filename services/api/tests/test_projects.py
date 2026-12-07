@@ -407,6 +407,13 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
         fast_meta = probe_video(Path(fast_path))
         assert abs(fast_meta["duration_seconds"] - 0.5) < 0.1
 
+        compact_clip = client.post(
+            f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
+            json={"start_seconds": 0.5, "end_seconds": 1.5, "quality_preset": "compact"},
+        )
+        assert compact_clip.status_code == 201, compact_clip.text
+        assert compact_clip.json()["quality_preset"] == "compact"
+
         filled = client.post(
             f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
             json={"start_seconds": 0.5, "end_seconds": 1.5, "aspect_ratio": "9:16", "fit_mode": "fill", "focal_x": 1, "focal_y": 0.25},
