@@ -144,7 +144,7 @@ def test_render_clip_sequence_selects_player_ranges_for_positive_negative_and_ze
         _write_test_ass(captions)
         for transition in ("cut", "crossfade"):
             destination = tmp_path / f"render-{origin:+.0f}-{transition}.mp4"
-            segments = [{"start_seconds": 0.0, "end_seconds": 1.0}, {"start_seconds": 1.0, "end_seconds": 2.0}]
+            segments = [{"start_seconds": 1.0, "end_seconds": 2.0}, {"start_seconds": 3.0, "end_seconds": 4.0}]
             media.render_clip_sequence(
                 source,
                 destination,
@@ -160,15 +160,15 @@ def test_render_clip_sequence_selects_player_ranges_for_positive_negative_and_ze
             second_output_time = 1.35
             second_source_time = 1.55 if transition == "crossfade" else second_output_time
             second_rgb = _frame_rgb(ffmpeg, destination, second_output_time)
-            expected_first_rgb = _frame_rgb(ffmpeg, source, 0.3)
-            expected_second_rgb = _frame_rgb(ffmpeg, source, second_source_time)
+            expected_first_rgb = _frame_rgb(ffmpeg, source, 1.3)
+            expected_second_rgb = _frame_rgb(ffmpeg, source, 3.55 if transition == "crossfade" else 3.35)
             assert max(abs(a - b) for a, b in zip(first_rgb, expected_first_rgb)) < 45, (origin, transition, first_rgb, expected_first_rgb)
             assert max(abs(a - b) for a, b in zip(second_rgb, expected_second_rgb)) < 45, (origin, transition, second_rgb, expected_second_rgb)
 
             low_frequency = _audio_frequency(ffmpeg, destination, 0.3)
             high_frequency = _audio_frequency(ffmpeg, destination, second_output_time)
-            expected_low_frequency = _audio_frequency(ffmpeg, source, 0.3)
-            expected_high_frequency = _audio_frequency(ffmpeg, source, second_source_time)
+            expected_low_frequency = _audio_frequency(ffmpeg, source, 1.3)
+            expected_high_frequency = _audio_frequency(ffmpeg, source, 3.55 if transition == "crossfade" else 3.35)
             caption_at_expected_time = _subtitle_white_pixels(ffmpeg, destination, 0.45)
             caption_after_expected_time = _subtitle_white_pixels(ffmpeg, destination, 1.35)
             with capsys.disabled():
