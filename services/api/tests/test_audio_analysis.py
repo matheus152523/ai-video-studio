@@ -101,8 +101,12 @@ def test_windowed_energy_records_level_changes_with_timestamps(tmp_path, monkeyp
     assert windows[1]["change_direction"] == "increase"
     assert windows[1]["relative_change_db"] >= 10
     assert windows[2]["change_direction"] == "decrease"
-    # FFmpeg may report low-level resampler residue for digital silence.
-    assert windows[2]["rms_dbfs"] < -60.0
+    # CI measured -74.48 dBFS on Linux and Windows; keep margin for resampler residue.
+    assert windows[2]["rms_dbfs"] < -70.0
+    silence = result["silence_intervals"]
+    assert len(silence) == 1
+    assert abs(silence[0]["start_seconds"] - 1.0) < 0.05
+    assert abs(silence[0]["end_seconds"] - 1.5) < 0.05
 
 
 def test_audio_analysis_rejects_media_without_audio_before_queueing(tmp_path, monkeypatch):
