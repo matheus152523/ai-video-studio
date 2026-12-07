@@ -504,9 +504,9 @@ def interpret_edit_command(command: str, model: LocalModel) -> dict:
         raise LocalAIInvalidResponse("O modelo local retornou campos inesperados para o comando.")
     action, amount = raw["action"], raw["amount"]
     aspect_ratio, fit_mode, reason = raw["aspect_ratio"], raw["fit_mode"], raw["reason"]
-    if action not in EDIT_COMMAND_ACTIONS or isinstance(amount, bool) or not isinstance(amount, int) or not 0 <= amount <= 25:
+    if not isinstance(action, str) or action not in EDIT_COMMAND_ACTIONS or isinstance(amount, bool) or not isinstance(amount, int) or not 0 <= amount <= 25:
         raise LocalAIInvalidResponse("O modelo local retornou uma ação ou quantidade inválida.")
-    if aspect_ratio not in EDIT_COMMAND_ASPECTS or fit_mode not in EDIT_COMMAND_FIT_MODES:
+    if not isinstance(aspect_ratio, str) or aspect_ratio not in EDIT_COMMAND_ASPECTS or not isinstance(fit_mode, str) or fit_mode not in EDIT_COMMAND_FIT_MODES:
         raise LocalAIInvalidResponse("O modelo local retornou um formato de saída inválido.")
     if not isinstance(reason, str):
         raise LocalAIInvalidResponse("O modelo local não explicou a proposta.")
