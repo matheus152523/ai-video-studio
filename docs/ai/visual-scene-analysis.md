@@ -37,5 +37,7 @@ python ../../scripts/benchmark_visual_analysis.py
 
 O script gera padrões sintéticos de 15 e 60 segundos em 1280×720 e 1920×1080 e reporta sistema operacional, Python, tamanho do arquivo, tempo de análise, fator de tempo real e eventos. Compare resultados apenas em hardware/versões de FFmpeg anotados. A matriz sintética mede custo e não qualidade editorial.
 
+O workflow Quality executa esse script após a suíte API; a saída JSON fica no log do job `api`. Essa medida descreve apenas o runner Ubuntu hospedado pelo GitHub. Compare também em computadores de referência Windows/macOS/Linux antes de usar o resultado para dimensionar recursos do produto.
+
 Pendências: rodar e publicar resultados em hardware de referência Windows/macOS/Linux, medir falso positivo/negativo com exemplos anotados, verificar filtro em builds FFmpeg sem `scdet`, exercitar VFR/rotação e offsets multimídia em amostras dedicadas e avaliar detecção gradual antes de prometer suporte.
 
