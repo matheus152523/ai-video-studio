@@ -758,6 +758,12 @@ export default function App() {
       if (nextQueue.length === 1 && nextQueue[0].mediaId === item.id) {
         const remaining = nextQueue[0];
         setBatchRanges([]);
+        setClipAspects((current) => ({ ...current, [item.id]: remaining.aspectRatio }));
+        setClipFraming((current) => ({ ...current, [item.id]: remaining.framing }));
+        setClipBurnCaptions((current) => ({ ...current, [item.id]: remaining.burnCaptions }));
+        setClipHighlightWords((current) => ({ ...current, [item.id]: remaining.highlightWords }));
+        setCaptionStyles((current) => ({ ...current, [item.id]: remaining.captionStyle }));
+        setClipAudioMix((current) => ({ ...current, [item.id]: remaining.audioMix }));
         updateClipRange(item.id, { start: String(remaining.start), end: String(remaining.end) }, remaining.aspectRatio, remaining.framing);
       } else {
         setBatchRanges(nextQueue);
