@@ -15,9 +15,11 @@ from fastapi import HTTPException
 
 from .database import connect
 
-ANALYZER_VERSION = "ffmpeg-silencedetect-v1"
+ANALYZER_VERSION = "ffmpeg-silencedetect-v2"
 DEFAULT_THRESHOLD_DBFS = -42.0
 DEFAULT_MIN_SILENCE_SECONDS = 0.25
+MAX_ANALYSIS_LOG_BYTES = 8 * 1024 * 1024
+MAX_SILENCE_INTERVALS = 20_000
 
 
 class AudioAnalysisError(Exception):
@@ -32,6 +34,21 @@ def _finite(value: float, name: str) -> float:
     if not math.isfinite(value):
         raise HTTPException(status_code=422, detail=f"{name} must be finite.")
     return value
+
+
+def _stop_process(process: subprocess.Popen) -> None:
+    try:
+        process.terminate()
+    except ProcessLookupError:
+        pass
+    try:
+        process.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        try:
+            process.kill()
+        except ProcessLookupError:
+            pass
+        process.wait(timeout=3)
 
 
 def analyze_audio(
@@ -54,14 +71,14 @@ def analyze_audio(
         raise AudioAnalysisError("FFmpeg is not installed or is unavailable on PATH.")
 
     filter_chain = (
-        "asetpts=PTS-STARTPTS,aformat=sample_rates=8000:channel_layouts=mono,"
+        "aformat=sample_rates=8000,"
         f"silencedetect=noise={threshold_dbfs:.2f}dB:d={min_silence_seconds:.3f},"
         "astats=metadata=0:reset=0"
     )
     command = [
-        executable, "-nostdin", "-hide_banner", "-loglevel", "info", "-nostats",
+        executable, "-nostdin", "-hide_banner", "-loglevel", "info", "-nostats", "-copyts",
         "-protocol_whitelist", "file,pipe,crypto,data", "-i", str(source),
-        "-vn", "-ac", "1", "-ar", "8000", "-af", filter_chain, "-f", "null", "-",
+        "-map", "0:a:0", "-ar", "8000", "-af", filter_chain, "-f", "null", "-",
     ]
     timeout_seconds = min(3600.0, max(300.0, duration_seconds * 6 + 30))
     started = time.monotonic()
@@ -70,22 +87,17 @@ def analyze_audio(
             process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=log_file, text=True)
             while process.poll() is None:
                 if is_cancelled and is_cancelled():
-                    process.terminate()
-                    try:
-                        process.wait(timeout=3)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait(timeout=3)
+                    _stop_process(process)
                     raise AudioAnalysisCancelled()
                 if time.monotonic() - started > timeout_seconds:
-                    process.terminate()
-                    try:
-                        process.wait(timeout=3)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait(timeout=3)
+                    _stop_process(process)
                     raise AudioAnalysisError("Local audio analysis timed out.")
+                if os.fstat(log_file.fileno()).st_size > MAX_ANALYSIS_LOG_BYTES:
+                    _stop_process(process)
+                    raise AudioAnalysisError("FFmpeg produced too many analysis events; increase the minimum silence duration.")
                 time.sleep(0.1)
+            if os.fstat(log_file.fileno()).st_size > MAX_ANALYSIS_LOG_BYTES:
+                raise AudioAnalysisError("FFmpeg produced too many analysis events; increase the minimum silence duration.")
             log_file.seek(0)
             output = log_file.read()
     except AudioAnalysisCancelled:
@@ -116,18 +128,16 @@ def analyze_audio(
             )
             start = max(0.0, min(end, start))
             if end - start >= min_silence_seconds:
+                if len(silence_intervals) >= MAX_SILENCE_INTERVALS:
+                    raise AudioAnalysisError("Audio contains too many separate silence intervals to return safely.")
                 silence_intervals.append({
                     "start_seconds": round(start, 3),
                     "end_seconds": round(end, 3),
                     "duration_seconds": round(end - start, 3),
                 })
             pending_start = None
-    if pending_start is not None and duration_seconds - pending_start >= min_silence_seconds:
-        silence_intervals.append({
-            "start_seconds": round(pending_start, 3),
-            "end_seconds": round(duration_seconds, 3),
-            "duration_seconds": round(duration_seconds - pending_start, 3),
-        })
+    # FFmpeg reports the terminal PTS for a silence interval at end-of-stream.
+    # Never extend it to the video's duration because audio may end earlier.
 
     rms_values = re.findall(r"RMS level dB:\s*(-?inf|-?\d+(?:\.\d+)?)", output, re.IGNORECASE)
     peak_values = re.findall(r"Peak level dB:\s*(-?inf|-?\d+(?:\.\d+)?)", output, re.IGNORECASE)
@@ -161,6 +171,8 @@ def run_audio_analysis_task(task_id: str) -> None:
 
     now = lambda: datetime.now(timezone.utc).isoformat(timespec="seconds")
     with connect() as connection:
+        # Serialize the queued -> running/cache transition against cancellation.
+        connection.execute("BEGIN IMMEDIATE")
         task = connection.execute(
             """
             SELECT t.id, t.status, t.media_id, t.result_id, j.threshold_dbfs,
@@ -180,14 +192,16 @@ def run_audio_analysis_task(task_id: str) -> None:
         ).fetchone()
         if cache:
             connection.execute(
-                "UPDATE tasks SET status='completed', progress=100, message='Resultado reutilizado do cache local.', error_message=NULL, updated_at=? WHERE id=?",
+                "UPDATE tasks SET status='completed', progress=100, message='Resultado reutilizado do cache local.', error_message=NULL, updated_at=? WHERE id=? AND status='queued'",
                 (now(), task_id),
             )
             return
-        connection.execute(
-            "UPDATE tasks SET status='running', progress=0, message='Medindo energia e silêncio no áudio local.', updated_at=? WHERE id=?",
+        started_task = connection.execute(
+            "UPDATE tasks SET status='running', progress=0, message='Medindo energia e silêncio no áudio local.', updated_at=? WHERE id=? AND status='queued'",
             (now(), task_id),
         )
+        if started_task.rowcount != 1:
+            return
 
     try:
         result = analyze_audio(
@@ -238,6 +252,14 @@ def run_audio_analysis_task(task_id: str) -> None:
         message = error.args[0] if isinstance(error, AudioAnalysisError) and error.args else "Análise local de áudio falhou."
         with connect() as connection:
             connection.execute(
-                "UPDATE tasks SET status='failed', progress=0, message='Análise local de áudio falhou.', error_message=?, updated_at=? WHERE id=? AND status IN ('running','cancel_requested')",
+                """
+                UPDATE tasks
+                SET status=CASE WHEN status='cancel_requested' THEN 'cancelled' ELSE 'failed' END,
+                    progress=0,
+                    message=CASE WHEN status='cancel_requested' THEN 'Análise de áudio cancelada.' ELSE 'Análise local de áudio falhou.' END,
+                    error_message=CASE WHEN status='cancel_requested' THEN NULL ELSE ? END,
+                    updated_at=?
+                WHERE id=? AND status IN ('running','cancel_requested')
+                """,
                 (str(message)[:200], now(), task_id),
             )
