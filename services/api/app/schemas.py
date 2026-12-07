@@ -334,3 +334,34 @@ class LocalHighlightsRead(BaseModel):
     generated_at: str
     cached: bool = False
     highlights: list[LocalHighlight]
+
+
+class ClipMetadataCreate(BaseModel):
+    start_seconds: float = Field(ge=0, allow_inf_nan=False)
+    end_seconds: float = Field(gt=0, allow_inf_nan=False)
+    style: Literal["balanced", "curiosity", "educational", "playful"] = "balanced"
+
+    @field_validator("end_seconds")
+    @classmethod
+    def validate_end(cls, value: float, info):
+        start = info.data.get("start_seconds")
+        if start is not None and value <= start:
+            raise ValueError("Metadata interval end must be after its start")
+        return value
+
+
+class ClipMetadataRead(BaseModel):
+    transcription_id: str
+    start_seconds: float
+    end_seconds: float
+    style: Literal["balanced", "curiosity", "educational", "playful"]
+    model_name: str
+    transcript_fingerprint: str
+    generated_at: str
+    cached: bool = False
+    titles: list[str] = Field(min_length=3, max_length=3)
+    description: str
+    hashtags: list[str] = Field(max_length=8)
+    keywords: list[str] = Field(max_length=10)
+    thumbnail_idea: str
+    classification: str
