@@ -12,7 +12,7 @@ O produto já oferece importação local, transcrição e revisão, busca, suges
 
 ## Auditoria acústica — PR #1
 
-O [PR #1](https://github.com/matheus152523/ai-video-studio/pull/1) na branch `codex/audio-silence-analysis` está pronto para revisão humana e não foi mesclado. A revisão encontrou riscos de timestamp ao redefinir PTS/downmix de estéreo, corrida entre tarefa enfileirada e cancelamento, logs sem limite, cache sem limite por configuração e resultados concluídos que não eram restaurados ao reabrir projeto.
+O [PR #1](https://github.com/matheus152523/ai-video-studio/pull/1) foi incorporado por squash à `main` em `174c4bf2e652d9e559c41f853e6ec07236239740`. A revisão encontrou e corrigiu riscos de timestamp, canais, corrida entre tarefa enfileirada e cancelamento, logs/cache sem limites e restauração de resultados.
 
 Correções aplicadas:
 - Analisa a primeira faixa de áudio sem downmix e preserva PTS da linha do tempo com `-copyts`; silenciamento exige todos os canais abaixo do limiar.
@@ -24,7 +24,7 @@ Correções aplicadas:
 
 ## Verificação
 
-O [Quality, run 413](https://github.com/matheus152523/ai-video-studio/actions/runs/47759207129) passou em todos os jobs: 78 testes API, 15 testes Node, build do desktop e builds/verificações de pacote Linux, macOS e Windows. O teste de cancelamento do FFmpeg real usa sinalização POSIX no job de API; os testes de pacote confirmam instalação/sidecar em cada sistema. O pytest reportou um aviso de depreciação de integração Starlette/httpx; não causou falha.
+O [Quality, run 414](https://github.com/matheus152523/ai-video-studio/actions/runs/47760325074) passou em API, desktop e verificações de pacote Linux, macOS e Windows. Após o squash, a [Quality 415](https://github.com/matheus152523/ai-video-studio/actions/runs/47764602068) da `main` e o SBOM 300 também passaram.
 
 Nenhum pacote Python ou npm foi adicionado. Não foram medidos benchmarks de desempenho nem testada qualidade editorial em gravações reais ou em computadores físicos. Esses resultados automatizados não substituem tais avaliações.
 
@@ -35,9 +35,16 @@ Nenhum pacote Python ou npm foi adicionado. Não foram medidos benchmarks de des
 - Só a primeira faixa de áudio é analisada; faixas posteriores não participam.
 - O cache mantém 10 variantes por mídia; tarefas mais antigas cujos resultados foram removidos respondem que o resultado expirou, e podem ser recalculadas.
 - Tarefas ativas são marcadas como interrompidas se a API reiniciar; resultados completos permanecem reutilizáveis.
-- Qualidade em mídia real, consumo de hardware, acessibilidade em runtime, revisão humana de SBOM/licenças, assinatura e atualização de instaladores seguem pendentes.
-- Análise visual, fusão multimodal, reenquadramento automático, timeline multipista, plugins e integrações externas não estão implementados.
+- Qualidade editorial em mídia real, consumo em computadores de referência, acessibilidade em runtime, revisão humana de SBOM/licenças, assinatura e atualização de instaladores seguem pendentes.
 
-## Aprovação necessária e próxima tarefa
+## Análise visual — experimental
 
-Manter o PR em revisão até conclusão de auditoria e documentação. O merge do PR #1 exige autorização humana explícita. Só depois do merge autorizado atualizar `main` e criar a branch `codex/visual-scene-analysis` para a primeira unidade de mudanças de cena local; não desenvolver essa etapa na main nem misturá-la ao PR #1.
+A branch `codex/visual-scene-analysis` adiciona detecção local de mudanças de cena com o filtro `scdet` já disponível no FFmpeg. O worker analisa o primeiro stream de vídeo, reduz a imagem para no máximo 640×360, preserva ordem/timestamps de apresentação com normalização do primeiro frame, limita logs a 8 MiB, resultado a 20.000 eventos, concorrência via scheduler, cache a 10 variantes por mídia e timeout entre 5 e 60 minutos. Tarefas mostram progresso de decodificação e podem ser canceladas. A interface oferece sensibilidade, intervalo mínimo e navegação dos eventos no player; resultados podem ser comparados com silêncios medidos e segmentos da transcrição.
+
+O [Quality run 422](https://github.com/matheus152523/ai-video-studio/actions/runs/47773294483) passou em API (98 testes aprovados, 1 skip), testes visuais em Windows e macOS (20 aprovados, 1 skip por plataforma), Node (15 testes) e build desktop. Os instaladores Debian, DMG e MSI também foram gerados e verificados pela CI. O runner Ubuntu 26.04.1 executou o benchmark sintético com Python 3.11.18 e FFmpeg 8.0.1; padrões H.264/libx264 de 15/60 s, 30 FPS e 720p/1080p levaram 0,466–2,304 s (21,4×–43,4× tempo real). O modelo da CPU não foi informado e não foi medida memória. Consulte as [duas tabelas e limitações](ai/visual-scene-analysis.md#baseline-ci-histórica--run-419); esses resultados não representam máquina física ou mídia real.
+
+Um fixture anotado sintético vermelho→azul→verde, com cortes aos 1 e 2 s, mediu 0 falsos positivos e 0 falsos negativos com tolerância de 0,15 s no run 422. Em explorações anteriores, a mudança vermelho→verde num fixture mais curto ficou sem detecção (1 falso negativo, 0 falsos positivos) tanto com a sensibilidade 0,6 como 0,9. O primeiro resultado não estima precisão geral; o segundo registra uma limitação observada. Rotação, VFR, offsets, múltiplos streams, mídia sem vídeo e métricas anotadas são verificações sintéticas; qualidade em gravações reais e máquinas físicas segue pendente. Mudanças de iluminação e movimento podem gerar falsos positivos; transições graduais não são consideradas validadas.
+
+## Próxima tarefa recomendada
+
+Revisar o PR rascunho, aguardar a CI e executar o benchmark em computadores de referência. Depois, avaliar precisão/falsos positivos com amostras sintéticas anotadas e gravações autorizadas antes de considerar suporte validado ou estudar transições graduais.

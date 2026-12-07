@@ -324,6 +324,29 @@ def initialize_database() -> None:
             """
         )
         connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS visual_analysis_cache (
+                cache_key TEXT PRIMARY KEY,
+                media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+                analyzer_version TEXT NOT NULL,
+                sensitivity REAL NOT NULL,
+                minimum_event_gap_seconds REAL NOT NULL,
+                result_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS visual_analysis_jobs (
+                task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+                cache_key TEXT NOT NULL,
+                sensitivity REAL NOT NULL,
+                minimum_event_gap_seconds REAL NOT NULL
+            )
+            """
+        )
+        connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id, created_at DESC)"
         )
         connection.execute(
@@ -354,3 +377,4 @@ def initialize_database() -> None:
             WHERE status = 'cancel_requested'
             """
         )
+

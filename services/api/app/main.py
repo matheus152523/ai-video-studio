@@ -29,6 +29,7 @@ from .hardware import collect_hardware
 from . import local_ai
 from .ai_tasks import run_local_highlight_task, run_local_metadata_task
 from .audio_analysis import ANALYZER_VERSION, run_audio_analysis_task
+from .visual_scene_analysis import ANALYZER_VERSION as VISUAL_ANALYZER_VERSION, run_visual_analysis_task
 from .media import MAX_UPLOAD_BYTES, render_clip, render_clip_sequence, save_upload
 from .transcription import run_transcription_task, setup_error as transcription_setup_error
 from .semantic_search import run_local_semantic_search
@@ -37,6 +38,9 @@ from .schemas import (
     AudioAnalysisCreate,
     AudioAnalysisRead,
     AudioAnalysisTaskRead,
+    VisualAnalysisCreate,
+    VisualAnalysisRead,
+    VisualAnalysisTaskRead,
     CollectionCreate,
     CollectionRead,
     ClipCreate,
@@ -608,11 +612,11 @@ def cancel_task(task_id: str) -> TaskRead:
         ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Task not found")
-        if row["kind"] not in ("transcription", "highlight_analysis", "audio_analysis"):
+        if row["kind"] not in ("transcription", "highlight_analysis", "audio_analysis", "visual_analysis"):
             raise HTTPException(status_code=409, detail="This task type cannot be cancelled.")
         if row["status"] in ("queued", "running"):
             next_status = "cancelled" if row["status"] == "queued" else "cancel_requested"
-            task_label = {"highlight_analysis": "Analysis", "audio_analysis": "Audio analysis", "transcription": "Transcription"}[row["kind"]]
+            task_label = {"highlight_analysis": "Analysis", "audio_analysis": "Audio analysis", "visual_analysis": "Visual analysis", "transcription": "Transcription"}[row["kind"]]
             next_message = (
                 f"{task_label} cancelled before it started."
                 if next_status == "cancelled"
@@ -682,6 +686,91 @@ def get_audio_analysis(task_id: str) -> AudioAnalysisTaskRead:
             result["cached"] = task["message"] == "Resultado reutilizado do cache local."
             analysis = AudioAnalysisRead(**result)
     return AudioAnalysisTaskRead(task=TaskRead(**dict(task)), analysis=analysis)
+
+
+@app.post(
+    "/api/v1/projects/{project_id}/media/{media_id}/visual-analysis",
+    response_model=TaskRead,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def start_visual_analysis(
+    project_id: str,
+    media_id: str,
+    payload: VisualAnalysisCreate,
+    background_tasks: BackgroundTasks,
+) -> TaskRead:
+    timestamp = now_iso()
+    with connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        media = connection.execute(
+            "SELECT id, sha256 FROM media WHERE id=? AND project_id=?",
+            (media_id, project_id),
+        ).fetchone()
+        if not media:
+            raise HTTPException(status_code=404, detail="Media not found in this project.")
+        cache_key = hashlib.sha256(
+            f"{media['id']}:{media['sha256']}:{VISUAL_ANALYZER_VERSION}:{payload.sensitivity:.3f}:{payload.minimum_event_gap_seconds:.3f}".encode("utf-8")
+        ).hexdigest()
+        active = connection.execute(
+            """SELECT id, kind, project_id, media_id, status, progress, message,
+                      error_message, result_id, created_at, updated_at
+               FROM tasks WHERE kind='visual_analysis' AND media_id=? AND result_id=?
+                 AND status IN ('queued','running','cancel_requested')
+               ORDER BY created_at DESC LIMIT 1""",
+            (media_id, cache_key),
+        ).fetchone()
+        if active:
+            return TaskRead(**dict(active))
+        cached = connection.execute("SELECT 1 FROM visual_analysis_cache WHERE cache_key=?", (cache_key,)).fetchone()
+        task_id = str(uuid4())
+        connection.execute(
+            """INSERT INTO tasks (
+                   id, kind, project_id, media_id, status, progress, message,
+                   error_message, result_id, created_at, updated_at
+               ) VALUES (?, 'visual_analysis', ?, ?, ?, ?, ?, NULL, ?, ?, ?)""",
+            (task_id, project_id, media_id, "completed" if cached else "queued",
+             100 if cached else 0,
+             "Resultado reutilizado do cache local." if cached else "Aguardando análise visual local.",
+             cache_key, timestamp, timestamp),
+        )
+        if not cached:
+            connection.execute(
+                "INSERT INTO visual_analysis_jobs(task_id, cache_key, sensitivity, minimum_event_gap_seconds) VALUES (?, ?, ?, ?)",
+                (task_id, cache_key, payload.sensitivity, payload.minimum_event_gap_seconds),
+            )
+    if not cached:
+        background_tasks.add_task(run_ai_task, run_visual_analysis_task, task_id)
+    return TaskRead(
+        id=task_id, kind="visual_analysis", project_id=project_id, media_id=media_id,
+        status="completed" if cached else "queued", progress=100 if cached else 0,
+        message="Resultado reutilizado do cache local." if cached else "Aguardando análise visual local.",
+        error_message=None, result_id=cache_key, created_at=timestamp, updated_at=timestamp,
+    )
+
+
+@app.get("/api/v1/tasks/{task_id}/visual-analysis", response_model=VisualAnalysisTaskRead)
+def get_visual_analysis(task_id: str) -> VisualAnalysisTaskRead:
+    with connect() as connection:
+        task = connection.execute(
+            """SELECT id, kind, project_id, media_id, status, progress, message,
+                      error_message, result_id, created_at, updated_at
+               FROM tasks WHERE id=?""",
+            (task_id,),
+        ).fetchone()
+        if not task:
+            raise HTTPException(status_code=404, detail="Task not found.")
+        if task["kind"] != "visual_analysis":
+            raise HTTPException(status_code=409, detail="This task does not contain visual analysis.")
+        analysis = None
+        if task["status"] == "completed":
+            cached = connection.execute("SELECT result_json FROM visual_analysis_cache WHERE cache_key=?", (task["result_id"],)).fetchone()
+            if not cached:
+                raise HTTPException(status_code=410, detail="The local visual analysis result is no longer available.")
+            result = json.loads(cached["result_json"])
+            result["media_id"] = task["media_id"]
+            result["cached"] = task["message"] == "Resultado reutilizado do cache local."
+            analysis = VisualAnalysisRead(**result)
+    return VisualAnalysisTaskRead(task=TaskRead(**dict(task)), analysis=analysis)
 
 
 @app.get("/api/v1/projects/{project_id}/tasks", response_model=list[TaskRead])
@@ -2505,3 +2594,4 @@ def delete_project(project_id: str) -> Response:
     shutil.rmtree(data_directory() / "media" / project_id, ignore_errors=True)
     shutil.rmtree(data_directory() / "exports" / project_id, ignore_errors=True)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+

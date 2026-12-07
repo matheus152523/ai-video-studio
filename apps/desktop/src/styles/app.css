@@ -110,6 +110,13 @@ footer { margin-top: 52px; color: var(--color-text-subtle); font-size: 11px; tex
 
 .transcription-action { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 13px; }
 .transcription-action span { color: var(--color-text-muted); font-size: 11px; }
+.visual-analysis-panel { margin: 16px 0; padding: 15px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface); }
+.visual-analysis-panel h3 { margin: 0 0 8px; font-size: 14px; }
+.visual-analysis-panel p, .visual-analysis-panel li { color: var(--color-text-muted); font-size: 12px; line-height: 1.55; }
+.visual-analysis-panel .transcription-action label { display: grid; gap: 5px; min-width: min(210px, 100%); color: var(--color-text-muted); font-size: 11px; }
+.visual-analysis-panel input[type="range"] { width: min(240px, 100%); }
+.visual-analysis-panel .transcript-segments li { grid-template-columns: 58px minmax(80px, 1fr) auto; align-items: center; }
+.visual-analysis-panel .transcript-segments .button { min-height: 32px; padding: 6px 9px; }
 .transcript-details { margin-top: 14px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-canvas); }
 .transcript-details summary { padding: 11px 13px; cursor: pointer; color: var(--color-accent); font-size: 12px; }
 .transcript-segments { display: grid; gap: 8px; max-height: 260px; overflow: auto; margin: 0; padding: 0 13px 13px; list-style: none; }
@@ -143,3 +150,4 @@ footer { margin-top: 52px; color: var(--color-text-subtle); font-size: 11px; tex
 @media (max-width: 640px) { .batch-panel .section-heading { display: grid; } .batch-actions { width: 100%; } }
 
 .draft-save-status { flex-basis: 100%; color: var(--color-text-subtle); font-size: 11px; }
+

@@ -4,11 +4,11 @@ Estado revisado em 2026-12-07. O produto segue em desenvolvimento; fases descrev
 
 ## Fase A — Auditoria e estabilização
 
-**Aguardando revisão final do PR #1.** A unidade acústica recebeu auditoria de cancelamento, cache, timestamps/canais, limites de recursos e restauração de resultados; o Quality 412 passou em API, desktop e pacotes. O PR está pronto para revisão humana e aguarda autorização do merge. Nenhum merge ou release foi feito.
+**Concluída.** O PR #1 foi incorporado à `main` por squash no commit `174c4bf2e652d9e559c41f853e6ec07236239740`. A unidade acústica mantém auditoria de cancelamento, cache, timestamps/canais, limites e restauração de resultados. O [Quality 415](https://github.com/matheus152523/ai-video-studio/actions/runs/47764602068) da `main` e o SBOM 300 passaram.
 
 ## Fase B — Inteligência multimodal
 
-**Parcial.** Há análise de transcrição por regras e ranking contextual opcional com Ollama local. A unidade acústica está implementada e em revisão no PR #1: RMS/pico globais, detecção local de silêncios, cache limitado e cancelável, preservação de timestamps/canais e comparação revisável com a transcrição. A análise visual está planejada, mas aguarda o merge autorizado do PR acústico e deverá usar uma branch separada. Depois, avaliar sinais visuais locais e fusão explicável com exemplos anotados. Não chamar pontuações de previsão de viralidade.
+**Parcial.** Há análise de transcrição por regras e ranking contextual opcional com Ollama local. A unidade acústica está incorporada: RMS/pico globais, silêncios locais, cache limitado e cancelável e comparação revisável com transcrição. A unidade visual inicial usa FFmpeg `scdet` em tarefa local cancelável, configura sensibilidade/espaçamento, normaliza timestamps, persiste resultados em cache e permite navegar pelos eventos no player. É experimental: qualidade editorial, falsos positivos/negativos, transições graduais e benchmarks em computadores de referência ainda precisam de validação. Não classificar cenas como interessantes nem chamar pontuações de previsão de viralidade.
 
 ## Fase C — Reenquadramento inteligente
 
@@ -40,4 +40,4 @@ Estado revisado em 2026-12-07. O produto segue em desenvolvimento; fases descrev
 
 ## Próximo incremento recomendado
 
-Após a aprovação humana e incorporação do PR #1 à main, atualizar a branch principal e criar codex/visual-scene-analysis. Implementar mudanças de cena locais nessa branch, comparar evidências visuais com pausas/transcrição e registrar limites antes de qualquer fusão multimodal.
+Concluir a revisão humana do PR `codex/visual-scene-analysis`. A CI cobre os casos sintéticos e registra benchmark apenas no runner hospedado; medir custo em computadores de referência e falsos positivos/negativos em gravações anotadas e autorizadas antes de tratar a detecção visual como estável ou iniciar fusão multimodal. Estudar transições graduais separadamente.
