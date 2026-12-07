@@ -1678,7 +1678,7 @@ export default function App() {
                                               {savedAudioAnalysis && audioAnalysisCurrent ? "Atualizar análise do áudio" : "Medir energia e silêncios"}
                                             </button>
                                             {audioTaskActive && <button className="button quiet" type="button" onClick={() => void cancelAudioAnalysis(item.id)} disabled={audioTask?.status === "cancel_requested"}>Cancelar análise</button>}
-                                          </div>
+                                          
                                           {audioTask && <p role="status">{audioTask.message}{audioTask.status === "running" ? " A análise ocorre localmente." : ""}</p>}
                                           {audioAnalysisErrors[item.id] && <p role="alert">{audioAnalysisErrors[item.id]}</p>}
                                           {savedAudioAnalysis && <p>Último resultado{savedAudioAnalysis.cached ? " (cache local)" : ""}: {savedAudioAnalysis.silence_intervals.length} silêncios; RMS geral {savedAudioAnalysis.rms_dbfs === null ? "indisponível" : `${savedAudioAnalysis.rms_dbfs.toFixed(1)} dBFS`}; pico {savedAudioAnalysis.peak_dbfs === null ? "indisponível" : `${savedAudioAnalysis.peak_dbfs.toFixed(1)} dBFS`}</p>}
