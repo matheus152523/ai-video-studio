@@ -751,14 +751,29 @@ export default function App() {
       return;
     }
     if (affected.length) {
-      setBatchRanges((current) => current.flatMap((entry) => replacements.get(entry.key) ?? [entry]));
+      const nextQueue = batchRanges.flatMap((entry) => replacements.get(entry.key) ?? [entry]);
+      if (nextQueue.length === 0) {
+        setApiError("A frase ocupa todos os itens da sequência; escolha um trecho menor para preservar vídeo.");
+        return;
+      }
+      if (nextQueue.length === 1) {
+        const remaining = nextQueue[0];
+        setBatchRanges([]);
+        updateClipRange(item.id, { start: String(remaining.start), end: String(remaining.end) }, remaining.aspectRatio, remaining.framing);
+      } else {
+        setBatchRanges(nextQueue);
+      }
     } else {
       const parts = replacements.get("draft") ?? [];
       if (parts.length === 0) {
         setApiError("A frase ocupa todo o intervalo selecionado; escolha um trecho maior para preservar vídeo.");
         return;
       }
-      setBatchRanges((current) => [...current, ...parts]);
+      if (parts.length === 1) {
+        updateClipRange(item.id, { start: String(parts[0].start), end: String(parts[0].end) }, parts[0].aspectRatio, parts[0].framing);
+      } else {
+        setBatchRanges((current) => [...current, ...parts]);
+      }
     }
     setApiError("");
   }
