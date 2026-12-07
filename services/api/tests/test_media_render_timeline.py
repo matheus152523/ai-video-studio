@@ -114,7 +114,7 @@ def test_render_clip_sequence_selects_player_ranges_for_positive_negative_and_ze
         pytest.skip("FFmpeg is required for the media timeline export check.")
     monkeypatch.setenv("AI_VIDEO_STUDIO_FFMPEG", ffmpeg)
 
-    for origin in (0.0, 3.0, -3.0):
+    for origin in (0.0, 3.0, -0.25):
         suffix = ".mkv" if origin < 0 else ".mov"
         source = _make_origin_fixture(tmp_path / f"origin-{origin:+.0f}{suffix}", origin)
         metadata = media.probe_video(source)
