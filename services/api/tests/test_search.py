@@ -127,8 +127,12 @@ def test_semantic_search_uses_local_embeddings_and_reuses_cache(tmp_path, monkey
         assert len(calls) == 2  # query and the initial transcript batch
 
         cached = client.post("/api/v1/search/semantic", json={"query": "pasta", "limit": 2}).json()
-        cached_job = client.get(f"/api/v1/search/semantic/{cached['id']}").json()
-        assert cached_job["status"] == "completed"
+        for _ in range(100):
+            cached_job = client.get(f"/api/v1/search/semantic/{cached['id']}").json()
+            if cached_job["status"] in {"completed", "failed", "cancelled"}:
+                break
+            time.sleep(0.02)
+        assert cached_job["status"] == "completed", cached_job
         assert len(calls) == 3  # cached segment vectors; only query is embedded again
         with database.connect() as connection:
             assert connection.execute("SELECT COUNT(*) FROM semantic_embeddings").fetchone()[0] == 2
