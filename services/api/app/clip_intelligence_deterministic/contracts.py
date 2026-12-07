@@ -385,6 +385,8 @@ def normalize_transcript_segments(
         words_list: list[NormalizedWord] = []
         if not isinstance(raw_words, Sequence) or isinstance(raw_words, (str, bytes)):
             raise DeterministicClipInputError(f"Segment {idx} words must be a sequence.")
+        previous_word_start = -1.0
+        previous_word_end = -1.0
         for w_idx, raw_word in enumerate(raw_words):
             if isinstance(raw_word, dict):
                 ws, we, wt = raw_word.get("start"), raw_word.get("end"), raw_word.get("text")
@@ -407,16 +409,34 @@ def normalize_transcript_segments(
                 not math.isfinite(w_start)
                 or not math.isfinite(w_end)
                 or w_start < 0.0
-                or w_end < w_start
+                or w_end <= w_start
             ):
                 raise DeterministicClipInputError(
                     f"Word {w_idx} in segment {idx} has invalid timestamp bounds ({w_start}, {w_end})."
+                )
+            if w_start < start - 0.05 or w_end > end + 0.05:
+                raise DeterministicClipInputError(
+                    f"Word {w_idx} in segment {idx} falls outside its segment timestamps."
+                )
+            # Allow small transcription rounding drift, but keep returned clip bounds
+            # within the enclosing segment and media-relative transcript timeline.
+            w_start = max(start, w_start)
+            w_end = min(end, w_end)
+            if w_end <= w_start:
+                raise DeterministicClipInputError(
+                    f"Word {w_idx} in segment {idx} has no positive duration after clamping."
+                )
+            if w_start + 1e-6 < previous_word_start or w_end + 1e-6 < previous_word_end:
+                raise DeterministicClipInputError(
+                    f"Word {w_idx} in segment {idx} is out of temporal order."
                 )
             if not isinstance(wt, str):
                 raise DeterministicClipInputError(f"Word {w_idx} in segment {idx} text must be string.")
             w_text = wt.strip()
             if w_text:
                 words_list.append(NormalizedWord(start=w_start, end=w_end, text=w_text[:200]))
+                previous_word_start = w_start
+                previous_word_end = w_end
 
         normalized.append(
             NormalizedSegment(
