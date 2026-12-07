@@ -44,7 +44,7 @@ Importa MP4, MKV, MOV, WebM, M4V e AVI, até 5 GiB por arquivo. No projeto, pré
 
 Verificações automatizadas: `python -m pytest` em `services/api` e `npm run build` em `apps/desktop`. O workflow [Quality](.github/workflows/quality.yml) executa ambos, incluindo renderização com vídeo sintético, montagem de intervalos, edição/exportação de legendas, cancelamento e histórico de tarefas.
 
-Guias: [instalação e dados locais](docs/installation.md), [histórico de versões](CHANGELOG.md), [convivência comunitária](CODE_OF_CONDUCT.md), [contribuição](CONTRIBUTING.md), [segurança](SECURITY.md), [requisitos para integrações oficiais](docs/integrations/README.md) e [checklist de release](docs/release-checklist.md).
+Guias: [modelos locais de legenda](docs/editor/caption-presets.md), [instalação e dados locais](docs/installation.md), [histórico de versões](CHANGELOG.md), [convivência comunitária](CODE_OF_CONDUCT.md), [contribuição](CONTRIBUTING.md), [segurança](SECURITY.md), [requisitos para integrações oficiais](docs/integrations/README.md) e [checklist de release](docs/release-checklist.md).
 
 ### Transcrição local opcional
 
