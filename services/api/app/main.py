@@ -31,7 +31,7 @@ from .ai_tasks import run_local_highlight_task, run_local_metadata_task
 from .media import MAX_UPLOAD_BYTES, render_clip, render_clip_sequence, save_upload
 from .transcription import run_transcription_task, setup_error as transcription_setup_error
 from .semantic_search import run_local_semantic_search
-from .task_scheduler import run_ai_task
+from .task_scheduler import AI_TASK_SCHEDULER, run_ai_task
 from .schemas import (
     CollectionCreate,
     CollectionRead,
@@ -197,7 +197,7 @@ def preview_local_edit_command(payload: EditCommandCreate) -> EditCommandPreview
     """Use only the configured local Ollama model to propose an allowlisted editor change."""
     try:
         model = local_ai.resolve_model()
-        proposal = local_ai.interpret_edit_command(payload.command, model)
+        proposal = AI_TASK_SCHEDULER.run(local_ai.interpret_edit_command, payload.command, model)
     except local_ai.LocalAIInputError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except local_ai.LocalAIError as error:
