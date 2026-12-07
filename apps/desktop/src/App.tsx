@@ -101,6 +101,8 @@ type TranscriptEditHistory = { segment_index: number; can_undo: boolean; can_red
 
 type AudioSilenceInterval = { start_seconds: number; end_seconds: number; duration_seconds: number };
 type AudioAnalysis = { media_id: string; duration_seconds: number; sample_rate_hz: number; threshold_dbfs: number; minimum_silence_seconds: number; rms_dbfs: number | null; peak_dbfs: number | null; silence_intervals: AudioSilenceInterval[]; analyzer_version: string; cached: boolean };
+type VisualSceneEvent = { timestamp_seconds: number; event_type: "scene_change"; intensity: number; duration_seconds: number | null };
+type VisualAnalysis = { media_id: string; duration_seconds: number; sensitivity: number; minimum_event_gap_seconds: number; events: VisualSceneEvent[]; analyzer_version: string; evidence: Record<string, unknown>; limitations: string[]; cached: boolean };
 
 type Transcript = {
   id: string;
@@ -235,6 +237,7 @@ export default function App() {
   const [connection, setConnection] = useState<"checking" | "online" | "offline">("checking");
   const [activeProject, setActiveProject] = useState<Project | null>(null);
   const activeProjectIdRef = useRef<string | null>(null);
+  const visualAnalysisStarts = useRef(new Set<string>());
   const audioAnalysisStarts = useRef(new Set<string>());
   const [media, setMedia] = useState<Media[]>([]);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -281,6 +284,11 @@ export default function App() {
   const [audioAnalyses, setAudioAnalyses] = useState<Record<string, AudioAnalysis>>({});
   const [audioAnalysisTasks, setAudioAnalysisTasks] = useState<Record<string, Task>>({});
   const [audioAnalysisErrors, setAudioAnalysisErrors] = useState<Record<string, string>>({});
+  const [visualAnalyses, setVisualAnalyses] = useState<Record<string, VisualAnalysis>>({});
+  const [visualAnalysisTasks, setVisualAnalysisTasks] = useState<Record<string, Task>>({});
+  const [visualAnalysisErrors, setVisualAnalysisErrors] = useState<Record<string, string>>({});
+  const [visualSensitivities, setVisualSensitivities] = useState<Record<string, number>>({});
+  const [visualMinimumGaps, setVisualMinimumGaps] = useState<Record<string, number>>({});
   const [audioThresholds, setAudioThresholds] = useState<Record<string, number>>({});
   const [audioMinimumSilences, setAudioMinimumSilences] = useState<Record<string, number>>({});
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -532,6 +540,9 @@ export default function App() {
     setAudioAnalyses({});
     setAudioAnalysisTasks({});
     setAudioAnalysisErrors({});
+    setVisualAnalyses({});
+    setVisualAnalysisTasks({});
+    setVisualAnalysisErrors({});
     setBatchRanges([]);
     setApiError("");
     try {
@@ -546,9 +557,13 @@ export default function App() {
       if (activeProjectIdRef.current !== project.id) return;
 
       const latestCompleted = new Map<string, Task>();
+      const latestVisualCompleted = new Map<string, Task>();
       for (const task of projectTasks) {
         if (task.kind === "audio_analysis" && task.status === "completed" && !latestCompleted.has(task.media_id)) {
           latestCompleted.set(task.media_id, task);
+        }
+        if (task.kind === "visual_analysis" && task.status === "completed" && !latestVisualCompleted.has(task.media_id)) {
+          latestVisualCompleted.set(task.media_id, task);
         }
       }
       const restored = await Promise.all(Array.from(latestCompleted, async ([mediaId, task]) => {
@@ -559,6 +574,14 @@ export default function App() {
       }));
       if (activeProjectIdRef.current !== project.id) return;
       setAudioAnalyses((current) => ({ ...current, ...Object.fromEntries(restored.filter((item): item is readonly [string, AudioAnalysis] => item !== null)) }));
+      const restoredVisual = await Promise.all(Array.from(latestVisualCompleted, async ([mediaId, task]) => {
+        const response = await fetch(`${API}/tasks/${task.id}/visual-analysis`);
+        if (!response.ok) return null;
+        const payload: { analysis: VisualAnalysis | null } = await response.json();
+        return payload.analysis ? [mediaId, payload.analysis] as const : null;
+      }));
+      if (activeProjectIdRef.current !== project.id) return;
+      setVisualAnalyses((current) => ({ ...current, ...Object.fromEntries(restoredVisual.filter((item): item is readonly [string, VisualAnalysis] => item !== null)) }));
     } catch (error) {
       setApiError(error instanceof Error ? error.message : "Falha ao abrir projeto.");
     }
@@ -1333,6 +1356,67 @@ export default function App() {
     }
   }
 
+  async function startVisualAnalysis(item: Media) {
+    if (!activeProject || visualAnalysisStarts.current.has(item.id)) return;
+    visualAnalysisStarts.current.add(item.id);
+    const projectId = activeProject.id;
+    const previous = visualAnalysisTasks[item.id];
+    if (previous && ["queued", "running", "cancel_requested"].includes(previous.status)) {
+      visualAnalysisStarts.current.delete(item.id);
+      return;
+    }
+    setVisualAnalysisErrors((current) => ({ ...current, [item.id]: "" }));
+    try {
+      const started = await fetch(`${API}/projects/${projectId}/media/${item.id}/visual-analysis`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sensitivity: visualSensitivities[item.id] ?? 0.6,
+          minimum_event_gap_seconds: visualMinimumGaps[item.id] ?? 1,
+        }),
+      });
+      if (!started.ok) throw new Error(await errorMessage(started, "Não foi possível iniciar a análise visual."));
+      let task: Task = await started.json();
+      if (activeProjectIdRef.current === projectId) setVisualAnalysisTasks((current) => ({ ...current, [item.id]: task }));
+      while (["queued", "running", "cancel_requested"].includes(task.status)) {
+        await new Promise((resolve) => window.setTimeout(resolve, 500));
+        const response = await fetch(`${API}/tasks/${task.id}`);
+        if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível consultar a análise visual."));
+        task = await response.json();
+        if (activeProjectIdRef.current === projectId) {
+          setVisualAnalysisTasks((current) => ({ ...current, [item.id]: task }));
+          await refreshTasks(projectId);
+        }
+      }
+      if (task.status === "completed") {
+        const response = await fetch(`${API}/tasks/${task.id}/visual-analysis`);
+        if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível carregar o resultado visual."));
+        const payload: { analysis: VisualAnalysis | null } = await response.json();
+        if (!payload.analysis) throw new Error("A análise visual terminou sem resultado disponível.");
+        if (activeProjectIdRef.current === projectId) setVisualAnalyses((current) => ({ ...current, [item.id]: payload.analysis! }));
+      } else if (task.status === "failed") {
+        throw new Error(task.error_message ?? "A análise visual local falhou.");
+      }
+    } catch (error) {
+      if (activeProjectIdRef.current === projectId) setVisualAnalysisErrors((current) => ({ ...current, [item.id]: error instanceof Error ? error.message : "Falha na análise visual local." }));
+    } finally {
+      visualAnalysisStarts.current.delete(item.id);
+    }
+  }
+
+  async function cancelVisualAnalysis(mediaId: string) {
+    const task = visualAnalysisTasks[mediaId];
+    if (!task || !["queued", "running"].includes(task.status)) return;
+    try {
+      const response = await fetch(`${API}/tasks/${task.id}/cancel`, { method: "POST" });
+      if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível cancelar a análise visual."));
+      const updated: Task = await response.json();
+      setVisualAnalysisTasks((current) => ({ ...current, [mediaId]: updated }));
+    } catch (error) {
+      setVisualAnalysisErrors((current) => ({ ...current, [mediaId]: error instanceof Error ? error.message : "Falha ao cancelar a análise visual." }));
+    }
+  }
+
   async function startTranscription(item: Media) {
     if (!activeProject || transcribingId) return;
     setTranscribingId(item.id);
@@ -1661,6 +1745,62 @@ export default function App() {
                               src={`${API}/media/${item.id}/file`}
                               aria-label={`Prévia de ${item.original_name}`} />
                           </div>
+                          {(() => {
+                            const saved = visualAnalyses[item.id];
+                            const sensitivity = visualSensitivities[item.id] ?? 0.6;
+                            const minimumGap = visualMinimumGaps[item.id] ?? 1;
+                            const current = Boolean(saved && saved.sensitivity === sensitivity && saved.minimum_event_gap_seconds === minimumGap);
+                            const task = visualAnalysisTasks[item.id];
+                            const active = Boolean(task && ["queued", "running", "cancel_requested"].includes(task.status));
+                            const audio = audioAnalyses[item.id];
+                            return (
+                              <section className="local-ai-panel visual-analysis-panel" aria-label="Análise visual local de mudanças de cena">
+                                <h3>Mudanças de cena</h3>
+                                <p>Detecta limites visuais no primeiro stream de vídeo. Uma mudança de cena não indica que o trecho seja interessante. O processamento é local e não altera a fonte.</p>
+                                <div className="transcription-action">
+                                  <label>
+                                    Sensibilidade ({sensitivity.toFixed(2)})
+                                    <input aria-label="Sensibilidade da análise visual" type="range" min="0.1" max="0.9" step="0.05" value={sensitivity}
+                                      onChange={(event) => setVisualSensitivities((values) => ({ ...values, [item.id]: Number(event.target.value) }))} />
+                                  </label>
+                                  <label>
+                                    Intervalo mínimo entre eventos (s)
+                                    <input type="number" min="0.1" max="30" step="0.1" value={minimumGap}
+                                      onChange={(event) => setVisualMinimumGaps((values) => ({ ...values, [item.id]: Number(event.target.value) }))} />
+                                  </label>
+                                  <button className="button quiet" type="button" onClick={() => void startVisualAnalysis(item)} disabled={active}>
+                                    {saved && current ? "Atualizar análise visual" : "Analisar mudanças de cena"}
+                                  </button>
+                                  {active && <button className="button quiet" type="button" onClick={() => void cancelVisualAnalysis(item.id)} disabled={task?.status === "cancel_requested"}>Cancelar análise</button>}
+                                </div>
+                                {task && <p role="status">{task.message}{task.status === "running" ? " FFmpeg está analisando localmente." : ""}</p>}
+                                {visualAnalysisErrors[item.id] && <p role="alert">{visualAnalysisErrors[item.id]}</p>}
+                                {current && saved && (
+                                  <>
+                                    <p>{saved.events.length} mudança(s) detectada(s){saved.cached ? " · resultado do cache local" : ""}. {audio ? `${audio.silence_intervals.length} silêncio(s) medido(s) disponíveis para comparar.` : "A análise de áudio ainda não está disponível para comparação."}{transcriptForMedia ? ` A transcrição tem ${transcriptForMedia.segments.length} segmentos.` : " Ainda não há transcrição para comparar."}</p>
+                                    {saved.events.length === 0 ? <p>Nenhuma mudança de cena passou pelo limiar configurado.</p> : (
+                                      <details>
+                                        <summary>Revisar primeiros {Math.min(30, saved.events.length)} eventos ({saved.events.length} no total)</summary>
+                                        <ol className="transcript-segments">
+                                          {saved.events.slice(0, 30).map((scene, index) => (
+                                            <li key={`${scene.timestamp_seconds}-${index}`}>
+                                              <time>{formatDuration(scene.timestamp_seconds)}</time>
+                                              <small>Intensidade visual {(scene.intensity * 100).toFixed(0)}%</small>
+                                              <button className="button quiet" type="button" onClick={() => {
+                                                const player = videoPlayers.current[item.id];
+                                                if (player) { player.currentTime = scene.timestamp_seconds; player.focus(); }
+                                              }}>Ir para a mudança</button>
+                                            </li>
+                                          ))}
+                                        </ol>
+                                      </details>
+                                    )}
+                                    <ul>{saved.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}</ul>
+                                  </>
+                                )}
+                              </section>
+                            );
+                          })()}
                           {transcripts.find((transcript) => transcript.media_id === item.id) && (
                             <details className="transcript-details">
                               <summary>
@@ -2349,3 +2489,4 @@ export default function App() {
     </div>
   );
 }
+

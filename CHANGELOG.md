@@ -5,6 +5,7 @@ Mudanças relevantes do AI Video Studio.
 ## Ainda sem versão publicada — estado atual em desenvolvimento
 
 ### Adicionado
+- Análise visual local experimental de mudanças de cena com FFmpeg `scdet`, sensibilidade e espaçamento configuráveis, timestamps normalizados, intensidade, cache limitado, progresso e cancelamento; resultados podem ser abertos no player e comparados com evidências acústicas e de transcrição. Veja `docs/ai/visual-scene-analysis.md`.
 - Transição opcional de dissolvência entre intervalos da montagem, com sobreposição sincronizada de vídeo, áudio e legendas; corte seco permanece o padrão.
 - Controle de velocidade de reprodução de 0,5× a 2× em cortes e montagens, com sincronização de vídeo, áudio e legendas queimadas, timestamps SRT/VTT recalculados, prévia no player e duração final salva em cada export.
 - Perfis locais H.264 para priorizar arquivo menor (CRF 27), equilíbrio (CRF 20) ou qualidade alta (CRF 17); o perfil fica salvo no registro do export.
@@ -47,3 +48,4 @@ Mudanças relevantes do AI Video Studio.
 - Não há importação por URL, OAuth de Twitch/Kick/YouTube nem captura de lives.
 - Não existe release público ou instalador assinado. Builds de CI são artefatos temporários de revisão; o app instalado não passou por teste GUI em máquinas reais.
 - FFmpeg/ffprobe e pesos do modelo são instalados separadamente.
+
