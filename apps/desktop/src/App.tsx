@@ -1,6 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { splitInterval, subtractInterval } from "./timelineCuts.mjs";
+import { appendCaptionPreset, parseCaptionPresets, removeCaptionPreset, type CaptionPreset } from "./captionPresets.mjs";
 
 type HardwareReport = {
   operating_system: string;
@@ -21,6 +22,7 @@ type ClipFitMode = "fit" | "fill";
 type ClipFraming = { fitMode: ClipFitMode; focalX: number; focalY: number };
 type CaptionStyle = { fontSize: number; position: "top" | "center" | "bottom"; color: string; highlightColor: string };
 const DEFAULT_CAPTION_STYLE: CaptionStyle = { fontSize: 62, position: "bottom", color: "#ffffff", highlightColor: "#ffff00" };
+const CAPTION_PRESETS_STORAGE_KEY = "ai-video-studio.caption-presets.v1";
 const DEFAULT_FRAMING: ClipFraming = { fitMode: "fit", focalX: 0.5, focalY: 0.5 };
 type AudioMix = { mediaId: string; start: number; timelineStart: number; duration: number | null; fadeIn: number; fadeOut: number; gain: number; sourceGain: number };
 const DEFAULT_AUDIO_MIX: AudioMix = { mediaId: "", start: 0, timelineStart: 0, duration: null, fadeIn: 0, fadeOut: 0, gain: 0.5, sourceGain: 1 };
@@ -254,6 +256,12 @@ export default function App() {
   const [clipBurnCaptions, setClipBurnCaptions] = useState<Record<string, boolean>>({});
   const [clipHighlightWords, setClipHighlightWords] = useState<Record<string, boolean>>({});
   const [captionStyles, setCaptionStyles] = useState<Record<string, CaptionStyle>>({});
+  const [captionPresets, setCaptionPresets] = useState<CaptionPreset[]>(() => {
+    try { return parseCaptionPresets(typeof window === "undefined" ? null : window.localStorage.getItem(CAPTION_PRESETS_STORAGE_KEY)); }
+    catch { return []; }
+  });
+  const [captionPresetName, setCaptionPresetName] = useState("");
+  const [selectedCaptionPresetId, setSelectedCaptionPresetId] = useState("");
   const [clipAudioMix, setClipAudioMix] = useState<Record<string, AudioMix>>({});
   const [draftSaveStatus, setDraftSaveStatus] = useState<Record<string, DraftStatus | undefined>>({});
   const draftTimers = useRef<Record<string, number>>({});
@@ -1106,6 +1114,52 @@ export default function App() {
     }
   }
 
+  function persistCaptionPresets(next: CaptionPreset[]) {
+    try {
+      window.localStorage.setItem(CAPTION_PRESETS_STORAGE_KEY, JSON.stringify(next));
+      setCaptionPresets(next);
+      return true;
+    } catch {
+      setApiError("Não foi possível salvar os estilos de legenda neste dispositivo.");
+      return false;
+    }
+  }
+
+  function saveCaptionPreset(item: Media) {
+    const preset: CaptionPreset = {
+      id: crypto.randomUUID(), name: captionPresetName,
+      style: captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE,
+      highlightWords: clipHighlightWords[item.id] ?? false,
+    };
+    try {
+      const next = appendCaptionPreset(captionPresets, preset);
+      if (!persistCaptionPresets(next)) return;
+      setSelectedCaptionPresetId(preset.id);
+      setCaptionPresetName("");
+      setApiError("");
+    } catch (error) {
+      setApiError(error instanceof Error ? error.message : "Não foi possível salvar o estilo de legenda.");
+    }
+  }
+
+  function applyCaptionPreset(item: Media, transcript: Transcript | undefined) {
+    const preset = captionPresets.find((value) => value.id === selectedCaptionPresetId);
+    if (!preset) return;
+    const hasWordTimestamps = transcript?.segments.some((segment) => segment.words.length > 0) ?? false;
+    setCaptionStyles((current) => ({ ...current, [item.id]: { ...preset.style } }));
+    setClipHighlightWords((current) => ({ ...current, [item.id]: preset.highlightWords && hasWordTimestamps }));
+    if (transcript) setClipBurnCaptions((current) => ({ ...current, [item.id]: true }));
+    setApiError(preset.highlightWords && !hasWordTimestamps
+      ? "Estilo aplicado. O destaque por palavra precisa de timestamps de palavras na transcrição."
+      : "");
+  }
+
+  function deleteCaptionPreset() {
+    if (!selectedCaptionPresetId) return;
+    const next = removeCaptionPreset(captionPresets, selectedCaptionPresetId);
+    if (persistCaptionPresets(next)) setSelectedCaptionPresetId("");
+  }
+
   async function cancelTranscription() {
     if (!transcriptionTaskId) return;
     try {
@@ -1821,6 +1875,20 @@ export default function App() {
                               <input type="color" disabled={!(clipBurnCaptions[item.id] ?? false)} value={(captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).highlightColor}
                                 onChange={(event) => setCaptionStyles((current) => ({ ...current, [item.id]: { ...(current[item.id] ?? DEFAULT_CAPTION_STYLE), highlightColor: event.target.value } }))} />
                             </label>
+                            <label>
+                              Modelo de legenda salvo neste dispositivo
+                              <select value={selectedCaptionPresetId} onChange={(event) => setSelectedCaptionPresetId(event.target.value)}>
+                                <option value="">Escolha um modelo</option>
+                                {captionPresets.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
+                              </select>
+                            </label>
+                            <label>
+                              Nome do modelo de legenda
+                              <input type="text" maxLength={40} value={captionPresetName} onChange={(event) => setCaptionPresetName(event.target.value)} placeholder="Ex.: Alto contraste" />
+                            </label>
+                            <button className="button quiet" type="button" disabled={!captionPresetName.trim()} onClick={() => saveCaptionPreset(item)}>Salvar estilo atual</button>
+                            <button className="button quiet" type="button" disabled={!selectedCaptionPresetId} onClick={() => applyCaptionPreset(item, transcriptForMedia)}>Aplicar modelo</button>
+                            <button className="button quiet" type="button" disabled={!selectedCaptionPresetId} onClick={deleteCaptionPreset}>Excluir modelo</button>
                             <label>
                               Faixa de áudio adicional
                               <select value={(clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).mediaId}
