@@ -444,6 +444,19 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
         assert len(left_rgb) == 3 and len(right_rgb) == 3
         assert left_rgb[0] > left_rgb[2] + 100
         assert right_rgb[2] > right_rgb[0] + 100
+        invalid_crossfade = client.post(
+            f"/api/v1/projects/{project['id']}/media/{media['id']}/montages",
+            json={
+                "segments": [
+                    {"start_seconds": 1.0, "end_seconds": 1.4},
+                    {"start_seconds": 0.1, "end_seconds": 0.5},
+                ],
+                "transition": "crossfade",
+                "transition_duration_seconds": 0.4,
+            },
+        )
+        assert invalid_crossfade.status_code == 422
+
         montage = client.post(
             f"/api/v1/projects/{project['id']}/media/{media['id']}/montages",
             json={
@@ -453,12 +466,16 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
                 ],
                 "aspect_ratio": "original",
                 "playback_speed": 2,
+                "transition": "crossfade",
+                "transition_duration_seconds": 0.1,
             },
         )
         assert montage.status_code == 201, montage.text
         montage_payload = montage.json()
         assert len(montage_payload["segments"]) == 2
-        assert abs(montage_payload["duration_seconds"] - 0.4) < 0.05
+        assert abs(montage_payload["duration_seconds"] - 0.35) < 0.05
+        assert montage_payload["transition"] == "crossfade"
+        assert montage_payload["transition_duration_seconds"] == 0.1
         montage_download = client.get(f"/api/v1/clips/{montage_payload['id']}/file")
         assert montage_download.status_code == 200
         assert len(montage_download.content) == montage_payload["size_bytes"]
@@ -485,7 +502,7 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
         montage_srt = client.get(f"/api/v1/clips/{montage_payload['id']}/subtitles?format=srt")
         assert montage_srt.status_code == 200
         assert "00:00:00,050 --> 00:00:00,150" in montage_srt.text
-        assert "00:00:00,200 --> 00:00:00,300" in montage_srt.text
+        assert "00:00:00,150 --> 00:00:00,250" in montage_srt.text
         assert "Removed gap" not in montage_srt.text
 
         burned_clip = client.post(

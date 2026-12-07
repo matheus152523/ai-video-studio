@@ -5,6 +5,7 @@ Mudanças relevantes do AI Video Studio.
 ## Ainda sem versão publicada — estado atual em desenvolvimento
 
 ### Adicionado
+- Transição opcional de dissolvência entre intervalos da montagem, com sobreposição sincronizada de vídeo, áudio e legendas; corte seco permanece o padrão.
 - Controle de velocidade de reprodução de 0,5× a 2× em cortes e montagens, com sincronização de vídeo, áudio e legendas queimadas, timestamps SRT/VTT recalculados, prévia no player e duração final salva em cada export.
 - Perfis locais H.264 para priorizar arquivo menor (CRF 27), equilíbrio (CRF 20) ou qualidade alta (CRF 17); o perfil fica salvo no registro do export.
 - Comandos em linguagem natural via Ollama local para propor alterações permitidas de legenda e enquadramento; prévia, validação estrita das ações e confirmação antes de aplicar.
@@ -42,7 +43,7 @@ Mudanças relevantes do AI Video Studio.
 - Formatos diferentes do original usam ajuste central proporcional com barras pretas; não há rastreamento de rosto nem reposicionamento inteligente.
 - A triagem por regras é experimental; o ranking contextual opcional analisa texto com um modelo local. Nenhum deles analisa áudio ou imagem nem prevê viralidade.
 - A pesquisa é literal, não semântica.
-- O editor oferece cortes diretos e montagem em sequência; ainda não há timeline multipista, transições, keyframes, plugins ou automações visuais.
+- O editor oferece cortes diretos e montagem em sequência com dissolvência; ainda não há timeline multipista, keyframes, plugins ou automações visuais.
 - Não há importação por URL, OAuth de Twitch/Kick/YouTube nem captura de lives.
 - Não existe release público ou instalador assinado. Builds de CI são artefatos temporários de revisão; o app instalado não passou por teste GUI em máquinas reais.
 - FFmpeg/ffprobe e pesos do modelo são instalados separadamente.

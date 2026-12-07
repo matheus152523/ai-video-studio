@@ -1290,7 +1290,7 @@ def download_clip_subtitles(
     with connect() as connection:
         clip = connection.execute(
             """
-            SELECT c.media_id, c.start_seconds, c.end_seconds, c.playback_speed, c.segments_json AS clip_segments_json,
+            SELECT c.media_id, c.start_seconds, c.end_seconds, c.playback_speed, c.transition, c.transition_duration_seconds, c.segments_json AS clip_segments_json,
                    t.segments_json
             FROM clips AS c
             LEFT JOIN transcriptions AS t ON t.media_id = c.media_id
@@ -1334,6 +1334,8 @@ def download_clip_subtitles(
                 f"{subtitle_timestamp(output_end, separator)}\n{text}"
             )
             blocks.append((output_start, cue))
+        if clip["transition"] == "crossfade" and montage_range is not montage_ranges[-1]:
+            output_offset -= float(clip["transition_duration_seconds"]) / float(clip["playback_speed"])
         output_offset += (range_end - range_start) / float(clip["playback_speed"])
     blocks.sort(key=lambda item: item[0])
     cues = [item[1] for item in blocks]
@@ -1385,7 +1387,7 @@ def list_project_clips(project_id: str) -> list[ClipRead]:
         rows = connection.execute(
             """
             SELECT id, project_id, media_id, start_seconds, end_seconds,
-                   aspect_ratio, fit_mode, focal_x, focal_y, output_path, size_bytes, created_at, segments_json, playback_speed, quality_preset
+                   aspect_ratio, fit_mode, focal_x, focal_y, output_path, size_bytes, created_at, segments_json, playback_speed, quality_preset, transition, transition_duration_seconds
             FROM clips WHERE project_id = ? ORDER BY created_at DESC
             """,
             (project_id,),
@@ -1397,9 +1399,11 @@ def list_project_clips(project_id: str) -> list[ClipRead]:
             media_id=row["media_id"],
             start_seconds=row["start_seconds"],
             end_seconds=row["end_seconds"],
-            duration_seconds=(sum(item["end_seconds"] - item["start_seconds"] for item in json.loads(row["segments_json"])) if row["segments_json"] else row["end_seconds"] - row["start_seconds"]) / row["playback_speed"],
+            duration_seconds=((sum(item["end_seconds"] - item["start_seconds"] for item in json.loads(row["segments_json"])) - (len(json.loads(row["segments_json"])) - 1) * row["transition_duration_seconds"] if row["transition"] == "crossfade" else sum(item["end_seconds"] - item["start_seconds"] for item in json.loads(row["segments_json"]))) if row["segments_json"] else row["end_seconds"] - row["start_seconds"]) / row["playback_speed"],
             playback_speed=row["playback_speed"],
             quality_preset=row["quality_preset"],
+            transition=row["transition"],
+            transition_duration_seconds=row["transition_duration_seconds"],
             aspect_ratio=row["aspect_ratio"],
             fit_mode=row["fit_mode"],
             focal_x=row["focal_x"],
@@ -1500,6 +1504,8 @@ def create_ass_caption_file(
     position: str = "bottom",
     color: str = "#FFFFFF",
     highlight_color: str = "#FFFF00",
+    transition: str = "cut",
+    transition_duration_seconds: float = 0.0,
 ) -> Path:
     with connect() as connection:
         transcript = connection.execute(
@@ -1541,6 +1547,8 @@ def create_ass_caption_file(
                 if karaoke_words:
                     escaped = " ".join(karaoke_words)
             events.append((offset + start - range_start, offset + end - range_start, escaped))
+        if transition == "crossfade" and item is not ranges[-1]:
+            offset -= transition_duration_seconds
         offset += range_end - range_start
     if not events:
         raise HTTPException(status_code=422, detail="The selected range contains no caption text.")
@@ -1727,7 +1735,11 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
     ]
     if any(item["end_seconds"] > source["duration_seconds"] for item in normalized):
         raise HTTPException(status_code=422, detail="A montage interval exceeds the source video duration.")
-    total_duration = sum(item["end_seconds"] - item["start_seconds"] for item in normalized)
+    raw_duration = sum(item["end_seconds"] - item["start_seconds"] for item in normalized)
+    if payload.transition == "crossfade" and any(payload.transition_duration_seconds >= item["end_seconds"] - item["start_seconds"] for item in normalized):
+        raise HTTPException(status_code=422, detail="Crossfade duration must be shorter than every montage interval.")
+    overlap = payload.transition_duration_seconds if payload.transition == "crossfade" else 0.0
+    total_duration = raw_duration - overlap * (len(normalized) - 1)
     if total_duration > 300:
         raise HTTPException(status_code=422, detail="A montage may be at most 5 minutes long.")
     audio_track = None
@@ -1755,6 +1767,8 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
                 position=payload.caption_position,
                 color=payload.caption_color,
                 highlight_color=payload.caption_highlight_color,
+                transition=payload.transition,
+                transition_duration_seconds=payload.transition_duration_seconds if payload.transition == "crossfade" else 0.0,
             )
         size_bytes = render_clip_sequence(
             Path(source["stored_path"]),
@@ -1776,6 +1790,8 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
             audio_fade_out_seconds=payload.audio_fade_out_seconds,
             playback_speed=payload.playback_speed,
             quality_preset=payload.quality_preset,
+            transition=payload.transition,
+            transition_duration_seconds=payload.transition_duration_seconds,
         )
     finally:
         if subtitle_file:
@@ -1790,12 +1806,12 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
                 """
                 INSERT INTO clips (
                     id, project_id, media_id, start_seconds, end_seconds,
-                    aspect_ratio, fit_mode, focal_x, focal_y, output_path, size_bytes, created_at, segments_json, playback_speed, quality_preset
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    aspect_ratio, fit_mode, focal_x, focal_y, output_path, size_bytes, created_at, segments_json, playback_speed, quality_preset, transition, transition_duration_seconds
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     clip_id, project_id, media_id, clip_start, clip_end,
-                    payload.aspect_ratio, payload.fit_mode, payload.focal_x, payload.focal_y, str(output_path), size_bytes, created_at, segments_json, payload.playback_speed, payload.quality_preset,
+                    payload.aspect_ratio, payload.fit_mode, payload.focal_x, payload.focal_y, str(output_path), size_bytes, created_at, segments_json, payload.playback_speed, payload.quality_preset, payload.transition, overlap,
                 ),
             )
     except Exception:
@@ -1810,6 +1826,8 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
         duration_seconds=total_duration / payload.playback_speed,
         playback_speed=payload.playback_speed,
         quality_preset=payload.quality_preset,
+        transition=payload.transition,
+        transition_duration_seconds=overlap,
         aspect_ratio=payload.aspect_ratio,
         fit_mode=payload.fit_mode,
         focal_x=payload.focal_x,

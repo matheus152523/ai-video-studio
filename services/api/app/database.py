@@ -109,7 +109,9 @@ def initialize_database() -> None:
                 created_at TEXT NOT NULL,
                 segments_json TEXT,
                 playback_speed REAL NOT NULL DEFAULT 1 CHECK(playback_speed >= 0.5 AND playback_speed <= 2),
-                quality_preset TEXT NOT NULL DEFAULT 'standard' CHECK(quality_preset IN ('compact', 'standard', 'high'))
+                quality_preset TEXT NOT NULL DEFAULT 'standard' CHECK(quality_preset IN ('compact', 'standard', 'high')),
+                transition TEXT NOT NULL DEFAULT 'cut' CHECK(transition IN ('cut', 'crossfade')),
+                transition_duration_seconds REAL NOT NULL DEFAULT 0 CHECK(transition_duration_seconds >= 0 AND transition_duration_seconds <= 1)
             )
             """
         )
@@ -122,6 +124,10 @@ def initialize_database() -> None:
             connection.execute("ALTER TABLE clips ADD COLUMN playback_speed REAL NOT NULL DEFAULT 1")
         if "quality_preset" not in clip_columns:
             connection.execute("ALTER TABLE clips ADD COLUMN quality_preset TEXT NOT NULL DEFAULT 'standard'")
+        if "transition" not in clip_columns:
+            connection.execute("ALTER TABLE clips ADD COLUMN transition TEXT NOT NULL DEFAULT 'cut'")
+        if "transition_duration_seconds" not in clip_columns:
+            connection.execute("ALTER TABLE clips ADD COLUMN transition_duration_seconds REAL NOT NULL DEFAULT 0")
         if "fit_mode" not in clip_columns:
             connection.execute("ALTER TABLE clips ADD COLUMN fit_mode TEXT NOT NULL DEFAULT 'fit'")
         if "focal_x" not in clip_columns:

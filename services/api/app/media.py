@@ -363,12 +363,15 @@ def render_clip_sequence(
     audio_fade_out_seconds: float = 0.0,
     playback_speed: float = 1.0,
     quality_preset: str = "standard",
+    transition: str = "cut",
+    transition_duration_seconds: float = 0.25,
 ) -> int:
     import math
 
     if quality_preset not in QUALITY_CRF:
         raise HTTPException(status_code=422, detail="Unsupported export quality preset.")
-    crf = QUALITY_CRF[quality_preset]
+    if transition not in {"cut", "crossfade"}:
+        raise HTTPException(status_code=422, detail="Unsupported montage transition.")
     if not math.isfinite(playback_speed) or not 0.5 <= playback_speed <= 2.0:
         raise HTTPException(status_code=422, detail="Playback speed must be between 0.5 and 2.0.")
     output_sizes = {"9:16": (720, 1280), "16:9": (1280, 720), "1:1": (1080, 1080)}
@@ -378,7 +381,7 @@ def render_clip_sequence(
         raise HTTPException(status_code=422, detail="A montage requires 2 to 30 intervals.")
 
     normalized: list[tuple[float, float]] = []
-    total_duration = 0.0
+    lengths: list[float] = []
     for segment in segments:
         try:
             start = float(segment["start_seconds"])
@@ -388,7 +391,16 @@ def render_clip_sequence(
         if not math.isfinite(start) or not math.isfinite(end) or start < 0 or end <= start:
             raise HTTPException(status_code=422, detail="Montage interval times are invalid.")
         normalized.append((start, end))
-        total_duration += end - start
+        lengths.append(end - start)
+
+    overlap = 0.0
+    if transition == "crossfade":
+        if not math.isfinite(transition_duration_seconds) or not 0.05 <= transition_duration_seconds <= 1.0:
+            raise HTTPException(status_code=422, detail="Crossfade duration must be between 0.05 and 1 second.")
+        if any(transition_duration_seconds >= length for length in lengths):
+            raise HTTPException(status_code=422, detail="Crossfade duration must be shorter than every montage interval.")
+        overlap = transition_duration_seconds
+    total_duration = sum(lengths) - overlap * (len(lengths) - 1)
     if total_duration > MAX_CLIP_SECONDS:
         raise HTTPException(status_code=422, detail="A montage may be at most 5 minutes long.")
     output_duration = total_duration / playback_speed
@@ -420,41 +432,58 @@ def render_clip_sequence(
     if has_audio:
         audio_sources = "".join(f"[asrc{index}]" for index in range(len(normalized)))
         filters.append(f"[0:a:0]asplit={len(normalized)}{audio_sources}")
-    concat_inputs: list[str] = []
+    video_labels: list[str] = []
+    audio_labels: list[str] = []
     for index, (start, end) in enumerate(normalized):
-        filters.append(
-            f"[vsrc{index}]trim=start={start:.6f}:end={end:.6f},setpts=PTS-STARTPTS[v{index}]"
-        )
-        concat_inputs.append(f"[v{index}]")
+        if transition == "crossfade":
+            video_filter = f"trim=start={start:.6f}:end={end:.6f},setpts=PTS-STARTPTS,fps=30,settb=AVTB,format=yuv420p"
+        else:
+            video_filter = f"trim=start={start:.6f}:end={end:.6f},setpts=PTS-STARTPTS"
+        filters.append(f"[vsrc{index}]{video_filter}[v{index}]")
+        video_labels.append(f"v{index}")
         if has_audio:
-            filters.append(
-                f"[asrc{index}]atrim=start={start:.6f}:end={end:.6f},asetpts=PTS-STARTPTS[a{index}]"
-            )
-            concat_inputs.append(f"[a{index}]")
-    audio_count = 1 if has_audio else 0
-    filters.append(
-        f"{''.join(concat_inputs)}concat=n={len(normalized)}:v=1:a={audio_count}[vcat]"
-        + ("[acat]" if has_audio else "")
-    )
+            filters.append(f"[asrc{index}]atrim=start={start:.6f}:end={end:.6f},asetpts=PTS-STARTPTS[a{index}]")
+            audio_labels.append(f"a{index}")
+
+    video_label = "v0"
+    if transition == "crossfade":
+        accumulated = lengths[0]
+        for index in range(1, len(lengths)):
+            offset = accumulated - overlap
+            next_label = f"vx{index}"
+            filters.append(f"[{video_label}][v{index}]xfade=transition=fade:duration={overlap:.6f}:offset={offset:.6f}[{next_label}]")
+            video_label = next_label
+            accumulated += lengths[index] - overlap
+    else:
+        filters.append(f"{''.join(f'[{label}]' for label in video_labels)}concat=n={len(normalized)}:v=1:a=0[vcat]")
+        video_label = "vcat"
+
+    audio_label = "a0" if has_audio else None
+    if has_audio and transition == "crossfade":
+        for index in range(1, len(audio_labels)):
+            next_label = f"ax{index}"
+            filters.append(f"[{audio_label}][a{index}]acrossfade=d={overlap:.6f}:c1=tri:c2=tri[{next_label}]")
+            audio_label = next_label
+    elif has_audio:
+        filters.append(f"{''.join(f'[{label}]' for label in audio_labels)}concat=n={len(normalized)}:v=0:a=1[acat]")
+        audio_label = "acat"
+
     width_height = output_sizes.get(aspect_ratio)
-    final_video_filter = (
-        _framing_filter(*width_height, fit_mode, focal_x, focal_y)
-        if width_height else "setsar=1"
-    )
+    final_video_filter = _framing_filter(*width_height, fit_mode, focal_x, focal_y) if width_height else "setsar=1"
     if subtitle_file:
         final_video_filter = f"{final_video_filter},{_subtitles_filter(subtitle_file)}"
-    filters.append(f"[vcat]{final_video_filter},setpts=PTS/{playback_speed:.6f}[vout]")
+    filters.append(f"[{video_label}]{final_video_filter},setpts=PTS/{playback_speed:.6f}[vout]")
     if audio_source:
         filters.append(_audio_track_filter(total_duration, audio_timeline_start_seconds, audio_duration_seconds, audio_fade_in_seconds, audio_fade_out_seconds, audio_gain))
         if has_audio:
-            filters.append(f"[acat]volume={source_audio_gain:.4f},apad=whole_dur={total_duration:.6f}[abase]")
+            filters.append(f"[{audio_label}]volume={source_audio_gain:.4f},apad=whole_dur={total_duration:.6f}[abase]")
             filters.append("[abase][atrack]amix=inputs=2:duration=shortest:dropout_transition=0:normalize=0,alimiter=limit=0.98[aout]")
         else:
             filters.append(f"[atrack]atrim=duration={total_duration:.6f}[aout]")
     if audio_source:
         filters.append(f"[aout]atempo={playback_speed:.6f}[aspeed]")
     elif has_audio:
-        filters.append(f"[acat]atempo={playback_speed:.6f}[aspeed]")
+        filters.append(f"[{audio_label}]atempo={playback_speed:.6f}[aspeed]")
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = destination.with_name(f".{destination.stem}.partial.mp4")
@@ -469,11 +498,9 @@ def render_clip_sequence(
     command.extend(["-t", f"{output_duration:.6f}", "-filter_complex", ";".join(filters), "-map", "[vout]"])
     if audio_source or has_audio:
         command.extend(["-map", "[aspeed]"])
-    command.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(temporary_path)])
+    command.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", str(QUALITY_CRF[quality_preset]), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(temporary_path)])
     try:
-        result = subprocess.run(
-            command, capture_output=True, text=True, timeout=900, check=False
-        )
+        result = subprocess.run(command, capture_output=True, text=True, timeout=900, check=False)
     except subprocess.TimeoutExpired as error:
         temporary_path.unlink(missing_ok=True)
         raise HTTPException(status_code=422, detail="Montage rendering timed out.") from error
@@ -482,15 +509,11 @@ def render_clip_sequence(
         raise HTTPException(status_code=503, detail="Could not start FFmpeg.") from error
     if result.returncode != 0 or not temporary_path.is_file():
         temporary_path.unlink(missing_ok=True)
-        raise HTTPException(
-            status_code=422,
-            detail="FFmpeg could not join these intervals. Check that the source codecs are supported.",
-        )
+        raise HTTPException(status_code=422, detail="FFmpeg could not join these intervals. Check that the source codecs are supported.")
     try:
         rendered = probe_video(temporary_path)
         duration = float(rendered["duration_seconds"])
-        expected_duration = output_duration
-        if duration <= 0 or abs(duration - expected_duration) > max(0.35, expected_duration * 0.04):
+        if duration <= 0 or abs(duration - output_duration) > max(0.35, output_duration * 0.04):
             raise HTTPException(status_code=422, detail="Rendered montage duration is invalid.")
         os.replace(temporary_path, destination)
         return destination.stat().st_size
@@ -498,3 +521,5 @@ def render_clip_sequence(
         temporary_path.unlink(missing_ok=True)
         destination.unlink(missing_ok=True)
         raise
+
+
