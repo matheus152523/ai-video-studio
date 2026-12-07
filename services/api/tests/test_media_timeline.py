@@ -68,7 +68,7 @@ def _write_offset_vfr_multistream(path):
             "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=2",
             "-itsoffset", "0.5", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
             "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=2",
-            "-filter:v:0", "setpts=PTS+0.2/TB+0.02*floor(N/5)/TB",
+            "-filter:v:0", "setpts=PTS+0.2/TB+0.2*floor(N/5)/TB",
             "-map", "0:v:0", "-map", "1:a:0", "-map", "2:a:0",
             "-fps_mode:v", "vfr", "-c:v", "ffv1", "-c:a", "pcm_s16le", str(path),
         ],
@@ -106,7 +106,7 @@ def test_probe_extracts_offsets_from_first_presentation_timestamps_with_vfr_and_
     )
     pts = [float(packet["pts_time"]) for packet in json.loads(packet_data.stdout)["packets"][:12]]
     increments = [round(right - left, 3) for left, right in zip(pts, pts[1:])]
-    assert any(increment > 0.11 for increment in increments)
+    assert any(increment > 0.15 for increment in increments)
 
 
 def test_media_import_persists_alignment_and_transcript_api_returns_it(tmp_path, monkeypatch):
@@ -130,6 +130,9 @@ def test_media_import_persists_alignment_and_transcript_api_returns_it(tmp_path,
         transcript_id = "timeline-transcript"
         segments_json = json.dumps([{"start": 1.0, "end": 2.0, "text": "A useful fact."}])
         fingerprint = hashlib.sha256(segments_json.encode("utf-8")).hexdigest()
+        export_path = tmp_path / "data" / "exports" / project["id"] / "timeline-clip.mp4"
+        export_path.parent.mkdir(parents=True, exist_ok=True)
+        export_path.write_bytes(b"fixture clip")
         with database.connect() as connection:
             connection.execute(
                 """INSERT INTO transcriptions
@@ -164,7 +167,7 @@ def test_media_import_persists_alignment_and_transcript_api_returns_it(tmp_path,
                     output_path, size_bytes, created_at
                 ) VALUES (?, ?, ?, 1.5, 2.5, ?, 10, ?)""",
                 ("timeline-clip", project["id"], media_payload["id"],
-                 str(tmp_path / "timeline-clip.mp4"), datetime.now(timezone.utc).isoformat()),
+                 str(export_path), datetime.now(timezone.utc).isoformat()),
             )
         clip_subtitles = client.get("/api/v1/clips/timeline-clip/subtitles?format=srt")
         assert clip_subtitles.status_code == 200, clip_subtitles.text
