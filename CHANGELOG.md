@@ -5,6 +5,7 @@ Mudanças relevantes do AI Video Studio.
 ## Ainda sem versão publicada — estado atual em desenvolvimento
 
 ### Adicionado
+- Divisão de intervalos no playhead da prévia, com inclusão das partes independentes à fila da montagem e validação de duração mínima.
 - Remoção de fala pela transcrição: divide o intervalo local do corte ou os itens correspondentes da montagem nos limites temporais da frase, sem alterar o arquivo fonte.
 - Histórico local de edições da transcrição com desfazer/refazer e preservação em backup e restauração de projetos.
 - Sugestões locais de intervalos a partir de pausas entre segmentos transcritos, com limiar e margem configuráveis, revisão e envio de até 30 cortes à montagem.
