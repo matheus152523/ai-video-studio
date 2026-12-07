@@ -1156,6 +1156,10 @@ export default function App() {
     const proposal = editCommandProposals[item.id];
     if (!proposal || proposal.action === "unsupported") return;
     if (proposal.action === "increase_caption_size") {
+      if (!transcript) {
+        setApiError("Aumentar legendas exige uma transcrição local. Transcreva o vídeo antes de aplicar a proposta.");
+        return;
+      }
       const current = captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE;
       const fontSize = current.fontSize + proposal.amount;
       if (fontSize > 100) {
@@ -1163,6 +1167,7 @@ export default function App() {
         return;
       }
       setCaptionStyles((styles) => ({ ...styles, [item.id]: { ...current, fontSize } }));
+      setClipBurnCaptions((currentBurn) => ({ ...currentBurn, [item.id]: true }));
       setApiError("");
     } else if (proposal.action === "set_aspect_ratio") {
       const range = clipRanges[item.id] ?? { start: "0", end: String(Math.min(item.duration_seconds, 30)) };
