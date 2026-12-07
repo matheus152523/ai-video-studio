@@ -51,26 +51,39 @@ def _stop_process(process: subprocess.Popen) -> None:
             process.kill()
         except ProcessLookupError:
             pass
-        process.wait(timeout=3)
+        process.wait()
 
 
 def _read_scene_events(log: str, duration_seconds: float, minimum_gap: float) -> list[dict[str, float | str]]:
+    frame_pattern = re.compile(r"\bframe:\s*-?\d+")
     timestamp_pattern = re.compile(r"pts_time:\s*(-?\d+(?:\.\d+)?)")
     score_pattern = re.compile(r"lavfi\.scd\.score\s*[=:]\s*(-?\d+(?:\.\d+)?)", re.IGNORECASE)
     events: list[dict[str, float | str]] = []
     pending_timestamp: float | None = None
+    last_timestamp = -math.inf
     for line in log.splitlines():
+        # A metadata score belongs to the frame record immediately before it.
+        # Clear an older timestamp even when this frame reports N/A or malformed PTS.
+        if frame_pattern.search(line):
+            pending_timestamp = None
         timestamp_match = timestamp_pattern.search(line)
         if timestamp_match:
-            pending_timestamp = float(timestamp_match.group(1))
+            parsed_timestamp = float(timestamp_match.group(1))
+            if math.isfinite(parsed_timestamp) and 0 <= parsed_timestamp < duration_seconds:
+                pending_timestamp = parsed_timestamp
         score_match = score_pattern.search(line)
         if not score_match or pending_timestamp is None:
             continue
-        timestamp = max(0.0, min(duration_seconds, pending_timestamp))
-        score = max(0.0, min(100.0, float(score_match.group(1))))
-        if not math.isfinite(timestamp) or not math.isfinite(score) or timestamp >= duration_seconds:
+        timestamp = pending_timestamp
+        raw_score = float(score_match.group(1))
+        if not math.isfinite(raw_score) or timestamp < last_timestamp:
             pending_timestamp = None
             continue
+        score = max(0.0, min(100.0, raw_score))
+        last_timestamp = timestamp
+        timestamp = round(timestamp, 3)
+        if timestamp >= duration_seconds:
+            timestamp = round(max(0.0, duration_seconds - 0.001), 3)
         candidate: dict[str, float | str] = {
             "timestamp_seconds": round(timestamp, 3),
             "event_type": "scene_change",
@@ -136,29 +149,30 @@ def analyze_video_scenes(
 
             reader = Thread(target=read_progress, name="visual-analysis-progress", daemon=True)
             reader.start()
-            while process.poll() is None:
-                try:
-                    line = progress_lines.get(timeout=0.1)
-                    if on_progress and line.startswith("out_time_us="):
-                        try:
-                            elapsed = int(line.partition("=")[2]) / 1_000_000
-                        except ValueError:
-                            elapsed = 0.0
-                        on_progress(max(0.0, min(0.99, elapsed / duration_seconds)))
-                except Empty:
-                    pass
-                if is_cancelled and is_cancelled():
+            try:
+                while process.poll() is None:
+                    try:
+                        line = progress_lines.get(timeout=0.1)
+                        if on_progress and line.startswith("out_time_us="):
+                            try:
+                                elapsed = int(line.partition("=")[2]) / 1_000_000
+                            except ValueError:
+                                elapsed = 0.0
+                            on_progress(max(0.0, min(0.99, elapsed / duration_seconds)))
+                    except Empty:
+                        pass
+                    if is_cancelled and is_cancelled():
+                        raise VisualAnalysisCancelled()
+                    if time.monotonic() - started > timeout_seconds:
+                        raise VisualAnalysisError("Local visual analysis timed out.")
+                    if os.fstat(log_file.fileno()).st_size > MAX_ANALYSIS_LOG_BYTES:
+                        raise VisualAnalysisError("FFmpeg produced too many visual events; reduce sensitivity or increase the minimum event gap.")
+            finally:
+                if process.poll() is None:
                     _stop_process(process)
-                    raise VisualAnalysisCancelled()
-                if time.monotonic() - started > timeout_seconds:
-                    _stop_process(process)
-                    raise VisualAnalysisError("Local visual analysis timed out.")
-                if os.fstat(log_file.fileno()).st_size > MAX_ANALYSIS_LOG_BYTES:
-                    _stop_process(process)
-                    raise VisualAnalysisError("FFmpeg produced too many visual events; reduce sensitivity or increase the minimum event gap.")
-            reader.join(timeout=1)
-            if process.stdout:
-                process.stdout.close()
+                reader.join(timeout=2)
+                if process.stdout:
+                    process.stdout.close()
             if os.fstat(log_file.fileno()).st_size > MAX_ANALYSIS_LOG_BYTES:
                 raise VisualAnalysisError("FFmpeg produced too many visual events; reduce sensitivity or increase the minimum event gap.")
             log_file.seek(0)
@@ -253,4 +267,3 @@ def run_visual_analysis_task(task_id: str) -> None:
         message = error.args[0] if isinstance(error, VisualAnalysisError) and error.args else "Análise visual local falhou."
         with connect() as connection:
             connection.execute("""UPDATE tasks SET status=CASE WHEN status='cancel_requested' THEN 'cancelled' ELSE 'failed' END, progress=0, message=CASE WHEN status='cancel_requested' THEN 'Análise visual cancelada.' ELSE 'Análise visual local falhou.' END, error_message=CASE WHEN status='cancel_requested' THEN NULL ELSE ? END, updated_at=? WHERE id=? AND status IN ('running','cancel_requested')""", (str(message)[:200], now(), task_id))
-

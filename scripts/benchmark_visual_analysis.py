@@ -1,7 +1,7 @@
 """Reproducible local CPU benchmark for the visual scene analyzer.
 
 Run from services/api with ``python ../../scripts/benchmark_visual_analysis.py``.
-The script generates synthetic FFV1 videos and reports observed wall time; it
+The script generates synthetic H.264 videos and reports observed wall time; it
 does not claim editorial accuracy or represent real user media.
 """
 
@@ -44,6 +44,10 @@ def main() -> int:
             rows.append({
                 "duration_seconds": seconds,
                 "resolution": f"{width}x{height}",
+                "fps": 30,
+                "codec": "H.264 (libx264)",
+                "preset": "ultrafast",
+                "crf": 30,
                 "source_size_bytes": source.stat().st_size,
                 "analysis_wall_seconds": round(elapsed, 3),
                 "realtime_factor": round(seconds / elapsed, 3) if elapsed else None,
@@ -56,4 +60,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-
