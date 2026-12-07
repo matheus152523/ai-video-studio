@@ -183,6 +183,28 @@ def initialize_database() -> None:
         )
         connection.execute(
             """
+            CREATE TABLE IF NOT EXISTS transcript_segment_edit_history (
+                transcription_id TEXT NOT NULL REFERENCES transcriptions(id) ON DELETE CASCADE,
+                segment_index INTEGER NOT NULL CHECK(segment_index >= 0),
+                revision INTEGER NOT NULL CHECK(revision >= 0),
+                text TEXT NOT NULL CHECK(length(text) <= 500),
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (transcription_id, segment_index, revision)
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS transcript_segment_edit_state (
+                transcription_id TEXT NOT NULL REFERENCES transcriptions(id) ON DELETE CASCADE,
+                segment_index INTEGER NOT NULL CHECK(segment_index >= 0),
+                current_revision INTEGER NOT NULL CHECK(current_revision >= 0),
+                PRIMARY KEY (transcription_id, segment_index)
+            )
+            """
+        )
+        connection.execute(
+            """
             CREATE TABLE IF NOT EXISTS semantic_embeddings (
                 transcription_id TEXT NOT NULL REFERENCES transcriptions(id) ON DELETE CASCADE,
                 segment_index INTEGER NOT NULL CHECK(segment_index >= 0),
