@@ -237,6 +237,35 @@ class TaskRead(BaseModel):
     updated_at: str
 
 
+
+class AudioAnalysisCreate(BaseModel):
+    threshold_dbfs: float = Field(default=-42.0, ge=-80, le=-10, allow_inf_nan=False)
+    min_silence_seconds: float = Field(default=0.25, ge=0.1, le=30, allow_inf_nan=False)
+
+
+class AudioSilenceInterval(BaseModel):
+    start_seconds: float = Field(ge=0, allow_inf_nan=False)
+    end_seconds: float = Field(gt=0, allow_inf_nan=False)
+    duration_seconds: float = Field(gt=0, allow_inf_nan=False)
+
+
+class AudioAnalysisRead(BaseModel):
+    media_id: str
+    duration_seconds: float = Field(gt=0, allow_inf_nan=False)
+    sample_rate_hz: int = Field(gt=0)
+    threshold_dbfs: float = Field(ge=-80, le=-10, allow_inf_nan=False)
+    minimum_silence_seconds: float = Field(ge=0.1, le=30, allow_inf_nan=False)
+    rms_dbfs: float | None = Field(default=None, allow_inf_nan=False)
+    peak_dbfs: float | None = Field(default=None, allow_inf_nan=False)
+    silence_intervals: list[AudioSilenceInterval] = Field(default_factory=list)
+    analyzer_version: str
+    cached: bool = False
+
+
+class AudioAnalysisTaskRead(BaseModel):
+    task: TaskRead
+    analysis: AudioAnalysisRead | None = None
+
 class TranscriptSegmentEdit(BaseModel):
     text: str = Field(min_length=1, max_length=500)
 
