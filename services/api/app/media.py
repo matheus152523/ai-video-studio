@@ -303,7 +303,7 @@ def render_clip(
             command.extend(["-t", f"{end_seconds - start_seconds:.6f}", "-map", "0:v:0", "-map", "0:a:0?"])
             timed_video_filter = f"{video_filter},setpts=PTS/{playback_speed:.6f}" if video_filter else f"setpts=PTS/{playback_speed:.6f}"
             command.extend(["-vf", timed_video_filter])
-        if source_has_audio:
+        if source_has_audio and not audio_source:
             command.extend(["-af", f"atempo={playback_speed:.6f}"])
         command.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(temporary_path)])
         result = subprocess.run(command, capture_output=True, text=True, timeout=900, check=False)
