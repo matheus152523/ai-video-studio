@@ -365,3 +365,18 @@ class ClipMetadataRead(BaseModel):
     keywords: list[str] = Field(max_length=10)
     thumbnail_idea: str
     classification: str
+
+
+class TranscriptSegmentRevisionRead(BaseModel):
+    revision: int = Field(ge=0)
+    text: str
+    created_at: str
+
+
+class TranscriptSegmentHistoryRead(BaseModel):
+    transcription_id: str
+    segment_index: int = Field(ge=0)
+    current_revision: int = Field(ge=0)
+    can_undo: bool
+    can_redo: bool
+    revisions: list[TranscriptSegmentRevisionRead]
