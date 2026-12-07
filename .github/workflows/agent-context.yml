@@ -4,10 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    paths:
-      - scripts/generate_agent_context.py
-      - scripts/test_generate_agent_context.py
-      - .github/workflows/agent-context.yml
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -15,6 +12,7 @@ permissions:
 
 jobs:
   context:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
