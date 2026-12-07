@@ -4,6 +4,9 @@ Mudanças relevantes do AI Video Studio.
 
 ## Ainda sem versão publicada — estado atual em desenvolvimento
 
+### Corrigido
+- A chave de cache da análise acústica preserva a precisão dos parâmetros, evitando que resoluções próximas compartilhem resultado por arredondamento.
+
 ### Adicionado
 - Métricas acústicas locais de RMS e pico por janelas temporais configuráveis (0,25–5 s), com variação relativa, timestamps de apresentação, limite de log/cache e invalidação por versão. Os resultados ficam disponíveis na resposta da análise de áudio; não representam classificação de fala ou relevância editorial.
 - Infraestrutura inicial do AI Clip Intelligence 2.0: conversões explícitas entre relógios de streams e tempo da mídia, além de um harness local para avaliar o ranking existente com anotações autorizadas; nenhum ranking foi substituído e ainda não há métricas editoriais publicadas.

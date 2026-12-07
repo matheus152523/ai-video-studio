@@ -44,4 +44,4 @@ Implementados nesta branch: contrato de tempo de mídia com offsets explícitos,
 
 ## Próximo incremento recomendado
 
-Concluir a revisão humana do PR `codex/visual-scene-analysis`. A CI cobre os casos sintéticos e registra benchmark apenas no runner hospedado; medir custo em computadores de referência e falsos positivos/negativos em gravações anotadas e autorizadas antes de tratar a detecção visual como estável ou iniciar fusão multimodal. Estudar transições graduais separadamente.
+Concluir a revisão humana do [PR #3](https://github.com/matheus152523/ai-video-studio/pull/3); não fazer merge automaticamente. Após merge confirmado pelo mantenedor, criar `codex/multimodal-timeline-alignment` a partir da `main` atualizada. Medir e persistir a origem real dos streams de áudio/vídeo/transcrição, validar PTS e mapeamento do player com fixtures de offset/VFR/múltiplas faixas e expor métricas acústicas no editor. Só então preparar geração de candidatos com evidências temporais rastreáveis; manter `context-ranker-v1` como referência e não fundir scores antes de avaliação por ablação.

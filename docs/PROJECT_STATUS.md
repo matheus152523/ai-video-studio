@@ -4,6 +4,46 @@
 **Repositório:** [matheus152523/ai-video-studio](https://github.com/matheus152523/ai-video-studio)  
 **Estado:** desenvolvimento ativo; sem release público.
 
+## Continuidade — AI Clip Intelligence 2.0 / PR #3
+
+**Branch:** `codex/clip-intelligence-v2`  \
+**Commit funcional revisado:** `a9a02c7e41d0eccd3acce9575803b78fe3a0bb08`  \
+**PR:** [#3 — Start AI Clip Intelligence 2.0 foundations](https://github.com/matheus152523/ai-video-studio/pull/3), aberto e em rascunho. Sem merge ou release.
+
+### Implementado nesta branch
+- Contrato puro `TimelineAlignment` com conversões explícitas e recusa de offsets desconhecidos; ainda não mede nem persiste os offsets.
+- Harness local de avaliação para `context-ranker-v1`, com IoU e Precision/Recall@K. Não há dataset humano autorizado; não há resultado editorial comparativo publicado.
+- Métricas locais de RMS/pico por janela (0,25–5 s), mudança descritiva de 6 dB, timestamps PTS, cache versionado, migração SQLite e limites de saída/log.
+- Chave do cache usa agora a representação exata dos parâmetros; teste cobre janelas 0,5001 s e 0,5004 s para evitar colisões por arredondamento.
+- Teste de silêncio sintético exige RMS abaixo de -70 dBFS e confirma o intervalo detectado. O parser unitário mantém a conversão de `-inf` para piso -120 dBFS.
+- Ranking existente não foi substituído; não há fusão multimodal nem gráfico de energia no editor.
+
+### CI
+O [Quality 429](https://github.com/matheus152523/ai-video-studio/actions/runs/47876339392) passou nos 7 jobs no commit funcional acima: API **113 passed, 1 skipped**; testes de análise em Windows **36 passed, 4 skipped** e macOS **39 passed, 1 skipped**; desktop e empacotamentos Debian/MSI/DMG concluídos com sucesso. A suíte API reportou um aviso de depreciação do TestClient/httpx. A atualização documental deste status é um commit posterior; confira os checks do HEAD atual antes de concluir a revisão do PR.
+
+Na tentativa anterior Quality 427, o job macOS foi cancelado duas vezes após fila sem runner e zero etapas; o Quality 429 adquiriu o runner e passou, sem alteração de código para contornar a infraestrutura.
+
+### Pendências e riscos conhecidos
+- Offsets de áudio/vídeo/transcrição ainda não são extraídos nem persistidos. Não alinhar nem fundir timestamps de modalidades até validar seus referenciais.
+- `probe_video` salva duração/dimensões/codecs, mas não início/time-base de cada stream; vídeo visual usa primeira faixa e normaliza pelo primeiro frame; Whisper recebe WAV mono reamostrado com origem zero; áudio usa primeira faixa e `-copyts`.
+- Ainda faltam testes ponta a ponta que provem a relação entre PTS dos streams e `HTMLMediaElement.currentTime`, inclusive offset, VFR, múltiplas faixas, rotação e durações distintas.
+- O corte de 6 dB não é calibração editorial; os sinais RMS/pico não identificam fala, emoção ou relevância. O resíduo observado em silêncio digital depende da cadeia de reamostragem.
+- Não há gravações autorizadas anotadas, avaliação humana, curva acústica no editor ou benchmark em máquinas físicas. O benchmark existente é sintético e não representa mídia real.
+- A documentação não declara qualidade editorial nem suporte validado em máquinas reais.
+
+### Próxima tarefa exata
+Verificar todos os checks do HEAD após esta atualização de status. Se todos passarem, revisar o diff final e a descrição do PR, atualizar o PR para revisão humana e mantê-lo sem merge. Após merge autorizado e confirmado, criar a branch de alinhamento temporal indicada no `ROADMAP.md`.
+
+### Comandos locais de retomada
+```powershell
+Set-Location services/api
+python -m pytest
+
+Set-Location ../../apps/desktop
+npm run build
+npm test
+```
+
 ## Arquitetura e capacidades
 
 Shell Tauri/Rust, interface React/TypeScript e API local FastAPI/Python. SQLite armazena projetos, mídia, tarefas, transcrições, cache e exports. FFmpeg/ffprobe são instalados separadamente. faster-whisper e Ollama são integrações opcionais locais; não há upload obrigatório nem download silencioso de modelos.
