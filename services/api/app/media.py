@@ -579,18 +579,17 @@ def render_clip_sequence(
     video_labels: list[str] = []
     audio_labels: list[str] = []
     for index, (start, end) in enumerate(normalized):
-        # trim/atrim compare input PTS, while editor ranges are relative to the
-        # media origin. Restore the source timestamp origin before filtering.
-        source_start = start + media_origin_seconds
-        source_end = end + media_origin_seconds
+        # FFmpeg rebases input timestamps to its presentation timeline when
+        # -copyts is not used. Montage ranges come from that same player domain;
+        # applying media_origin_seconds here would shift trim/atrim a second time.
         if transition == "crossfade":
-            video_filter = f"trim=start={source_start:.6f}:end={source_end:.6f},setpts=PTS-STARTPTS,fps=30,settb=AVTB,format=yuv420p"
+            video_filter = f"trim=start={start:.6f}:end={end:.6f},setpts=PTS-STARTPTS,fps=30,settb=AVTB,format=yuv420p"
         else:
-            video_filter = f"trim=start={source_start:.6f}:end={source_end:.6f},setpts=PTS-STARTPTS"
+            video_filter = f"trim=start={start:.6f}:end={end:.6f},setpts=PTS-STARTPTS"
         filters.append(f"[vsrc{index}]{video_filter}[v{index}]")
         video_labels.append(f"v{index}")
         if has_audio:
-            filters.append(f"[asrc{index}]atrim=start={source_start:.6f}:end={source_end:.6f},asetpts=PTS-STARTPTS[a{index}]")
+            filters.append(f"[asrc{index}]atrim=start={start:.6f}:end={end:.6f},asetpts=PTS-STARTPTS[a{index}]")
             audio_labels.append(f"a{index}")
 
     video_label = "v0"
