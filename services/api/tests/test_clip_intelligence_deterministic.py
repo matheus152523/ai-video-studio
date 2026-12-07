@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import unittest
+from unittest.mock import patch
 
 from app.clip_evaluation import temporal_iou
 from app.clip_intelligence_deterministic import (
@@ -469,21 +471,41 @@ class TestClipIntelligenceDeterministic(unittest.TestCase):
 
         raw_segments = _make_sample_podcast_segments()
         dummy_model = LocalModel(name="offline-stub:latest", digest="sha256:0000")
-        report = compare_rankers_on_cases(
-            [
-                {
-                    "id": "synthetic-podcast-01",
-                    "segments": raw_segments,
-                    "relevant_intervals": [
-                        {"start_seconds": 6.0, "end_seconds": 28.0},
-                        {"start_seconds": 48.0, "end_seconds": 71.0},
-                    ],
-                }
-            ],
-            config=RankerConfig(min_duration_seconds=12.0, target_duration_seconds=22.0, max_duration_seconds=35.0),
-            baseline_fn=lambda segs: suggest_highlights(segs, dummy_model),
-            baseline_label=BASELINE_VERSION,
-        )
+        baseline_response = {
+            "message": {
+                "content": json.dumps(
+                    {
+                        "highlights": [
+                            {
+                                "start_index": 1,
+                                "end_index": 2,
+                                "category": "informative",
+                                "score": 75,
+                                "rationale": "Fixture determinística para o ranking legado.",
+                            }
+                        ]
+                    }
+                )
+            }
+        }
+        # Exercise the real context-ranker-v1 validation/ranking code without
+        # requiring a running Ollama service in CI.
+        with patch("app.local_ai._request_json", return_value=baseline_response):
+            report = compare_rankers_on_cases(
+                [
+                    {
+                        "id": "synthetic-podcast-01",
+                        "segments": raw_segments,
+                        "relevant_intervals": [
+                            {"start_seconds": 6.0, "end_seconds": 28.0},
+                            {"start_seconds": 48.0, "end_seconds": 71.0},
+                        ],
+                    }
+                ],
+                config=RankerConfig(min_duration_seconds=12.0, target_duration_seconds=22.0, max_duration_seconds=35.0),
+                baseline_fn=lambda segs: suggest_highlights(segs, dummy_model),
+                baseline_label=BASELINE_VERSION,
+            )
         self.assertEqual(report["deterministic_engine"], ENGINE_VERSION)
         self.assertEqual(report["baseline_engine"], BASELINE_VERSION)
         self.assertIn("editorial_validation_disclaimer", report)
