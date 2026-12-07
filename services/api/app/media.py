@@ -290,7 +290,7 @@ def render_clip(
             duration = end_seconds - start_seconds
             command.extend(["-ss", f"{audio_start_seconds:.6f}", "-f", audio_input_format, "-protocol_whitelist", "file,pipe,crypto,data", "-i", str(audio_source)])
             fallback_filter = video_filter if video_filter else "null"
-            filters = [f"[0:v:0]{fallback_filter}[vout]"]
+            filters = [f"[0:v:0]{fallback_filter},setpts=PTS/{playback_speed:.6f}[vout]"]
             filters.append(_audio_track_filter(duration, audio_timeline_start_seconds, audio_duration_seconds, audio_fade_in_seconds, audio_fade_out_seconds, audio_gain))
             if source_has_audio:
                 filters.append(f"[0:a:0]atrim=duration={duration:.6f},asetpts=PTS-STARTPTS,volume={source_audio_gain:.4f},apad=whole_dur={duration:.6f}[abase]")
@@ -300,9 +300,8 @@ def render_clip(
             command.extend(["-t", f"{duration:.6f}", "-filter_complex", ";".join(filters), "-map", "[vout]", "-map", "[aout]"])
         else:
             command.extend(["-t", f"{end_seconds - start_seconds:.6f}", "-map", "0:v:0", "-map", "0:a:0?"])
-            if video_filter:
-                command.extend(["-vf", video_filter])
-        command.extend(["-filter:v", f"setpts=PTS/{playback_speed:.6f}"])
+            timed_video_filter = f"{video_filter},setpts=PTS/{playback_speed:.6f}" if video_filter else f"setpts=PTS/{playback_speed:.6f}"
+            command.extend(["-vf", timed_video_filter])
         if source_has_audio or audio_source:
             command.extend(["-filter:a", f"atempo={playback_speed:.6f}"])
         command.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(temporary_path)])
@@ -428,7 +427,7 @@ def render_clip_sequence(
     )
     if subtitle_file:
         final_video_filter = f"{final_video_filter},{_subtitles_filter(subtitle_file)}"
-    filters.append(f"[vcat]{final_video_filter}[vout]")
+    filters.append(f"[vcat]{final_video_filter},setpts=PTS/{playback_speed:.6f}[vout]")
     if audio_source:
         filters.append(_audio_track_filter(total_duration, audio_timeline_start_seconds, audio_duration_seconds, audio_fade_in_seconds, audio_fade_out_seconds, audio_gain))
         if has_audio:
@@ -452,7 +451,6 @@ def render_clip_sequence(
         command.extend(["-map", "[aout]"])
     elif has_audio:
         command.extend(["-map", "[acat]"])
-    command.extend(["-filter:v", f"setpts=PTS/{playback_speed:.6f}"])
     if has_audio or audio_source:
         command.extend(["-filter:a", f"atempo={playback_speed:.6f}"])
     command.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(temporary_path)])
