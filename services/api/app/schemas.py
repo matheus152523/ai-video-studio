@@ -266,6 +266,35 @@ class AudioAnalysisTaskRead(BaseModel):
     task: TaskRead
     analysis: AudioAnalysisRead | None = None
 
+
+class VisualAnalysisCreate(BaseModel):
+    sensitivity: float = Field(default=0.6, ge=0.1, le=0.9, allow_inf_nan=False)
+    minimum_event_gap_seconds: float = Field(default=1.0, ge=0.1, le=30, allow_inf_nan=False)
+
+
+class VisualSceneEvent(BaseModel):
+    timestamp_seconds: float = Field(ge=0, allow_inf_nan=False)
+    event_type: Literal["scene_change"]
+    intensity: float = Field(ge=0, le=1, allow_inf_nan=False)
+    duration_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+
+
+class VisualAnalysisRead(BaseModel):
+    media_id: str
+    duration_seconds: float = Field(gt=0, allow_inf_nan=False)
+    sensitivity: float = Field(ge=0.1, le=0.9, allow_inf_nan=False)
+    minimum_event_gap_seconds: float = Field(ge=0.1, le=30, allow_inf_nan=False)
+    events: list[VisualSceneEvent] = Field(default_factory=list)
+    analyzer_version: str
+    evidence: dict[str, object]
+    limitations: list[str] = Field(default_factory=list)
+    cached: bool = False
+
+
+class VisualAnalysisTaskRead(BaseModel):
+    task: TaskRead
+    analysis: VisualAnalysisRead | None = None
+
 class TranscriptSegmentEdit(BaseModel):
     text: str = Field(min_length=1, max_length=500)
 
@@ -443,3 +472,4 @@ class TranscriptSegmentHistoryRead(BaseModel):
     can_undo: bool
     can_redo: bool
     revisions: list[TranscriptSegmentRevisionRead]
+
