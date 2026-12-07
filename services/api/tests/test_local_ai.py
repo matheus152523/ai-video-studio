@@ -343,3 +343,70 @@ def test_repeated_text_highlights_are_flagged_without_being_removed(monkeypatch)
         suggestions[0]["text"],
         "A completely different topic appears in a separate recording.",
     )
+
+def test_local_clip_metadata_is_validated_cached_and_retrievable(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {"duration_seconds": 30.0, "width": 1280, "height": 720,
+                      "video_codec": "h264", "audio_codec": "aac"},
+    )
+    model = local_ai.LocalModel("editor:latest", "metadata-digest")
+    monkeypatch.setattr(local_ai, "resolve_model", lambda: model)
+    received = []
+
+    def fake_generate(segments, current_model, style):
+        received.append((segments, current_model, style))
+        return {
+            "titles": ["A clear moment", "Why the ending changed", "A useful story"],
+            "description": "A short description grounded in the selected transcript.",
+            "hashtags": ["podcast", "story"],
+            "keywords": ["story", "ending"],
+            "thumbnail_idea": "A simple frame showing the speaker at the reveal.",
+            "classification": "Story",
+        }
+
+    monkeypatch.setattr(local_ai, "generate_clip_metadata", fake_generate)
+    with TestClient(app) as client:
+        transcription_id = _test_transcript(client)
+        started = client.post(
+            f"/api/v1/transcriptions/{transcription_id}/metadata",
+            json={"start_seconds": 2.5, "end_seconds": 5.5, "style": "curiosity"},
+        )
+        assert started.status_code == 202, started.text
+        task_id = started.json()["id"]
+        for _ in range(100):
+            state = client.get(f"/api/v1/tasks/{task_id}")
+            assert state.status_code == 200
+            if state.json()["status"] in {"completed", "failed", "cancelled"}:
+                break
+            time.sleep(0.02)
+        assert state.json()["status"] == "completed", state.text
+        assert [segment["text"] for segment in received[0][0]] == [
+            "A character starts telling a story.",
+            "The unexpected ending changes the meaning.",
+            "Everyone laughs at the conclusion.",
+        ]
+        assert received[0][1] == model
+        assert received[0][2] == "curiosity"
+
+        params = {"start_seconds": 2.5, "end_seconds": 5.5, "style": "curiosity"}
+        saved = client.get(f"/api/v1/transcriptions/{transcription_id}/metadata", params=params)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["cached"] is True
+        assert saved.json()["titles"][0] == "A clear moment"
+        assert saved.json()["hashtags"] == ["podcast", "story"]
+
+        cached_task = client.post(
+            f"/api/v1/transcriptions/{transcription_id}/metadata",
+            json=params,
+        )
+        assert cached_task.status_code == 202
+        assert cached_task.json()["status"] == "completed"
+        assert len(received) == 1
+
+        invalid = client.post(
+            f"/api/v1/transcriptions/{transcription_id}/metadata",
+            json={"start_seconds": 1, "end_seconds": 301},
+        )
+        assert invalid.status_code == 422
