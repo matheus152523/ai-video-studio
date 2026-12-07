@@ -169,6 +169,22 @@ def test_audio_analysis_caches_results_by_media_and_settings(tmp_path, monkeypat
         assert window_task["analysis"]["cached"] is False
         assert len(calls) == 3
 
+        precise_window = client.post(
+            url, json={"threshold_dbfs": -42, "min_silence_seconds": 0.2, "window_seconds": 0.5001}
+        )
+        precise_result = client.get(f"/api/v1/tasks/{precise_window.json()['id']}/audio-analysis").json()
+        assert precise_result["analysis"]["cached"] is False
+        assert precise_result["analysis"]["window_seconds"] == 0.5001
+        assert len(calls) == 4
+
+        nearby_window = client.post(
+            url, json={"threshold_dbfs": -42, "min_silence_seconds": 0.2, "window_seconds": 0.5004}
+        )
+        nearby_result = client.get(f"/api/v1/tasks/{nearby_window.json()['id']}/audio-analysis").json()
+        assert nearby_result["analysis"]["cached"] is False
+        assert nearby_result["analysis"]["window_seconds"] == 0.5004
+        assert len(calls) == 5
+
 
 def test_audio_analysis_cancels_running_decoder_and_does_not_cache(tmp_path, monkeypatch):
     monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))

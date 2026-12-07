@@ -550,7 +550,7 @@ def start_audio_analysis(
         if media["audio_codec"] is None:
             raise HTTPException(status_code=422, detail="The selected media has no audio stream to analyze.")
         cache_key = hashlib.sha256(
-            f"{media['id']}:{media['sha256']}:{ANALYZER_VERSION}:{payload.threshold_dbfs:.2f}:{payload.min_silence_seconds:.3f}:{payload.window_seconds:.3f}".encode("utf-8")
+            f"{media['id']}:{media['sha256']}:{ANALYZER_VERSION}:{payload.threshold_dbfs.hex()}:{payload.min_silence_seconds.hex()}:{payload.window_seconds.hex()}".encode("utf-8")
         ).hexdigest()
         active = connection.execute(
             """
