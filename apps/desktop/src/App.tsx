@@ -1,5 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
+import { subtractInterval } from "./timelineCuts.mjs";
 
 type HardwareReport = {
   operating_system: string;
@@ -737,14 +738,12 @@ export default function App() {
     let removedDuration = 0;
     const replacements = new Map<string, QueuedClipRange[]>();
     for (const source of sources) {
-      const cutStart = Math.max(source.start, segment.start);
-      const cutEnd = Math.min(source.end, segment.end);
-      if (cutEnd <= cutStart) continue;
-      removedDuration += cutEnd - cutStart;
-      const parts: QueuedClipRange[] = [];
-      if (cutStart - source.start >= 0.05) parts.push({ ...source, key: crypto.randomUUID(), end: cutStart });
-      if (source.end - cutEnd >= 0.05) parts.push({ ...source, key: crypto.randomUUID(), start: cutEnd });
-      replacements.set(source.key, parts);
+      const cut = subtractInterval(source.start, source.end, segment.start, segment.end);
+      if (cut.overlap <= 0) continue;
+      removedDuration += cut.overlap;
+      replacements.set(source.key, cut.intervals.map((interval) => ({
+        ...source, key: crypto.randomUUID(), start: interval.start, end: interval.end,
+      })));
     }
     if (removedDuration <= 0) {
       setApiError("A frase não cruza o intervalo selecionado nem os itens da sequência.");
