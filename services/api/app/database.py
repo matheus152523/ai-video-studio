@@ -236,6 +236,37 @@ def initialize_database() -> None:
             """
         )
         connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS local_clip_metadata_cache (
+                transcription_id TEXT NOT NULL REFERENCES transcriptions(id) ON DELETE CASCADE,
+                transcript_fingerprint TEXT NOT NULL,
+                model_digest TEXT NOT NULL,
+                model_name TEXT NOT NULL,
+                engine_version TEXT NOT NULL,
+                start_seconds REAL NOT NULL CHECK(start_seconds >= 0),
+                end_seconds REAL NOT NULL CHECK(end_seconds > start_seconds),
+                style TEXT NOT NULL CHECK(style IN ('balanced','curiosity','educational','playful')),
+                result_json TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (transcription_id, transcript_fingerprint, model_digest, engine_version, start_seconds, end_seconds, style)
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS local_clip_metadata_jobs (
+                task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+                transcription_id TEXT NOT NULL REFERENCES transcriptions(id) ON DELETE CASCADE,
+                transcript_fingerprint TEXT NOT NULL,
+                model_name TEXT NOT NULL,
+                model_digest TEXT NOT NULL,
+                start_seconds REAL NOT NULL,
+                end_seconds REAL NOT NULL,
+                style TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id, created_at DESC)"
         )
         connection.execute(
