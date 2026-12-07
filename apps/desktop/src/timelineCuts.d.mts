@@ -6,3 +6,10 @@ export function subtractInterval(
   cutEnd: number,
   minDuration?: number,
 ): { overlap: number; intervals: TimeInterval[] };
+
+export function splitInterval(
+  start: number,
+  end: number,
+  position: number,
+  minDuration?: number,
+): TimeInterval[];
