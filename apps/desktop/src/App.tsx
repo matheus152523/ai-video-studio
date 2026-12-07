@@ -859,16 +859,7 @@ export default function App() {
     setMetadataError("");
     setMetadataMessage("Verificando propostas salvas…");
     try {
-      const cachedResponse = await fetch(API + "/transcriptions/" + transcriptionId + "/metadata?" + params);
-      if (cachedResponse.ok) {
-        const result: ClipMetadata = await cachedResponse.json();
-        setClipMetadata((current) => ({ ...current, [key]: result }));
-        setMetadataMessage("Proposta carregada do cache local.");
-        return;
-      }
-      if (cachedResponse.status !== 404) {
-        throw new Error(await errorMessage(cachedResponse, "Não foi possível carregar a proposta salva."));
-      }
+      setMetadataMessage("Conectando ao modelo local…");
       const started = await fetch(API + "/transcriptions/" + transcriptionId + "/metadata", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
