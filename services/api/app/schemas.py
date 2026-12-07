@@ -128,6 +128,7 @@ class ClipSequenceSegment(BaseModel):
 
 class ClipSequenceCreate(BaseModel):
     segments: list[ClipSequenceSegment] = Field(min_length=2, max_length=30)
+    playback_speed: float = Field(default=1.0, ge=0.5, le=2.0, allow_inf_nan=False)
     aspect_ratio: ClipAspectRatio = "original"
     fit_mode: ClipFitMode = "fit"
     focal_x: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
@@ -178,6 +179,7 @@ class ClipRead(BaseModel):
     start_seconds: float
     end_seconds: float
     duration_seconds: float
+    playback_speed: float = Field(default=1.0, ge=0.5, le=2.0, allow_inf_nan=False)
     aspect_ratio: ClipAspectRatio
     fit_mode: ClipFitMode
     focal_x: float
