@@ -77,6 +77,8 @@ type Task = {
   created_at: string;
 };
 
+type TranscriptEditHistory = { segment_index: number; can_undo: boolean; can_redo: boolean };
+
 type Transcript = {
   id: string;
   media_id: string;
@@ -261,6 +263,7 @@ export default function App() {
   const [batchProgress, setBatchProgress] = useState(0);
   const [batchTotal, setBatchTotal] = useState(0);
   const [transcripts, setTranscripts] = useState<Transcript[]>([]);
+  const [transcriptEditHistory, setTranscriptEditHistory] = useState<Record<string, Record<number, TranscriptEditHistory>>>({});
   const [speechPauseThreshold, setSpeechPauseThreshold] = useState(1.5);
   const [speechCutPadding, setSpeechCutPadding] = useState(0.2);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -418,7 +421,15 @@ export default function App() {
   const refreshTranscriptions = useCallback(async (projectId: string) => {
     const response = await fetch(`${API}/projects/${projectId}/transcriptions`);
     if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível carregar as transcrições."));
-    setTranscripts(await response.json());
+    const loaded: Transcript[] = await response.json();
+    setTranscripts(loaded);
+    const histories = await Promise.all(loaded.map(async (transcript) => {
+      const historyResponse = await fetch(API + "/transcriptions/" + transcript.id + "/edit-history");
+      if (!historyResponse.ok) return [transcript.id, {}] as const;
+      const rows: TranscriptEditHistory[] = await historyResponse.json();
+      return [transcript.id, Object.fromEntries(rows.map((row) => [row.segment_index, row]))] as const;
+    }));
+    setTranscriptEditHistory(Object.fromEntries(histories));
   }, []);
 
   const refreshTasks = useCallback(async (projectId: string) => {
@@ -986,6 +997,20 @@ export default function App() {
       });
     } catch (error) {
       setApiError(error instanceof Error ? error.message : "Falha ao salvar o texto.");
+    }
+  }
+
+  async function moveTranscriptSegmentHistory(transcriptId: string, segmentIndex: number, direction: "undo" | "redo") {
+    if (!activeProject) return;
+    try {
+      const response = await fetch(API + "/transcriptions/" + transcriptId + "/segments/" + segmentIndex + "/" + direction, { method: "POST" });
+      if (!response.ok) throw new Error(await errorMessage(response, direction === "undo" ? "Não foi possível desfazer a correção." : "Não foi possível refazer a correção."));
+      const key = transcriptId + ":" + segmentIndex;
+      setTranscriptDrafts((current) => { const next = { ...current }; delete next[key]; return next; });
+      await refreshTranscriptions(activeProject.id);
+      setLocalHighlights((current) => { const next = { ...current }; delete next[transcriptId]; return next; });
+    } catch (error) {
+      setApiError(error instanceof Error ? error.message : "Falha ao alterar o histórico da transcrição.");
     }
   }
 
@@ -1568,6 +1593,12 @@ export default function App() {
                                                 >
                                                   Salvar texto
                                                 </button>
+                                                <button className="button quiet" type="button"
+                                                  disabled={!transcriptEditHistory[transcript.id]?.[index]?.can_undo}
+                                                  onClick={() => void moveTranscriptSegmentHistory(transcript.id, index, "undo")}>Desfazer</button>
+                                                <button className="button quiet" type="button"
+                                                  disabled={!transcriptEditHistory[transcript.id]?.[index]?.can_redo}
+                                                  onClick={() => void moveTranscriptSegmentHistory(transcript.id, index, "redo")}>Refazer</button>
                                                 <button
                                                   className="button quiet"
                                                   type="button"
