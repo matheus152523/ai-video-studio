@@ -20,7 +20,7 @@ Importação de mídia autorizada; transcrição local opcional; revisão com hi
 
 A branch `codex/audio-silence-analysis` adiciona medição local de RMS/pico e intervalos de silêncio com FFmpeg, configuração dBFS, tarefa cancelável, cache local, validação de mídia sem áudio e uso dos silêncios junto aos timestamps de transcrição. A referência anterior por timestamps permanece quando não há resultado acústico atual. Nenhuma dependência foi adicionada.
 
-A execução de testes/CI desta branch deve ser registrada após os checks terminarem; não tratar esta unidade como validada antes disso. O CI usa áudio sintético e não substitui testes de qualidade em gravações reais autorizadas.
+O workflow [Quality, run 408](https://github.com/matheus152523/ai-video-studio/actions/runs/47750935639) passou: testes da API (incluindo áudio sintético, cache, cancelamento e mídia sem áudio), build do desktop e empacotamento/instalação em Linux, macOS e Windows. O CI usa áudio sintético e não substitui testes de qualidade em gravações reais autorizadas.
 
 ## Limitações e pendências conhecidas
 
