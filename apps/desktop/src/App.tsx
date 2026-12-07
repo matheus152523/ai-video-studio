@@ -19,6 +19,7 @@ type HardwareReport = {
 
 type ClipAspectRatio = "original" | "9:16" | "16:9" | "1:1";
 type ClipFitMode = "fit" | "fill";
+type ClipQualityPreset = "compact" | "standard" | "high";
 type ClipFraming = { fitMode: ClipFitMode; focalX: number; focalY: number };
 type CaptionStyle = { fontSize: number; position: "top" | "center" | "bottom"; color: string; highlightColor: string };
 const DEFAULT_CAPTION_STYLE: CaptionStyle = { fontSize: 62, position: "bottom", color: "#ffffff", highlightColor: "#ffff00" };
@@ -26,7 +27,7 @@ const CAPTION_PRESETS_STORAGE_KEY = "ai-video-studio.caption-presets.v1";
 const DEFAULT_FRAMING: ClipFraming = { fitMode: "fit", focalX: 0.5, focalY: 0.5 };
 type AudioMix = { mediaId: string; start: number; timelineStart: number; duration: number | null; fadeIn: number; fadeOut: number; gain: number; sourceGain: number };
 const DEFAULT_AUDIO_MIX: AudioMix = { mediaId: "", start: 0, timelineStart: 0, duration: null, fadeIn: 0, fadeOut: 0, gain: 0.5, sourceGain: 1 };
-type QueuedClipRange = { key: string; mediaId: string; start: number; end: number; playbackSpeed: number; aspectRatio: ClipAspectRatio; framing: ClipFraming; burnCaptions: boolean; highlightWords: boolean; captionStyle: CaptionStyle; audioMix: AudioMix };
+type QueuedClipRange = { key: string; mediaId: string; start: number; end: number; playbackSpeed: number; qualityPreset: ClipQualityPreset; aspectRatio: ClipAspectRatio; framing: ClipFraming; burnCaptions: boolean; highlightWords: boolean; captionStyle: CaptionStyle; audioMix: AudioMix };
 type ClipRange = { start: string; end: string };
 type DraftStatus = "saving" | "saved" | "error";
 
@@ -63,6 +64,8 @@ type Clip = {
   start_seconds: number;
   end_seconds: number;
   duration_seconds: number;
+  playback_speed: number;
+  quality_preset: ClipQualityPreset;
   aspect_ratio: ClipAspectRatio;
   file_name: string;
   size_bytes: number;
@@ -262,6 +265,7 @@ export default function App() {
   const [clips, setClips] = useState<Clip[]>([]);
   const [clipRanges, setClipRanges] = useState<Record<string, ClipRange>>({});
   const [clipPlaybackSpeed, setClipPlaybackSpeed] = useState<Record<string, number>>({});
+  const [clipQualityPreset, setClipQualityPreset] = useState<Record<string, ClipQualityPreset>>({});
   const [clipAspects, setClipAspects] = useState<Record<string, ClipAspectRatio>>({});
   const [clipFraming, setClipFraming] = useState<Record<string, ClipFraming>>({});
   const [clipBurnCaptions, setClipBurnCaptions] = useState<Record<string, boolean>>({});
@@ -736,7 +740,7 @@ export default function App() {
   }, []);
 
   function queuedClipRange(item: Media, start: number, end: number): QueuedClipRange {
-    return { key: crypto.randomUUID(), mediaId: item.id, start, end, playbackSpeed: clipPlaybackSpeed[item.id] ?? 1,
+    return { key: crypto.randomUUID(), mediaId: item.id, start, end, playbackSpeed: clipPlaybackSpeed[item.id] ?? 1, qualityPreset: clipQualityPreset[item.id] ?? "standard",
       aspectRatio: clipAspects[item.id] ?? "original", framing: clipFraming[item.id] ?? DEFAULT_FRAMING,
       burnCaptions: clipBurnCaptions[item.id] ?? false, highlightWords: clipHighlightWords[item.id] ?? false,
       captionStyle: captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE, audioMix: clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX };
@@ -786,7 +790,7 @@ export default function App() {
     const affected = batchRanges.filter((entry) => entry.mediaId === item.id && segment.start < entry.end && segment.end > entry.start);
     const sources = affected.length ? affected : [{
       key: "draft", mediaId: item.id, start: selectedStart, end: selectedEnd,
-      playbackSpeed: clipPlaybackSpeed[item.id] ?? 1, aspectRatio: clipAspects[item.id] ?? "original", framing: clipFraming[item.id] ?? DEFAULT_FRAMING,
+      playbackSpeed: clipPlaybackSpeed[item.id] ?? 1, qualityPreset: clipQualityPreset[item.id] ?? "standard", aspectRatio: clipAspects[item.id] ?? "original", framing: clipFraming[item.id] ?? DEFAULT_FRAMING,
       burnCaptions: clipBurnCaptions[item.id] ?? false, highlightWords: clipHighlightWords[item.id] ?? false,
       captionStyle: captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE, audioMix: clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX,
     }];
@@ -842,7 +846,7 @@ export default function App() {
     if (!activeProject || batchBusy || batchRanges.length < 2) return;
     const queue = [...batchRanges];
     if (new Set(queue.map((entry) => entry.mediaId)).size !== 1 ||
-        queue.some((entry) => entry.playbackSpeed !== queue[0].playbackSpeed || entry.aspectRatio !== queue[0].aspectRatio || entry.framing.fitMode !== queue[0].framing.fitMode || entry.framing.focalX !== queue[0].framing.focalX || entry.framing.focalY !== queue[0].framing.focalY || entry.burnCaptions !== queue[0].burnCaptions || entry.highlightWords !== queue[0].highlightWords || JSON.stringify(entry.captionStyle) !== JSON.stringify(queue[0].captionStyle) || JSON.stringify(entry.audioMix) !== JSON.stringify(queue[0].audioMix))) {
+        queue.some((entry) => entry.playbackSpeed !== queue[0].playbackSpeed || entry.qualityPreset !== queue[0].qualityPreset || entry.aspectRatio !== queue[0].aspectRatio || entry.framing.fitMode !== queue[0].framing.fitMode || entry.framing.focalX !== queue[0].framing.focalX || entry.framing.focalY !== queue[0].framing.focalY || entry.burnCaptions !== queue[0].burnCaptions || entry.highlightWords !== queue[0].highlightWords || JSON.stringify(entry.captionStyle) !== JSON.stringify(queue[0].captionStyle) || JSON.stringify(entry.audioMix) !== JSON.stringify(queue[0].audioMix))) {
       setApiError("Para combinar, use intervalos do mesmo vídeo e do mesmo formato de saída.");
       return;
     }
@@ -859,6 +863,7 @@ export default function App() {
         body: JSON.stringify({
           segments: queue.map(({ start, end }) => ({ start_seconds: start, end_seconds: end })),
           playback_speed: queue[0].playbackSpeed,
+          quality_preset: queue[0].qualityPreset,
           aspect_ratio: queue[0].aspectRatio,
           fit_mode: queue[0].framing.fitMode,
           focal_x: queue[0].framing.focalX,
@@ -948,7 +953,7 @@ export default function App() {
       const response = await fetch(`${API}/projects/${activeProject.id}/media/${item.id}/clips`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ start_seconds: start, end_seconds: end, playback_speed: clipPlaybackSpeed[item.id] ?? 1, aspect_ratio: clipAspects[item.id] ?? "original", fit_mode: (clipFraming[item.id] ?? DEFAULT_FRAMING).fitMode, focal_x: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalX, focal_y: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalY, burn_captions: clipBurnCaptions[item.id] ?? false, caption_word_highlight: clipHighlightWords[item.id] ?? false, caption_font_size: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).fontSize, caption_position: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).position, caption_color: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).color, caption_highlight_color: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).highlightColor, audio_media_id: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).mediaId || null, audio_start_seconds: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).start, audio_timeline_start_seconds: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).timelineStart, audio_duration_seconds: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).duration, audio_fade_in_seconds: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).fadeIn, audio_fade_out_seconds: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).fadeOut, audio_gain: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).gain, source_audio_gain: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).sourceGain }),
+        body: JSON.stringify({ start_seconds: start, end_seconds: end, playback_speed: clipPlaybackSpeed[item.id] ?? 1, quality_preset: clipQualityPreset[item.id] ?? "standard", aspect_ratio: clipAspects[item.id] ?? "original", fit_mode: (clipFraming[item.id] ?? DEFAULT_FRAMING).fitMode, focal_x: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalX, focal_y: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalY, burn_captions: clipBurnCaptions[item.id] ?? false, caption_word_highlight: clipHighlightWords[item.id] ?? false, caption_font_size: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).fontSize, caption_position: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).position, caption_color: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).color, caption_highlight_color: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).highlightColor, audio_media_id: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).mediaId || null, audio_start_seconds: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).start, audio_timeline_start_seconds: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).timelineStart, audio_duration_seconds: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).duration, audio_fade_in_seconds: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).fadeIn, audio_fade_out_seconds: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).fadeOut, audio_gain: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).gain, source_audio_gain: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).sourceGain }),
       });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível renderizar o corte."));
       await refreshClips(activeProject.id);
@@ -2060,6 +2065,13 @@ export default function App() {
                               <input type="range" min="0.5" max="2" step="0.25" value={clipPlaybackSpeed[item.id] ?? 1}
                                 onChange={(event) => setClipPlaybackSpeed((current) => ({ ...current, [item.id]: Number(event.target.value) }))} />
                               <span>A prévia do player acompanha a seleção. O vídeo, o áudio e as legendas queimadas do export permanecem sincronizados; a duração final muda com a velocidade.</span>
+                            </label>
+                            <label>
+                              Qualidade do export
+                              <select value={clipQualityPreset[item.id] ?? "standard"} onChange={(event) => setClipQualityPreset((current) => ({ ...current, [item.id]: event.target.value as ClipQualityPreset }))}>
+                                <option value="compact">Menor arquivo</option><option value="standard">Equilibrada</option><option value="high">Maior qualidade</option>
+                              </select>
+                              <span>H.264 local: menor arquivo usa mais compressão; maior qualidade gera arquivos maiores.</span>
                             </label>
                             <label>
                               Início (s)
