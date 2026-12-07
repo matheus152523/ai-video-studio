@@ -114,7 +114,7 @@ type ClipMetadata = {
   thumbnail_idea: string;
   classification: string;
 };
-\ntype LocalHighlights = {
+type LocalHighlights = {
   transcription_id: string;
   model_name: string;
   transcript_fingerprint: string;
