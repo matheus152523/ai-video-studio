@@ -38,6 +38,7 @@ jobs:
           node-version: "20"
       - run: npm install
       - run: npm run build
+      - run: npm test
 
   desktop-shell-linux:
     runs-on: ubuntu-24.04
