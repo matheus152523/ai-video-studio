@@ -4,7 +4,7 @@ Estado revisado em 2026-12-07. O produto segue em desenvolvimento; fases descrev
 
 ## Fase A — Auditoria e estabilização
 
-**Aguardando revisão final do PR #1.** A unidade acústica recebeu auditoria de cancelamento, cache, timestamps/canais, limites de recursos e restauração de resultados; o Quality 412 passou em API, desktop e pacotes. O PR permanece em rascunho até a conclusão documental e revisão humana do merge. Nenhum merge ou release foi feito.
+**Aguardando revisão final do PR #1.** A unidade acústica recebeu auditoria de cancelamento, cache, timestamps/canais, limites de recursos e restauração de resultados; o Quality 412 passou em API, desktop e pacotes. O PR está pronto para revisão humana e aguarda autorização do merge. Nenhum merge ou release foi feito.
 
 ## Fase B — Inteligência multimodal
 
