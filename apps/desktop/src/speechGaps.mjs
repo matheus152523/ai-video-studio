@@ -1,16 +1,16 @@
 export function suggestSpeechCuts(
-  segments: readonly SpeechGapSegment[],
-  mediaDuration: number,
-  pauseThreshold: number,
-  contextPadding: number,
-  audioSilences?: readonly SpeechSilenceInterval[] | null,
-): SpeechCutSuggestion[] {
+  segments,
+  mediaDuration,
+  pauseThreshold,
+  contextPadding,
+  audioSilences = null,
+) {
   const ordered = segments
     .filter((segment) => Number.isFinite(segment.start) && Number.isFinite(segment.end)
       && segment.start >= 0 && segment.end > segment.start && segment.text.trim().length > 0)
     .map((segment) => ({ start: segment.start, end: segment.end, text: segment.text.trim() }))
     .sort((left, right) => left.start - right.start);
-  const groups: { start: number; end: number; text: string[]; segmentCount: number; verifiedPauseCount: number }[] = [];
+  const groups = [];
   for (const segment of ordered) {
     const previous = groups[groups.length - 1];
     let verifiedPause = false;
