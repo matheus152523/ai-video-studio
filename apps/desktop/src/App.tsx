@@ -280,6 +280,12 @@ export default function App() {
   const [draftSaveStatus, setDraftSaveStatus] = useState<Record<string, DraftStatus | undefined>>({});
   const draftTimers = useRef<Record<string, number>>({});
   const videoPlayers = useRef<Record<string, HTMLVideoElement | null>>({});
+  useEffect(() => {
+    for (const [mediaId, speed] of Object.entries(clipPlaybackSpeed)) {
+      const player = videoPlayers.current[mediaId];
+      if (player && player.playbackRate !== speed) player.playbackRate = speed;
+    }
+  }, [clipPlaybackSpeed]);
   const [renderingId, setRenderingId] = useState<string | null>(null);
   const [batchRanges, setBatchRanges] = useState<QueuedClipRange[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
@@ -1562,7 +1568,10 @@ export default function App() {
                             }}
                           >
                             <video
-                              ref={(player) => { videoPlayers.current[item.id] = player; }}
+                              ref={(player) => {
+                                videoPlayers.current[item.id] = player;
+                                if (player) player.playbackRate = clipPlaybackSpeed[item.id] ?? 1;
+                              }}
                               className="preview-player"
                               style={(clipAspects[item.id] ?? "original") === "original" ? undefined : {
                                 objectFit: (clipFraming[item.id] ?? DEFAULT_FRAMING).fitMode === "fill" ? "cover" : "contain",
@@ -2050,7 +2059,7 @@ export default function App() {
                               Velocidade de reprodução ({(clipPlaybackSpeed[item.id] ?? 1).toFixed(2)}×)
                               <input type="range" min="0.5" max="2" step="0.25" value={clipPlaybackSpeed[item.id] ?? 1}
                                 onChange={(event) => setClipPlaybackSpeed((current) => ({ ...current, [item.id]: Number(event.target.value) }))} />
-                              <span>O vídeo, o áudio e as legendas queimadas permanecem sincronizados. A duração final muda com a velocidade.</span>
+                              <span>A prévia do player acompanha a seleção. O vídeo, o áudio e as legendas queimadas do export permanecem sincronizados; a duração final muda com a velocidade.</span>
                             </label>
                             <label>
                               Início (s)
