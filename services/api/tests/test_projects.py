@@ -164,6 +164,18 @@ def test_project_backup_round_trips_through_restore(tmp_path, monkeypatch):
                  '[{"start":0.0,"end":1.0,"text":"Restored words","words":[]}]', "2026-01-01T00:00:00+00:00"),
             )
             connection.execute(
+                """INSERT INTO transcript_segment_edit_history
+                   (transcription_id, segment_index, revision, text, created_at)
+                   VALUES (?, 0, 0, ?, ?), (?, 0, 1, ?, ?)""",
+                ("roundtrip-transcript", "Original text", "2026-01-01T00:00:00+00:00",
+                 "roundtrip-transcript", "Restored words", "2026-01-01T00:01:00+00:00"),
+            )
+            connection.execute(
+                """INSERT INTO transcript_segment_edit_state
+                   (transcription_id, segment_index, current_revision) VALUES (?, 0, 1)""",
+                ("roundtrip-transcript",),
+            )
+            connection.execute(
                 """INSERT INTO clip_drafts (media_id, start_seconds, end_seconds, aspect_ratio, fit_mode, focal_x, focal_y, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (media["id"], 0.5, 2.0, "9:16", "fill", 0.8, 0.25, "2026-01-01T00:00:00+00:00"),
@@ -194,6 +206,12 @@ def test_project_backup_round_trips_through_restore(tmp_path, monkeypatch):
         assert client.get(f"/api/v1/media/{restored_media['id']}/file").content == b"authorized source bytes"
         transcripts = client.get(f"/api/v1/projects/{restored_project['id']}/transcriptions").json()
         assert transcripts[0]["segments"][0]["text"] == "Restored words"
+        restored_history = client.get(f"/api/v1/transcriptions/{transcripts[0]['id']}/edit-history").json()
+        assert restored_history[0]["can_undo"] is True
+        assert [item["text"] for item in restored_history[0]["revisions"]] == ["Original text", "Restored words"]
+        restored_undo = client.post(f"/api/v1/transcriptions/{transcripts[0]['id']}/segments/0/undo")
+        assert restored_undo.status_code == 200
+        assert restored_undo.json()["segments"][0]["text"] == "Original text"
         restored_clips = client.get(f"/api/v1/projects/{restored_project['id']}/clips").json()
         assert len(restored_clips) == 1
         assert restored_clips[0]["aspect_ratio"] == "9:16"
