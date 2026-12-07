@@ -1,4 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { suggestSpeechCuts } from "./speechGaps.mjs";
 import { isTauri } from "@tauri-apps/api/core";
 import { splitInterval, subtractInterval } from "./timelineCuts.mjs";
 import { appendCaptionPreset, parseCaptionPresets, removeCaptionPreset, type CaptionPreset } from "./captionPresets.mjs";
@@ -98,6 +99,9 @@ type EditCommandPreview = {
 
 type TranscriptEditHistory = { segment_index: number; can_undo: boolean; can_redo: boolean };
 
+type AudioSilenceInterval = { start_seconds: number; end_seconds: number; duration_seconds: number };
+type AudioAnalysis = { media_id: string; duration_seconds: number; sample_rate_hz: number; threshold_dbfs: number; minimum_silence_seconds: number; rms_dbfs: number | null; peak_dbfs: number | null; silence_intervals: AudioSilenceInterval[]; analyzer_version: string; cached: boolean };
+
 type Transcript = {
   id: string;
   media_id: string;
@@ -144,38 +148,6 @@ type LocalHighlights = {
   highlights: LocalHighlight[];
 };
 
-
-type SpeechCutSuggestion = { start: number; end: number; text: string; segmentCount: number };
-
-function suggestSpeechCuts(
-  segments: Transcript["segments"],
-  mediaDuration: number,
-  pauseThreshold: number,
-  contextPadding: number,
-): SpeechCutSuggestion[] {
-  const ordered = segments
-    .filter((segment) => Number.isFinite(segment.start) && Number.isFinite(segment.end)
-      && segment.start >= 0 && segment.end > segment.start && segment.text.trim().length > 0)
-    .map((segment) => ({ start: segment.start, end: segment.end, text: segment.text.trim() }))
-    .sort((left, right) => left.start - right.start);
-  const groups: { start: number; end: number; text: string[]; segmentCount: number }[] = [];
-  for (const segment of ordered) {
-    const previous = groups[groups.length - 1];
-    if (previous && segment.start - previous.end <= pauseThreshold) {
-      previous.end = Math.max(previous.end, segment.end);
-      previous.text.push(segment.text);
-      previous.segmentCount += 1;
-    } else {
-      groups.push({ start: segment.start, end: segment.end, text: [segment.text], segmentCount: 1 });
-    }
-  }
-  return groups.map((group) => ({
-    start: Math.max(0, group.start - contextPadding),
-    end: Math.min(mediaDuration, group.end + contextPadding),
-    text: group.text.join(" ").slice(0, 1200),
-    segmentCount: group.segmentCount,
-  })).filter((group) => group.end > group.start);
-}
 
 const API = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8765/api/v1";
 
@@ -262,6 +234,8 @@ export default function App() {
   const [apiError, setApiError] = useState("");
   const [connection, setConnection] = useState<"checking" | "online" | "offline">("checking");
   const [activeProject, setActiveProject] = useState<Project | null>(null);
+  const activeProjectIdRef = useRef<string | null>(null);
+  const audioAnalysisStarts = useRef(new Set<string>());
   const [media, setMedia] = useState<Media[]>([]);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [importing, setImporting] = useState(false);
@@ -304,6 +278,11 @@ export default function App() {
   const [transcriptEditHistory, setTranscriptEditHistory] = useState<Record<string, Record<number, TranscriptEditHistory>>>({});
   const [speechPauseThreshold, setSpeechPauseThreshold] = useState(1.5);
   const [speechCutPadding, setSpeechCutPadding] = useState(0.2);
+  const [audioAnalyses, setAudioAnalyses] = useState<Record<string, AudioAnalysis>>({});
+  const [audioAnalysisTasks, setAudioAnalysisTasks] = useState<Record<string, Task>>({});
+  const [audioAnalysisErrors, setAudioAnalysisErrors] = useState<Record<string, string>>({});
+  const [audioThresholds, setAudioThresholds] = useState<Record<string, number>>({});
+  const [audioMinimumSilences, setAudioMinimumSilences] = useState<Record<string, number>>({});
   const [tasks, setTasks] = useState<Task[]>([]);
   const [transcribingId, setTranscribingId] = useState<string | null>(null);
   const [transcriptionTaskId, setTranscriptionTaskId] = useState<string | null>(null);
@@ -470,15 +449,21 @@ export default function App() {
     setTranscriptEditHistory(Object.fromEntries(histories));
   }, []);
 
-  const refreshTasks = useCallback(async (projectId: string) => {
+  const refreshTasks = useCallback(async (projectId: string): Promise<Task[]> => {
     const response = await fetch(`${API}/projects/${projectId}/tasks`);
     if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível carregar as tarefas."));
-    setTasks(await response.json());
+    const loadedTasks: Task[] = await response.json();
+    setTasks(loadedTasks);
+    return loadedTasks;
   }, []);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    activeProjectIdRef.current = activeProject?.id ?? null;
+  }, [activeProject?.id]);
 
   useEffect(() => {
     if (!pendingSearchJump || !media.some((item) => item.id === pendingSearchJump.mediaId)) return;
@@ -538,20 +523,42 @@ export default function App() {
   }
 
   async function openProject(project: Project) {
+    activeProjectIdRef.current = project.id;
     setActiveProject(project);
     setMedia([]);
     setClips([]);
     setTranscripts([]);
     setTasks([]);
+    setAudioAnalyses({});
+    setAudioAnalysisTasks({});
+    setAudioAnalysisErrors({});
     setBatchRanges([]);
     setApiError("");
     try {
+      const tasksPromise = refreshTasks(project.id);
       await Promise.all([
         refreshMedia(project.id),
         refreshClips(project.id),
         refreshTranscriptions(project.id),
-        refreshTasks(project.id),
+        tasksPromise,
       ]);
+      const projectTasks = await tasksPromise;
+      if (activeProjectIdRef.current !== project.id) return;
+
+      const latestCompleted = new Map<string, Task>();
+      for (const task of projectTasks) {
+        if (task.kind === "audio_analysis" && task.status === "completed" && !latestCompleted.has(task.media_id)) {
+          latestCompleted.set(task.media_id, task);
+        }
+      }
+      const restored = await Promise.all(Array.from(latestCompleted, async ([mediaId, task]) => {
+        const response = await fetch(`${API}/tasks/${task.id}/audio-analysis`);
+        if (!response.ok) return null;
+        const payload: { analysis: AudioAnalysis | null } = await response.json();
+        return payload.analysis ? [mediaId, payload.analysis] as const : null;
+      }));
+      if (activeProjectIdRef.current !== project.id) return;
+      setAudioAnalyses((current) => ({ ...current, ...Object.fromEntries(restored.filter((item): item is readonly [string, AudioAnalysis] => item !== null)) }));
     } catch (error) {
       setApiError(error instanceof Error ? error.message : "Falha ao abrir projeto.");
     }
@@ -1267,6 +1274,65 @@ export default function App() {
     }
   }
 
+
+  async function startAudioAnalysis(item: Media) {
+    if (!activeProject || audioAnalysisStarts.current.has(item.id)) return;
+    audioAnalysisStarts.current.add(item.id);
+    const previous = audioAnalysisTasks[item.id];
+    if (previous && ["queued", "running", "cancel_requested"].includes(previous.status)) {
+      audioAnalysisStarts.current.delete(item.id);
+      return;
+    }
+    setAudioAnalysisErrors((current) => ({ ...current, [item.id]: "" }));
+    try {
+      const started = await fetch(`${API}/projects/${activeProject.id}/media/${item.id}/audio-analysis`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          threshold_dbfs: audioThresholds[item.id] ?? -42,
+          min_silence_seconds: audioMinimumSilences[item.id] ?? 0.25,
+        }),
+      });
+      if (!started.ok) throw new Error(await errorMessage(started, "Não foi possível iniciar a análise de áudio."));
+      let task: Task = await started.json();
+      setAudioAnalysisTasks((current) => ({ ...current, [item.id]: task }));
+      while (task.status === "queued" || task.status === "running" || task.status === "cancel_requested") {
+        await new Promise((resolve) => window.setTimeout(resolve, 500));
+        const response = await fetch(`${API}/tasks/${task.id}`);
+        if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível consultar a análise de áudio."));
+        task = await response.json();
+        setAudioAnalysisTasks((current) => ({ ...current, [item.id]: task }));
+        await refreshTasks(activeProject.id);
+      }
+      if (task.status === "completed") {
+        const response = await fetch(`${API}/tasks/${task.id}/audio-analysis`);
+        if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível carregar o resultado de áudio."));
+        const payload: { analysis: AudioAnalysis | null } = await response.json();
+        if (!payload.analysis) throw new Error("A análise terminou sem resultado disponível.");
+        setAudioAnalyses((current) => ({ ...current, [item.id]: payload.analysis! }));
+      } else if (task.status === "failed") {
+        throw new Error(task.error_message ?? "A análise local de áudio falhou.");
+      }
+    } catch (error) {
+      setAudioAnalysisErrors((current) => ({ ...current, [item.id]: error instanceof Error ? error.message : "Falha na análise local de áudio." }));
+    } finally {
+      audioAnalysisStarts.current.delete(item.id);
+    }
+  }
+
+  async function cancelAudioAnalysis(mediaId: string) {
+    const task = audioAnalysisTasks[mediaId];
+    if (!task || !["queued", "running"].includes(task.status)) return;
+    try {
+      const response = await fetch(`${API}/tasks/${task.id}/cancel`, { method: "POST" });
+      if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível cancelar a análise de áudio."));
+      const updated: Task = await response.json();
+      setAudioAnalysisTasks((current) => ({ ...current, [mediaId]: updated }));
+    } catch (error) {
+      setAudioAnalysisErrors((current) => ({ ...current, [mediaId]: error instanceof Error ? error.message : "Falha ao cancelar a análise de áudio." }));
+    }
+  }
+
   async function startTranscription(item: Media) {
     if (!activeProject || transcribingId) return;
     setTranscribingId(item.id);
@@ -1611,18 +1677,47 @@ export default function App() {
                                     </div>
 
                                     {(() => {
+                                      const savedAudioAnalysis = audioAnalyses[item.id];
+                                      const selectedAudioThreshold = audioThresholds[item.id] ?? -42;
+                                      const selectedMinimumSilence = audioMinimumSilences[item.id] ?? 0.25;
+                                      const audioAnalysisCurrent = Boolean(savedAudioAnalysis
+                                        && savedAudioAnalysis.threshold_dbfs === selectedAudioThreshold
+                                        && savedAudioAnalysis.minimum_silence_seconds === selectedMinimumSilence);
                                       const speechCuts = suggestSpeechCuts(
                                         transcript.segments,
                                         item.duration_seconds,
                                         speechPauseThreshold,
                                         speechCutPadding,
+                                        audioAnalysisCurrent ? savedAudioAnalysis!.silence_intervals : null,
                                       );
+                                      const audioTask = audioAnalysisTasks[item.id];
+                                      const audioTaskActive = Boolean(audioTask && ["queued", "running", "cancel_requested"].includes(audioTask.status));
                                       const tooManyCuts = speechCuts.length > 30;
                                       return (
                                         <section className="local-ai-panel" aria-label="Sugestões de corte por pausas na fala">
                                           <h3>Reduzir pausas longas da fala</h3>
-                                          <p>Os intervalos são inferidos pelos timestamps da transcrição; não há medição da energia do áudio. Confira cada trecho antes de montar.</p>
+                                          <p>{audioAnalysisCurrent
+                                            ? "As sugestões só separam grupos quando há silêncio acústico medido entre os timestamps da fala; compare os intervalos antes de montar."
+                                            : "Sem uma análise de áudio atual, a referência usa apenas os timestamps da transcrição. A análise local mede RMS, pico e silêncios sem enviar o arquivo para fora do computador."}</p>
                                           <div className="transcription-action">
+                                            <label>
+                                              Limiar de silêncio (dBFS)
+                                              <input type="number" min="-80" max="-10" step="1" value={selectedAudioThreshold}
+                                                onChange={(event) => setAudioThresholds((current) => ({ ...current, [item.id]: Number(event.target.value) }))} />
+                                            </label>
+                                            <label>
+                                              Silêncio mínimo (s)
+                                              <input type="number" min="0.1" max="30" step="0.05" value={selectedMinimumSilence}
+                                                onChange={(event) => setAudioMinimumSilences((current) => ({ ...current, [item.id]: Number(event.target.value) }))} />
+                                            </label>
+                                            <button className="button quiet" type="button" onClick={() => void startAudioAnalysis(item)} disabled={audioTaskActive}>
+                                              {savedAudioAnalysis && audioAnalysisCurrent ? "Atualizar análise do áudio" : "Medir energia e silêncios"}
+                                            </button>
+                                            {audioTaskActive && <button className="button quiet" type="button" onClick={() => void cancelAudioAnalysis(item.id)} disabled={audioTask?.status === "cancel_requested"}>Cancelar análise</button>}
+                                          
+                                          {audioTask && <p role="status">{audioTask.message}{audioTask.status === "running" ? " A análise ocorre localmente." : ""}</p>}
+                                          {audioAnalysisErrors[item.id] && <p role="alert">{audioAnalysisErrors[item.id]}</p>}
+                                          {savedAudioAnalysis && <p>Último resultado{savedAudioAnalysis.cached ? " (cache local)" : ""}: {savedAudioAnalysis.silence_intervals.length} silêncios; RMS geral {savedAudioAnalysis.rms_dbfs === null ? "indisponível" : `${savedAudioAnalysis.rms_dbfs.toFixed(1)} dBFS`}; pico {savedAudioAnalysis.peak_dbfs === null ? "indisponível" : `${savedAudioAnalysis.peak_dbfs.toFixed(1)} dBFS`}</p>}
                                             <label>
                                               Separar quando a pausa passar de (s)
                                               <input type="number" min="0.3" max="30" step="0.1" value={speechPauseThreshold}
@@ -1634,6 +1729,16 @@ export default function App() {
                                                 onChange={(event) => setSpeechCutPadding(Number(event.target.value))} />
                                             </label>
                                           </div>
+                                          {audioAnalysisCurrent && savedAudioAnalysis!.silence_intervals.length > 0 && (
+                                            <details>
+                                              <summary>Revisar os primeiros {Math.min(20, savedAudioAnalysis!.silence_intervals.length)} silêncios medidos ({savedAudioAnalysis!.silence_intervals.length} no total)</summary>
+                                              <ol className="transcript-segments">
+                                                {savedAudioAnalysis!.silence_intervals.slice(0, 20).map((silence, index) => (
+                                                  <li key={index}><time>{formatDuration(silence.start_seconds)}–{formatDuration(silence.end_seconds)}</time><small>{silence.duration_seconds.toFixed(2)} s abaixo de {savedAudioAnalysis!.threshold_dbfs} dBFS</small></li>
+                                                ))}
+                                              </ol>
+                                            </details>
+                                          )}
                                           {speechCuts.length === 0 ? (
                                             <p>Nenhum segmento de fala válido foi encontrado.</p>
                                           ) : tooManyCuts ? (
@@ -1646,7 +1751,7 @@ export default function App() {
                                                     <time>{formatDuration(cut.start)}–{formatDuration(cut.end)}</time>
                                                     <div className="transcript-segment-content">
                                                       <p>{cut.text}</p>
-                                                      <small>{cut.segmentCount} segmentos de transcrição</small>
+                                                      <small>{cut.segmentCount} segmentos de transcrição{audioAnalysisCurrent ? cut.verifiedPauseCount > 0 ? `; ${cut.verifiedPauseCount} pausa(s) confirmada(s) pelo áudio` : "; agrupamento baseado no áudio" : "; agrupamento baseado nos timestamps"}</small>
                                                       <button className="button quiet" type="button"
                                                         onClick={() => selectClipRange(item.id, cut.start, cut.end)}>
                                                         Conferir intervalo
