@@ -1385,7 +1385,7 @@ def list_project_clips(project_id: str) -> list[ClipRead]:
         rows = connection.execute(
             """
             SELECT id, project_id, media_id, start_seconds, end_seconds,
-                   aspect_ratio, fit_mode, focal_x, focal_y, output_path, size_bytes, created_at, segments_json
+                   aspect_ratio, fit_mode, focal_x, focal_y, output_path, size_bytes, created_at, segments_json, playback_speed
             FROM clips WHERE project_id = ? ORDER BY created_at DESC
             """,
             (project_id,),
@@ -1397,7 +1397,8 @@ def list_project_clips(project_id: str) -> list[ClipRead]:
             media_id=row["media_id"],
             start_seconds=row["start_seconds"],
             end_seconds=row["end_seconds"],
-            duration_seconds=sum(item["end_seconds"] - item["start_seconds"] for item in json.loads(row["segments_json"])) if row["segments_json"] else row["end_seconds"] - row["start_seconds"],
+            duration_seconds=(sum(item["end_seconds"] - item["start_seconds"] for item in json.loads(row["segments_json"])) if row["segments_json"] else row["end_seconds"] - row["start_seconds"]) / row["playback_speed"],
+            playback_speed=row["playback_speed"],
             aspect_ratio=row["aspect_ratio"],
             fit_mode=row["fit_mode"],
             focal_x=row["focal_x"],
@@ -1647,6 +1648,7 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
             audio_fade_in_seconds=payload.audio_fade_in_seconds,
             audio_fade_out_seconds=payload.audio_fade_out_seconds,
             source_has_audio=source["audio_codec"] is not None,
+            playback_speed=payload.playback_speed,
         )
     finally:
         if subtitle_file:
@@ -1658,8 +1660,8 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
                 """
                 INSERT INTO clips (
                     id, project_id, media_id, start_seconds, end_seconds,
-                    aspect_ratio, fit_mode, focal_x, focal_y, output_path, size_bytes, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    aspect_ratio, fit_mode, focal_x, focal_y, output_path, size_bytes, created_at, playback_speed
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     clip_id,
@@ -1674,6 +1676,7 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
                     str(output_path),
                     size_bytes,
                     created_at,
+                    payload.playback_speed,
                 ),
             )
     except Exception:
@@ -1686,7 +1689,8 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
         media_id=media_id,
         start_seconds=payload.start_seconds,
         end_seconds=payload.end_seconds,
-        duration_seconds=payload.end_seconds - payload.start_seconds,
+        duration_seconds=(payload.end_seconds - payload.start_seconds) / payload.playback_speed,
+        playback_speed=payload.playback_speed,
         aspect_ratio=payload.aspect_ratio,
         fit_mode=payload.fit_mode,
         focal_x=payload.focal_x,
@@ -1766,6 +1770,7 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
             audio_duration_seconds=payload.audio_duration_seconds,
             audio_fade_in_seconds=payload.audio_fade_in_seconds,
             audio_fade_out_seconds=payload.audio_fade_out_seconds,
+            playback_speed=payload.playback_speed,
         )
     finally:
         if subtitle_file:
@@ -1780,12 +1785,12 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
                 """
                 INSERT INTO clips (
                     id, project_id, media_id, start_seconds, end_seconds,
-                    aspect_ratio, fit_mode, focal_x, focal_y, output_path, size_bytes, created_at, segments_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    aspect_ratio, fit_mode, focal_x, focal_y, output_path, size_bytes, created_at, segments_json, playback_speed
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     clip_id, project_id, media_id, clip_start, clip_end,
-                    payload.aspect_ratio, payload.fit_mode, payload.focal_x, payload.focal_y, str(output_path), size_bytes, created_at, segments_json,
+                    payload.aspect_ratio, payload.fit_mode, payload.focal_x, payload.focal_y, str(output_path), size_bytes, created_at, segments_json, payload.playback_speed,
                 ),
             )
     except Exception:
@@ -1797,7 +1802,8 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
         media_id=media_id,
         start_seconds=clip_start,
         end_seconds=clip_end,
-        duration_seconds=total_duration,
+        duration_seconds=total_duration / payload.playback_speed,
+        playback_speed=payload.playback_speed,
         aspect_ratio=payload.aspect_ratio,
         fit_mode=payload.fit_mode,
         focal_x=payload.focal_x,
