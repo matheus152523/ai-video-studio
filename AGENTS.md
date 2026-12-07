@@ -21,7 +21,7 @@
 ## Verificação e documentação
 - API: `python -m pytest` em `services/api`; desktop: `npm run build` e `npm test` em `apps/desktop`.
 - Adicione testes sintéticos para processamento audiovisual; não use mídia de usuário.
-- Teste o motor visual com cortes, cena estática, movimento, resolução/fps variados, offset temporal, cache e cancelamento.
+- Teste o motor visual com cortes, cena estática, movimento, resolução/FPS variável, offset temporal, cache e cancelamento.
 - Atualize README, changelog e documentação técnica junto com mudanças.
 - Não marque suporte ou validação real de plataforma sem evidência. Não publique releases sem autorização.
 - Consulte [CONTRIBUTING.md](CONTRIBUTING.md), [ROADMAP.md](ROADMAP.md) e [estado do projeto](docs/PROJECT_STATUS.md).

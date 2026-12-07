@@ -27,7 +27,7 @@ O motor usa o scheduler local compartilhado, FFmpeg como lista de argumentos sem
 
 ## Testes e benchmark
 
-O teste automatizado gera mídia FFV1 sintética local para cortes de cores, três cenas, cena preta estática, padrão em movimento pequeno, FPS/resolução distintos, timestamps de saída deslocados, cache e validação de parâmetros. Também verifica arquivo sem stream de vídeo e cancelamento real do subprocesso.
+O teste automatizado gera mídia FFV1 sintética local para cortes de cores, três cenas, cena preta estática, padrão em movimento pequeno, FPS/resolução distintos, PTS variáveis e deslocados, cache e validação de parâmetros. Também verifica arquivo sem stream de vídeo e cancelamento real do subprocesso.
 
 Para registrar benchmark reproduzível, use Python 3.11+, FFmpeg com `libx264` e `scdet`, execute a partir de `services/api`:
 

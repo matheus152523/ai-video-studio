@@ -58,6 +58,28 @@ def test_scene_analyzer_normalizes_nonzero_start_and_handles_low_frame_rate(tmp_
     assert abs(result["events"][0]["timestamp_seconds"] - 1.0) < 0.2
 
 
+def test_scene_analyzer_uses_presentation_timestamps_for_variable_frame_rate(tmp_path):
+    source = tmp_path / "variable-frame-rate.mkv"
+    filter_complex = (
+        "[0:v]setpts=PTS+0.03*floor(N/5)/TB[a];"
+        "[1:v]setpts=PTS+0.03*floor(N/5)/TB[b];"
+        "[a][b]concat=n=2:v=1:a=0,format=yuv420p[v]"
+    )
+    subprocess.run(
+        [_ffmpeg(), "-y", "-hide_banner", "-loglevel", "error",
+         "-f", "lavfi", "-i", "color=c=red:s=320x180:r=10:d=1",
+         "-f", "lavfi", "-i", "color=c=blue:s=320x180:r=10:d=1",
+         "-filter_complex", filter_complex, "-map", "[v]", "-fps_mode", "vfr",
+         "-c:v", "ffv1", str(source)],
+        check=True, capture_output=True, timeout=30,
+    )
+
+    result = visual_scene_analysis.analyze_video_scenes(source, 2.3)
+
+    assert len(result["events"]) == 1
+    assert 0.9 <= result["events"][0]["timestamp_seconds"] <= 1.35
+
+
 def test_scene_analyzer_returns_empty_result_for_single_static_scene(tmp_path):
     source = tmp_path / "single-scene.mkv"
     duration = _write_video(source, ("black",), seconds=1.5)
