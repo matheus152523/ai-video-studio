@@ -159,9 +159,11 @@ def run_local_metadata_task(task_id: str) -> None:
         task = connection.execute(
             """
             SELECT t.id, t.status, j.transcription_id, j.transcript_fingerprint,
-                   j.model_name, j.model_digest, j.start_seconds, j.end_seconds, j.style
+                   j.model_name, j.model_digest, j.start_seconds, j.end_seconds, j.style,
+                   m.timeline_alignment_json
             FROM tasks AS t
             JOIN local_clip_metadata_jobs AS j ON j.task_id=t.id
+            JOIN media AS m ON m.id=t.media_id
             WHERE t.id=? AND t.kind='metadata_generation'
             """,
             (task_id,),
@@ -191,10 +193,18 @@ def run_local_metadata_task(task_id: str) -> None:
         if fingerprint != task["transcript_fingerprint"]:
             raise local_ai.LocalAIInputError("A transcrição mudou enquanto os metadados aguardavam. Inicie novamente.")
         segments = json.loads(transcript["segments_json"])
+        alignment = json.loads(task["timeline_alignment_json"]) if task["timeline_alignment_json"] else None
+        transcript_offset = alignment.get("transcript_offset_seconds") if alignment else None
+        if isinstance(transcript_offset, bool) or not isinstance(transcript_offset, (int, float)):
+            raise local_ai.LocalAIInputError(
+                "Transcript-to-player alignment is unknown; local metadata cannot select a matching interval safely."
+            )
+        local_start_seconds = float(task["start_seconds"]) - float(transcript_offset)
+        local_end_seconds = float(task["end_seconds"]) - float(transcript_offset)
         selected = [
             segment for segment in segments
-            if float(segment.get("end", 0)) > task["start_seconds"]
-            and float(segment.get("start", 0)) < task["end_seconds"]
+            if float(segment.get("end", 0)) > local_start_seconds
+            and float(segment.get("start", 0)) < local_end_seconds
         ]
         result = local_ai.generate_clip_metadata(selected, current_model, task["style"])
         with connect() as connection:

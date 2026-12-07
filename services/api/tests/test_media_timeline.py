@@ -1,6 +1,17 @@
+import hashlib
+import json
+import os
+import shutil
+import subprocess
 import unittest
+from datetime import datetime, timezone
 
-from app.media_timeline import TimelineAlignment
+import pytest
+from fastapi.testclient import TestClient
+
+from app import database, media
+from app.main import app, create_ass_caption_file
+from app.media_timeline import TimelineAlignment, source_timeline_evidence
 
 
 class TimelineAlignmentTests(unittest.TestCase):
@@ -38,9 +49,199 @@ class TimelineAlignmentTests(unittest.TestCase):
 
     def test_serialized_provenance_declares_time_domain_and_unknowns(self):
         evidence = TimelineAlignment(video_offset_seconds=1.25).as_evidence()
-        self.assertEqual(evidence["canonical_domain"], "source_media_presentation_seconds")
+        self.assertEqual(evidence["canonical_domain"], "player_presentation_seconds")
         self.assertEqual(evidence["video_offset_seconds"], 1.25)
         self.assertIsNone(evidence["audio_offset_seconds"])
+
+
+def _ffmpeg() -> str:
+    executable = shutil.which(os.environ.get("AI_VIDEO_STUDIO_FFMPEG", "ffmpeg"))
+    if not executable:
+        pytest.skip("FFmpeg is not installed")
+    return executable
+
+
+def _write_offset_vfr_multistream(path):
+    subprocess.run(
+        [
+            _ffmpeg(), "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10:duration=2",
+            "-itsoffset", "0.5", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
+            "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=2",
+            "-filter:v:0", "setpts=PTS+0.25/TB+0.02*floor(N/5)/TB",
+            "-map", "0:v:0", "-map", "1:a:0", "-map", "2:a:0",
+            "-fps_mode:v", "vfr", "-c:v", "ffv1", "-c:a", "pcm_s16le", str(path),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+    return path
+
+
+def test_probe_extracts_offsets_from_first_presentation_timestamps_with_vfr_and_multiple_tracks(tmp_path):
+    source = _write_offset_vfr_multistream(tmp_path / "offset-vfr-multi.mkv")
+
+    metadata = media.probe_video(source)
+    alignment = metadata["timeline_alignment"]
+    streams = alignment["streams"]
+
+    assert streams["video"]["stream_index"] == 0
+    assert streams["audio"]["stream_index"] == 1
+    assert streams["video"]["timestamp_basis"] == "first_decoded_presentation_timestamp"
+    assert streams["audio"]["timestamp_basis"] == "first_decoded_presentation_timestamp"
+    assert alignment["video_offset_seconds"] == pytest.approx(0.25, abs=0.02)
+    assert alignment["audio_offset_seconds"] == pytest.approx(0.5, abs=0.02)
+    assert alignment["transcript_offset_seconds"] == alignment["audio_offset_seconds"]
+
+    # The generated video uses variable PTS increments; offsets must come from
+    # frame timestamps rather than a nominal FPS calculation.
+    ffprobe = shutil.which(os.environ.get("AI_VIDEO_STUDIO_FFPROBE", "ffprobe"))
+    if not ffprobe:
+        pytest.skip("ffprobe is not installed")
+    packet_data = subprocess.run(
+        [ffprobe, "-v", "error", "-select_streams", "v:0", "-show_packets",
+         "-show_entries", "packet=pts_time", "-of", "json", str(source)],
+        check=True, capture_output=True, text=True, timeout=30,
+    )
+    pts = [float(packet["pts_time"]) for packet in json.loads(packet_data.stdout)["packets"][:12]]
+    increments = [round(right - left, 3) for left, right in zip(pts, pts[1:])]
+    assert any(increment > 0.11 for increment in increments)
+
+
+def test_media_import_persists_alignment_and_transcript_api_returns_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path / "data"))
+    database.initialize_database()
+    source = _write_offset_vfr_multistream(tmp_path / "import-offset.mkv")
+
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Timeline import"}).json()
+        uploaded = client.post(
+            f"/api/v1/projects/{project['id']}/media",
+            files={"file": (source.name, source.read_bytes(), "video/x-matroska")},
+        )
+        assert uploaded.status_code == 201, uploaded.text
+        media_payload = uploaded.json()
+        assert media_payload["timeline_alignment"]["video_offset_seconds"] == pytest.approx(0.25, abs=0.02)
+
+        listed = client.get(f"/api/v1/projects/{project['id']}/media").json()
+        assert listed[0]["timeline_alignment"] == media_payload["timeline_alignment"]
+
+        transcript_id = "timeline-transcript"
+        segments_json = json.dumps([{"start": 1.0, "end": 2.0, "text": "A useful fact."}])
+        fingerprint = hashlib.sha256(segments_json.encode("utf-8")).hexdigest()
+        with database.connect() as connection:
+            connection.execute(
+                """INSERT INTO transcriptions
+                   (id, media_id, language, language_probability, model_name, segments_json, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (transcript_id, media_payload["id"], "en", 0.9, "fixture", segments_json,
+                 datetime.now(timezone.utc).isoformat()),
+            )
+            connection.execute(
+                """INSERT INTO local_highlight_cache (
+                    transcription_id, transcript_fingerprint, model_digest, model_name,
+                    engine_version, results_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (transcript_id, fingerprint, "fixture-digest", "fixture-model", "context-ranker-v1",
+                 json.dumps([{
+                     "start_index": 0, "end_index": 0, "start_seconds": 1.0,
+                     "end_seconds": 2.0, "text": "A useful fact.", "category": "informative",
+                     "score": 80, "rationale": "A clear useful point.",
+                 }]), datetime.now(timezone.utc).isoformat()),
+            )
+        transcript = client.get(f"/api/v1/transcriptions/{transcript_id}")
+        assert transcript.status_code == 200
+        assert transcript.json()["timeline_alignment"]["transcript_offset_seconds"] == pytest.approx(0.5, abs=0.02)
+        subtitles = client.get(f"/api/v1/transcriptions/{transcript_id}/subtitles?format=srt")
+        assert subtitles.status_code == 200, subtitles.text
+        assert "00:00:01,500 --> 00:00:02,500" in subtitles.text
+
+        with database.connect() as connection:
+            connection.execute(
+                """INSERT INTO clips (
+                    id, project_id, media_id, start_seconds, end_seconds,
+                    output_path, size_bytes, created_at
+                ) VALUES (?, ?, ?, 1.5, 2.5, ?, 10, ?)""",
+                ("timeline-clip", project["id"], media_payload["id"],
+                 str(tmp_path / "timeline-clip.mp4"), datetime.now(timezone.utc).isoformat()),
+            )
+        clip_subtitles = client.get("/api/v1/clips/timeline-clip/subtitles?format=srt")
+        assert clip_subtitles.status_code == 200, clip_subtitles.text
+        assert "00:00:00,000 --> 00:00:01,000" in clip_subtitles.text
+
+        caption_file = create_ass_caption_file(
+            media_payload["id"],
+            [{"start_seconds": 1.5, "end_seconds": 2.5}],
+            tmp_path / "captions",
+        )
+        assert "Dialogue: 0,0:00:00.00,0:00:01.00" in caption_file.read_text(encoding="utf-8")
+        caption_file.unlink()
+
+        highlights = client.get(f"/api/v1/transcriptions/{transcript_id}/highlights")
+        assert highlights.status_code == 200, highlights.text
+        assert highlights.json()["timestamp_basis"] == "player_presentation_seconds"
+        assert highlights.json()["highlights"][0]["start_seconds"] == pytest.approx(1.5, abs=0.02)
+        assert highlights.json()["highlights"][0]["score"] == 80
+
+        backup = client.get(f"/api/v1/projects/{project['id']}/backup")
+        assert backup.status_code == 200, backup.text
+        restored = client.post(
+            "/api/v1/projects/restore",
+            files={"file": ("project.zip", backup.content, "application/zip")},
+        )
+        assert restored.status_code == 201, restored.text
+        restored_media = client.get(f"/api/v1/projects/{restored.json()['id']}/media").json()[0]
+        assert restored_media["timeline_alignment"] == media_payload["timeline_alignment"]
+        restored_transcripts = client.get(
+            f"/api/v1/projects/{restored.json()['id']}/transcriptions"
+        ).json()
+        assert restored_transcripts[0]["timeline_alignment"] == media_payload["timeline_alignment"]
+
+
+def test_audio_analysis_returns_audio_local_timestamps_with_media_offset(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path / "data"))
+    database.initialize_database()
+    source = _write_offset_vfr_multistream(tmp_path / "audio-offset.mkv")
+    metadata = media.probe_video(source)
+    project = {"id": "audio-offset-project"}
+    media_id = "audio-offset-media"
+    with database.connect() as connection:
+        connection.execute(
+            "INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+            (project["id"], "Audio offset", "now", "now"),
+        )
+        connection.execute(
+            """INSERT INTO media (
+                id, project_id, original_name, stored_path, size_bytes, sha256,
+                duration_seconds, width, height, video_codec, audio_codec,
+                timeline_alignment_json, imported_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (media_id, project["id"], source.name, str(source), source.stat().st_size,
+             hashlib.sha256(source.read_bytes()).hexdigest(), metadata["duration_seconds"],
+             metadata["width"], metadata["height"], metadata["video_codec"], metadata["audio_codec"],
+             json.dumps(metadata["timeline_alignment"]), datetime.now(timezone.utc).isoformat()),
+        )
+    monkeypatch.setattr("app.main.run_ai_task", lambda worker, *args: worker(*args))
+
+    with TestClient(app) as client:
+        response = client.post(
+            f"/api/v1/projects/{project['id']}/media/{media_id}/audio-analysis", json={}
+        )
+        assert response.status_code == 202, response.text
+        result = client.get(f"/api/v1/tasks/{response.json()['id']}/audio-analysis").json()["analysis"]
+
+    assert result["energy_windows"][0]["start_seconds"] == pytest.approx(0.0, abs=0.02)
+    assert result["timeline_alignment"]["offset_to_canonical_seconds"] == pytest.approx(0.5, abs=0.02)
+    assert result["timeline_alignment"]["offset_status"] == "measured"
+
+
+def test_unknown_or_invalid_offsets_remain_unusable_for_fusion():
+    unknown = source_timeline_evidence(None, "video", "normalized frame timestamps")
+    assert unknown["offset_status"] == "unknown"
+    assert unknown["offset_to_canonical_seconds"] is None
+    with pytest.raises(ValueError, match="unknown"):
+        TimelineAlignment(video_offset_seconds=None).to_media_time(1.0, "video")
 
 
 if __name__ == "__main__":

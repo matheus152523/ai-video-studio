@@ -30,7 +30,7 @@ from . import local_ai
 from .ai_tasks import run_local_highlight_task, run_local_metadata_task
 from .audio_analysis import ANALYZER_VERSION, run_audio_analysis_task
 from .visual_scene_analysis import ANALYZER_VERSION as VISUAL_ANALYZER_VERSION, run_visual_analysis_task
-from .media import MAX_UPLOAD_BYTES, render_clip, render_clip_sequence, save_upload
+from .media import MAX_UPLOAD_BYTES, probe_video, render_clip, render_clip_sequence, save_upload
 from .transcription import run_transcription_task, setup_error as transcription_setup_error
 from .semantic_search import run_local_semantic_search
 from .task_scheduler import AI_TASK_SCHEDULER, run_ai_task
@@ -57,6 +57,7 @@ from .schemas import (
     HardwareRead,
     LocalHighlightsRead,
     MediaRead,
+    MediaTimelineAlignmentRead,
     ProjectCreate,
     ProjectRead,
     ProjectUpdate,
@@ -179,6 +180,9 @@ def now_iso() -> str:
 
 
 def media_from_row(row) -> MediaRead:
+    timeline = _validated_timeline_alignment(
+        row["timeline_alignment_json"] if "timeline_alignment_json" in row.keys() else None
+    )
     return MediaRead(
         id=row["id"],
         project_id=row["project_id"],
@@ -191,7 +195,42 @@ def media_from_row(row) -> MediaRead:
         video_codec=row["video_codec"],
         audio_codec=row["audio_codec"],
         imported_at=row["imported_at"],
+        timeline_alignment=timeline,
     )
+
+
+def _validated_timeline_alignment(raw: str | None) -> MediaTimelineAlignmentRead | None:
+    if not raw:
+        return None
+    try:
+        return MediaTimelineAlignmentRead.model_validate(json.loads(raw))
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return None
+
+
+def _ensure_media_timeline_alignment(connection, media_id: str) -> MediaTimelineAlignmentRead | None:
+    row = connection.execute(
+        "SELECT stored_path, timeline_alignment_json FROM media WHERE id=?", (media_id,)
+    ).fetchone()
+    if not row:
+        return None
+    alignment = _validated_timeline_alignment(row["timeline_alignment_json"])
+    if alignment:
+        return alignment
+    source = Path(row["stored_path"])
+    if not source.is_file():
+        return None
+    try:
+        probed = probe_video(source).get("timeline_alignment")
+        alignment = MediaTimelineAlignmentRead.model_validate(probed) if probed else None
+    except (HTTPException, OSError, KeyError, TypeError, ValueError):
+        return None
+    if alignment:
+        connection.execute(
+            "UPDATE media SET timeline_alignment_json=? WHERE id=? AND timeline_alignment_json IS ?",
+            (alignment.model_dump_json(), media_id, row["timeline_alignment_json"]),
+        )
+    return alignment
 
 
 @app.get("/api/v1/hardware", response_model=HardwareRead)
@@ -368,7 +407,8 @@ def list_project_media(project_id: str) -> list[MediaRead]:
         rows = connection.execute(
             """
             SELECT id, project_id, original_name, size_bytes, sha256,
-                   duration_seconds, width, height, video_codec, audio_codec, imported_at
+                   duration_seconds, width, height, video_codec, audio_codec,
+                   timeline_alignment_json, imported_at
             FROM media WHERE project_id = ? ORDER BY imported_at DESC
             """,
             (project_id,),
@@ -400,8 +440,9 @@ def import_project_media(
                 """
                 INSERT INTO media (
                     id, project_id, original_name, stored_path, size_bytes, sha256,
-                    duration_seconds, width, height, video_codec, audio_codec, imported_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    duration_seconds, width, height, video_codec, audio_codec,
+                    timeline_alignment_json, imported_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     saved["id"],
@@ -415,6 +456,8 @@ def import_project_media(
                     saved["height"],
                     saved["video_codec"],
                     saved["audio_codec"],
+                    json.dumps(saved["timeline_alignment"], separators=(",", ":"))
+                    if isinstance(saved.get("timeline_alignment"), dict) else None,
                     imported_at,
                 ),
             )
@@ -442,6 +485,10 @@ def import_project_media(
             str(saved["audio_codec"]) if saved["audio_codec"] is not None else None
         ),
         imported_at=imported_at,
+        timeline_alignment=(
+            MediaTimelineAlignmentRead.model_validate(saved["timeline_alignment"])
+            if isinstance(saved.get("timeline_alignment"), dict) else None
+        ),
     )
 
 
@@ -460,7 +507,20 @@ def transcript_from_row(row) -> TranscriptRead:
         model_name=row["model_name"],
         segments=json.loads(row["segments_json"]),
         created_at=row["created_at"],
+        timeline_alignment=(
+            MediaTimelineAlignmentRead.model_validate(json.loads(row["timeline_alignment_json"]))
+            if row["timeline_alignment_json"] else None
+        ),
     )
+
+
+def transcript_response(connection, row) -> TranscriptRead:
+    values = dict(row)
+    if not values.get("timeline_alignment_json"):
+        alignment = _ensure_media_timeline_alignment(connection, values["media_id"])
+        if alignment:
+            values["timeline_alignment_json"] = alignment.model_dump_json()
+    return transcript_from_row(values)
 
 
 @app.post(
@@ -807,7 +867,7 @@ def list_project_transcriptions(project_id: str) -> list[TranscriptRead]:
         rows = connection.execute(
             """
             SELECT t.id, t.media_id, t.language, t.language_probability,
-                   t.model_name, t.segments_json, t.created_at
+                   t.model_name, t.segments_json, t.created_at, m.timeline_alignment_json
             FROM transcriptions AS t
             JOIN media AS m ON m.id = t.media_id
             WHERE m.project_id = ?
@@ -815,7 +875,8 @@ def list_project_transcriptions(project_id: str) -> list[TranscriptRead]:
             """,
             (project_id,),
         ).fetchall()
-    return [transcript_from_row(row) for row in rows]
+        responses = [transcript_response(connection, row) for row in rows]
+    return responses
 
 
 @app.get("/api/v1/search", response_model=list[TranscriptSearchHit])
@@ -945,15 +1006,16 @@ def get_transcription(transcription_id: str) -> TranscriptRead:
     with connect() as connection:
         row = connection.execute(
             """
-            SELECT id, media_id, language, language_probability,
-                   model_name, segments_json, created_at
-            FROM transcriptions WHERE id = ?
+            SELECT t.id, t.media_id, t.language, t.language_probability,
+                   t.model_name, t.segments_json, t.created_at, m.timeline_alignment_json
+            FROM transcriptions AS t JOIN media AS m ON m.id=t.media_id WHERE t.id = ?
             """,
             (transcription_id,),
         ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Transcription not found")
-    return transcript_from_row(row)
+    with connect() as connection:
+        return transcript_response(connection, row)
 
 
 
@@ -967,11 +1029,15 @@ def get_local_highlights(transcription_id: str) -> LocalHighlightsRead:
 
     with connect() as connection:
         transcript = connection.execute(
-            "SELECT segments_json FROM transcriptions WHERE id=?",
+            """SELECT t.media_id, t.segments_json, m.timeline_alignment_json
+               FROM transcriptions AS t JOIN media AS m ON m.id=t.media_id WHERE t.id=?""",
             (transcription_id,),
         ).fetchone()
         if not transcript:
             raise HTTPException(status_code=404, detail="Transcription not found")
+        alignment = _validated_timeline_alignment(transcript["timeline_alignment_json"])
+        if alignment is None:
+            alignment = _ensure_media_timeline_alignment(connection, transcript["media_id"])
         fingerprint = hashlib.sha256(transcript["segments_json"].encode("utf-8")).hexdigest()
         row = connection.execute(
             """
@@ -984,13 +1050,28 @@ def get_local_highlights(transcription_id: str) -> LocalHighlightsRead:
         ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="No local contextual analysis is saved for this transcript.")
+    highlights = json.loads(row["results_json"])
+    offset = alignment.transcript_offset_seconds if alignment else None
+    timestamp_basis = "transcript_local_seconds"
+    if offset is not None:
+        # Ranking stays cached in transcript-local time; the API response maps
+        # only the returned temporal fields into the player timeline.
+        for highlight in highlights:
+            highlight["start_seconds"] = round(float(highlight["start_seconds"]) + offset, 3)
+            highlight["end_seconds"] = round(float(highlight["end_seconds"]) + offset, 3)
+            duplicate = highlight.get("duplicate_of_start_seconds")
+            if duplicate is not None:
+                highlight["duplicate_of_start_seconds"] = round(float(duplicate) + offset, 3)
+        timestamp_basis = "player_presentation_seconds"
     return LocalHighlightsRead(
         transcription_id=transcription_id,
         model_name=row["model_name"],
         transcript_fingerprint=fingerprint,
         generated_at=row["created_at"],
         cached=True,
-        highlights=json.loads(row["results_json"]),
+        timestamp_basis=timestamp_basis,
+        timeline_alignment=alignment,
+        highlights=highlights,
     )
 
 
@@ -1112,7 +1193,8 @@ def get_clip_metadata(
     end_seconds = round(end_seconds, 3)
     with connect() as connection:
         transcript = connection.execute(
-            "SELECT segments_json FROM transcriptions WHERE id=?",
+            """SELECT t.media_id, t.segments_json, m.timeline_alignment_json
+               FROM transcriptions AS t JOIN media AS m ON m.id=t.media_id WHERE t.id=?""",
             (transcription_id,),
         ).fetchone()
         if not transcript:
@@ -1123,11 +1205,14 @@ def get_clip_metadata(
             SELECT model_name, result_json, created_at
             FROM local_clip_metadata_cache
             WHERE transcription_id=? AND transcript_fingerprint=?
-                AND start_seconds=? AND end_seconds=? AND style=?
+                AND start_seconds=? AND end_seconds=? AND style=? AND engine_version=?
             ORDER BY created_at DESC LIMIT 1
             """,
-            (transcription_id, fingerprint, start_seconds, end_seconds, style),
+            (transcription_id, fingerprint, start_seconds, end_seconds, style, local_ai.METADATA_ENGINE_VERSION),
         ).fetchone()
+        alignment = _validated_timeline_alignment(transcript["timeline_alignment_json"])
+        if alignment is None:
+            alignment = _ensure_media_timeline_alignment(connection, transcript["media_id"])
     if not row:
         raise HTTPException(status_code=404, detail="No local metadata proposal is saved for this interval.")
     return ClipMetadataRead(
@@ -1139,6 +1224,7 @@ def get_clip_metadata(
         transcript_fingerprint=fingerprint,
         generated_at=row["created_at"],
         cached=True,
+        timeline_alignment=alignment,
         **json.loads(row["result_json"]),
     )
 
@@ -1168,7 +1254,7 @@ def start_clip_metadata_generation(
         connection.execute("BEGIN IMMEDIATE")
         transcript = connection.execute(
             """
-            SELECT t.id, t.media_id, t.segments_json, m.project_id
+            SELECT t.id, t.media_id, t.segments_json, m.project_id, m.timeline_alignment_json
             FROM transcriptions AS t
             JOIN media AS m ON m.id=t.media_id
             WHERE t.id=?
@@ -1177,11 +1263,26 @@ def start_clip_metadata_generation(
         ).fetchone()
         if not transcript:
             raise HTTPException(status_code=404, detail="Transcription not found")
+        try:
+            alignment = (
+                MediaTimelineAlignmentRead.model_validate(json.loads(transcript["timeline_alignment_json"]))
+                if transcript["timeline_alignment_json"] else None
+            )
+        except (TypeError, ValueError, json.JSONDecodeError):
+            alignment = None
+        transcript_offset = alignment.transcript_offset_seconds if alignment else None
+        if transcript_offset is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Transcript-to-player alignment is unknown; local metadata cannot select a matching interval safely.",
+            )
         segments = json.loads(transcript["segments_json"])
+        local_start_seconds = start_seconds - transcript_offset
+        local_end_seconds = end_seconds - transcript_offset
         selected = [
             segment for segment in segments
-            if float(segment.get("end", 0)) > start_seconds
-            and float(segment.get("start", 0)) < end_seconds
+            if float(segment.get("end", 0)) > local_start_seconds
+            and float(segment.get("start", 0)) < local_end_seconds
         ]
         if not selected:
             raise HTTPException(status_code=422, detail="The interval does not overlap any transcript text.")
@@ -1264,12 +1365,12 @@ def subtitle_timestamp(seconds: float, separator: str) -> str:
 
 def _transcript_edit_response(connection, transcription_id: str) -> TranscriptRead:
     row = connection.execute(
-        """SELECT id, media_id, language, language_probability,
-                  model_name, segments_json, created_at
-           FROM transcriptions WHERE id = ?""",
+        """SELECT t.id, t.media_id, t.language, t.language_probability,
+                  t.model_name, t.segments_json, t.created_at, m.timeline_alignment_json
+           FROM transcriptions AS t JOIN media AS m ON m.id=t.media_id WHERE t.id = ?""",
         (transcription_id,),
     ).fetchone()
-    return transcript_from_row(row)
+    return transcript_response(connection, row)
 
 
 def _move_transcript_segment_revision(
@@ -1441,11 +1542,18 @@ def download_subtitles(
 
     with connect() as connection:
         row = connection.execute(
-            "SELECT segments_json FROM transcriptions WHERE id = ?",
+            """
+            SELECT t.media_id, t.segments_json, m.timeline_alignment_json
+            FROM transcriptions AS t JOIN media AS m ON m.id=t.media_id
+            WHERE t.id = ?
+            """,
             (transcription_id,),
         ).fetchone()
+        alignment = _ensure_media_timeline_alignment(connection, row["media_id"]) if row else None
     if not row:
         raise HTTPException(status_code=404, detail="Transcription not found")
+    if alignment is None or alignment.transcript_offset_seconds is None:
+        raise HTTPException(status_code=409, detail="Transcript timing cannot be aligned to the player timeline for this media.")
 
     segments = json.loads(row["segments_json"])
     blocks: list[str] = []
@@ -1453,8 +1561,8 @@ def download_subtitles(
         text = str(segment.get("text", "")).strip()
         if not text:
             continue
-        start = float(segment["start"])
-        end = float(segment["end"])
+        start = float(segment["start"]) + alignment.transcript_offset_seconds
+        end = float(segment["end"]) + alignment.transcript_offset_seconds
         if end <= start:
             continue
         separator = "," if format == "srt" else "."
@@ -1490,19 +1598,23 @@ def download_clip_subtitles(
         clip = connection.execute(
             """
             SELECT c.media_id, c.start_seconds, c.end_seconds, c.playback_speed, c.transition, c.transition_duration_seconds, c.segments_json AS clip_segments_json,
-                   t.segments_json
+                   t.segments_json, m.timeline_alignment_json
             FROM clips AS c
             LEFT JOIN transcriptions AS t ON t.media_id = c.media_id
+            JOIN media AS m ON m.id = c.media_id
             WHERE c.id = ?
             ORDER BY t.created_at DESC
             LIMIT 1
             """,
             (clip_id,),
         ).fetchone()
+        alignment = _ensure_media_timeline_alignment(connection, clip["media_id"]) if clip else None
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found")
     if clip["segments_json"] is None:
         raise HTTPException(status_code=404, detail="No transcript is available for this clip.")
+    if alignment is None or alignment.transcript_offset_seconds is None:
+        raise HTTPException(status_code=409, detail="Transcript timing cannot be aligned to the player timeline for this media.")
 
     blocks: list[tuple[float, str]] = []
     source_segments = json.loads(clip["segments_json"])
@@ -1515,8 +1627,8 @@ def download_clip_subtitles(
         }]
     output_offset = 0.0
     for montage_range in montage_ranges:
-        range_start = float(montage_range["start_seconds"])
-        range_end = float(montage_range["end_seconds"])
+        range_start = float(montage_range["start_seconds"]) - alignment.transcript_offset_seconds
+        range_end = float(montage_range["end_seconds"]) - alignment.transcript_offset_seconds
         for segment in source_segments:
             text = str(segment.get("text", "")).strip()
             if not text:
@@ -1708,17 +1820,24 @@ def create_ass_caption_file(
 ) -> Path:
     with connect() as connection:
         transcript = connection.execute(
-            "SELECT segments_json FROM transcriptions WHERE media_id = ? ORDER BY created_at DESC LIMIT 1",
+            """
+            SELECT t.segments_json, m.timeline_alignment_json
+            FROM transcriptions AS t JOIN media AS m ON m.id=t.media_id
+            WHERE t.media_id = ? ORDER BY t.created_at DESC LIMIT 1
+            """,
             (media_id,),
         ).fetchone()
+        alignment = _ensure_media_timeline_alignment(connection, media_id) if transcript else None
     if not transcript:
         raise HTTPException(status_code=422, detail="Transcribe this video before burning captions into the export.")
+    if alignment is None or alignment.transcript_offset_seconds is None:
+        raise HTTPException(status_code=409, detail="Transcript timing cannot be aligned to the player timeline for this media.")
     source_segments = json.loads(transcript["segments_json"])
     events: list[tuple[float, float, str]] = []
     offset = 0.0
     for item in ranges:
-        range_start = float(item["start_seconds"])
-        range_end = float(item["end_seconds"])
+        range_start = float(item["start_seconds"]) - alignment.transcript_offset_seconds
+        range_end = float(item["end_seconds"]) - alignment.transcript_offset_seconds
         for segment in source_segments:
             text = " ".join(str(segment.get("text", "")).split())
             if not text:
@@ -1921,13 +2040,16 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
     with connect() as connection:
         source = connection.execute(
             """
-            SELECT stored_path, duration_seconds, audio_codec
+            SELECT stored_path, duration_seconds, audio_codec, timeline_alignment_json
             FROM media WHERE id = ? AND project_id = ?
             """,
             (media_id, project_id),
         ).fetchone()
+        alignment = _ensure_media_timeline_alignment(connection, media_id) if source else None
     if not source:
         raise HTTPException(status_code=404, detail="Media not found in this project.")
+    if alignment is None or alignment.media_origin_seconds is None:
+        raise HTTPException(status_code=409, detail="Montage export requires a measured source timestamp origin.")
     normalized = [
         {"start_seconds": item.start_seconds, "end_seconds": item.end_seconds}
         for item in payload.segments
@@ -1991,6 +2113,7 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
             quality_preset=payload.quality_preset,
             transition=payload.transition,
             transition_duration_seconds=payload.transition_duration_seconds,
+            media_origin_seconds=alignment.media_origin_seconds,
         )
     finally:
         if subtitle_file:
@@ -2186,6 +2309,12 @@ def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
                     or (item.get("audio_codec") is not None and not isinstance(item.get("audio_codec"), str))
                     or not isinstance(item.get("imported_at"), str)):
                     raise invalid()
+                timeline = item.get("timeline_alignment")
+                if timeline is not None:
+                    try:
+                        item["timeline_alignment"] = MediaTimelineAlignmentRead.model_validate(timeline).model_dump()
+                    except (TypeError, ValueError):
+                        raise invalid("The backup contains invalid media timeline metadata.") from None
                 seen_ids.add(source_id)
                 new_id = str(uuid4())
                 media_ids[source_id] = new_id
@@ -2354,11 +2483,14 @@ def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
                 connection.execute(
                     """INSERT INTO media (
                         id, project_id, original_name, stored_path, size_bytes, sha256,
-                        duration_seconds, width, height, video_codec, audio_codec, imported_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        duration_seconds, width, height, video_codec, audio_codec,
+                        timeline_alignment_json, imported_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (media_ids[source_id], project_id, item["original_name"], str(media_targets[source_id]),
                      item["size_bytes"], item["sha256"], item["duration_seconds"], item["width"],
-                     item["height"], item["video_codec"], item.get("audio_codec"), item["imported_at"]),
+                     item["height"], item["video_codec"], item.get("audio_codec"),
+                     json.dumps(item["timeline_alignment"], separators=(",", ":")) if item.get("timeline_alignment") else None,
+                     item["imported_at"]),
                 )
             transcript_ids: dict[str, str] = {}
             for item in transcripts:
@@ -2444,7 +2576,8 @@ def backup_project(project_id: str) -> FileResponse:
         media_rows = connection.execute(
             """
             SELECT id, original_name, size_bytes, sha256, duration_seconds,
-                   width, height, video_codec, audio_codec, imported_at, stored_path
+                   width, height, video_codec, audio_codec, timeline_alignment_json,
+                   imported_at, stored_path
             FROM media WHERE project_id = ? ORDER BY imported_at
             """,
             (project_id,),
@@ -2484,6 +2617,14 @@ def backup_project(project_id: str) -> FileResponse:
             raise HTTPException(status_code=409, detail="A media file is outside the local data directory.")
         if not source_path.is_file():
             raise HTTPException(status_code=409, detail="A media file is missing; the project cannot be backed up.")
+        timeline_json = item.pop("timeline_alignment_json", None)
+        if timeline_json:
+            try:
+                item["timeline_alignment"] = MediaTimelineAlignmentRead.model_validate(json.loads(timeline_json)).model_dump()
+            except (TypeError, ValueError, json.JSONDecodeError):
+                raise HTTPException(status_code=409, detail="Media timeline metadata is invalid; the project cannot be backed up.") from None
+        else:
+            item["timeline_alignment"] = None
         safe_name = item["original_name"].replace("\\", "/").split("/")[-1]
         if safe_name in ("", ".", ".."):
             safe_name = "source-video"
