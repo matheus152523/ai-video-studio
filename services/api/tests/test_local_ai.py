@@ -410,3 +410,39 @@ def test_local_clip_metadata_is_validated_cached_and_retrievable(tmp_path, monke
             json={"start_seconds": 1, "end_seconds": 302},
         )
         assert invalid.status_code == 422
+
+def test_clip_metadata_model_output_is_structured_and_bounded(monkeypatch):
+    response = {
+        "message": {
+            "content": json.dumps({
+                "titles": ["A clear title", "A curious question", "A useful takeaway"],
+                "description": "A concise description.",
+                "hashtags": ["#podcast", "story"],
+                "keywords": ["interview", "story"],
+                "thumbnail_idea": "Speaker reacting during the reveal.",
+                "classification": "Interview",
+            })
+        }
+    }
+    requests = []
+    monkeypatch.setattr(local_ai, "_request_json", lambda method, path, payload: requests.append((method, path, payload)) or response)
+    model = local_ai.LocalModel("editor:latest", "digest")
+    result = local_ai.generate_clip_metadata(
+        [{"start": 1, "end": 2, "text": "The guest explains the result."}],
+        model,
+        "educational",
+    )
+    assert result["titles"] == ["A clear title", "A curious question", "A useful takeaway"]
+    assert result["hashtags"] == ["podcast", "story"]
+    assert requests[0][0:2] == ("POST", "/api/chat")
+    assert requests[0][2]["stream"] is False
+    assert "what the viewer can learn" in requests[0][2]["messages"][1]["content"]
+
+    invalid_payload = {**json.loads(response["message"]["content"]), "titles": ["Only one"]}
+    invalid = {"message": {"content": json.dumps(invalid_payload)}}
+    monkeypatch.setattr(local_ai, "_request_json", lambda *args, **kwargs: invalid)
+    with pytest.raises(local_ai.LocalAIInvalidResponse):
+        local_ai.generate_clip_metadata(
+            [{"start": 1, "end": 2, "text": "The guest explains the result."}],
+            model,
+        )
