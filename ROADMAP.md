@@ -4,11 +4,11 @@ Estado revisado em 2026-12-07. O produto segue em desenvolvimento; fases descrev
 
 ## Fase A — Auditoria e estabilização
 
-**Em manutenção.** A arquitetura local, CI de API/interface/instaladores e checklist de release estão documentados. Continuar revisando migrações, privacidade e recuperação ao ampliar armazenamento e tarefas.
+**Aguardando revisão final do PR #1.** A unidade acústica recebeu auditoria de cancelamento, cache, timestamps/canais, limites de recursos e restauração de resultados; o Quality 412 passou em API, desktop e pacotes. O PR permanece em rascunho até a conclusão documental e revisão humana do merge. Nenhum merge ou release foi feito.
 
 ## Fase B — Inteligência multimodal
 
-**Parcial.** Há análise de transcrição por regras e ranking contextual opcional com Ollama local. Primeiro incremento acústico em implementação: RMS/pico globais, detecção local de silêncios, cache cancelável e comparação revisável com timestamps. Próximos incrementos: sinais visuais locais, fusão explicável e avaliação com exemplos anotados. Não chamar pontuações de previsão de viralidade.
+**Parcial.** Há análise de transcrição por regras e ranking contextual opcional com Ollama local. A unidade acústica está implementada e em revisão no PR #1: RMS/pico globais, detecção local de silêncios, cache limitado e cancelável, preservação de timestamps/canais e comparação revisável com a transcrição. A análise visual está planejada, mas aguarda o merge autorizado do PR acústico e deverá usar uma branch separada. Depois, avaliar sinais visuais locais e fusão explicável com exemplos anotados. Não chamar pontuações de previsão de viralidade.
 
 ## Fase C — Reenquadramento inteligente
 
@@ -40,4 +40,4 @@ Estado revisado em 2026-12-07. O produto segue em desenvolvimento; fases descrev
 
 ## Próximo incremento recomendado
 
-Após validar a análise acústica e integrar o feedback, implementar um sinal visual simples e local (por exemplo, mudanças de cena), comparar com as pausas detectadas e registrar limitações antes de combinar sinais.
+Após a aprovação humana e incorporação do PR #1 à main, atualizar a branch principal e criar codex/visual-scene-analysis. Implementar mudanças de cena locais nessa branch, comparar evidências visuais com pausas/transcrição e registrar limites antes de qualquer fusão multimodal.
