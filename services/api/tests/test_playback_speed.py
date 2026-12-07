@@ -21,3 +21,14 @@ def test_montage_accepts_playback_speed_in_supported_range():
         playback_speed=1.5,
     )
     assert montage.playback_speed == 1.5
+
+
+
+def test_export_quality_preset_defaults_to_standard_and_rejects_unknown_values():
+    from app.schemas import ClipCreate
+
+    assert ClipCreate(start_seconds=0, end_seconds=2).quality_preset == "standard"
+    for preset in ("compact", "standard", "high"):
+        assert ClipCreate(start_seconds=0, end_seconds=2, quality_preset=preset).quality_preset == preset
+    with pytest.raises(ValidationError):
+        ClipCreate(start_seconds=0, end_seconds=2, quality_preset="lossless")
