@@ -12,7 +12,7 @@ O produto já oferece importação local, transcrição e revisão, busca, suges
 
 ## Auditoria acústica — PR #1
 
-O [PR #1](https://github.com/matheus152523/ai-video-studio/pull/1) na branch `codex/audio-silence-analysis` continua em rascunho e não foi mesclado. A revisão encontrou riscos de timestamp ao redefinir PTS/downmix de estéreo, corrida entre tarefa enfileirada e cancelamento, logs sem limite, cache sem limite por configuração e resultados concluídos que não eram restaurados ao reabrir projeto.
+O [PR #1](https://github.com/matheus152523/ai-video-studio/pull/1) na branch `codex/audio-silence-analysis` está pronto para revisão humana e não foi mesclado. A revisão encontrou riscos de timestamp ao redefinir PTS/downmix de estéreo, corrida entre tarefa enfileirada e cancelamento, logs sem limite, cache sem limite por configuração e resultados concluídos que não eram restaurados ao reabrir projeto.
 
 Correções aplicadas:
 - Analisa a primeira faixa de áudio sem downmix e preserva PTS da linha do tempo com `-copyts`; silenciamento exige todos os canais abaixo do limiar.
@@ -24,7 +24,7 @@ Correções aplicadas:
 
 ## Verificação
 
-O [Quality, run 412](https://github.com/matheus152523/ai-video-studio/actions/runs/47758282259) passou em todos os jobs: 78 testes API, 15 testes Node, build do desktop e builds/verificações de pacote Linux, macOS e Windows. O teste de cancelamento do FFmpeg real usa sinalização POSIX no job de API; os testes de pacote confirmam instalação/sidecar em cada sistema. O pytest reportou um aviso de depreciação de integração Starlette/httpx; não causou falha.
+O [Quality, run 413](https://github.com/matheus152523/ai-video-studio/actions/runs/47759207129) passou em todos os jobs: 78 testes API, 15 testes Node, build do desktop e builds/verificações de pacote Linux, macOS e Windows. O teste de cancelamento do FFmpeg real usa sinalização POSIX no job de API; os testes de pacote confirmam instalação/sidecar em cada sistema. O pytest reportou um aviso de depreciação de integração Starlette/httpx; não causou falha.
 
 Nenhum pacote Python ou npm foi adicionado. Não foram medidos benchmarks de desempenho nem testada qualidade editorial em gravações reais ou em computadores físicos. Esses resultados automatizados não substituem tais avaliações.
 
