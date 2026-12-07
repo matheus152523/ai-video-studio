@@ -9,3 +9,9 @@ Editar, desfazer ou refazer altera o texto do segmento e limpa seus timestamps p
 Os backups ZIP de projeto incluem o histórico e a posição atual de cada segmento editado. Restaurar um backup cria um projeto novo e reassocia as revisões às novas transcrições. Backups antigos sem histórico continuam válidos.
 
 O histórico não envia transcrições para serviços externos. Ele é removido junto com a transcrição ou projeto correspondente.
+
+## Remover uma fala da montagem
+
+A ação **Remover frase da sequência** usa os timestamps do segmento selecionado. Se houver itens da montagem do mesmo vídeo que cruzam esse segmento, cada item é dividido em intervalos anteriores e posteriores à fala. Quando nenhum item da fila cruza o segmento, a ação usa o intervalo atual do rascunho: duas partes válidas entram na fila de montagem; se restar apenas uma parte, ela atualiza o corte individual. Se a frase cobrir todo o intervalo, a ação pede um intervalo maior em vez de criar uma saída vazia.
+
+O corte é não destrutivo: só muda o rascunho local ou a fila da montagem. A mídia original fica intacta e o usuário pode alterar os limites ou remover itens da fila antes de exportar. A remoção usa timestamps de segmento; não tenta inferir pausas ou remover respirações dentro da frase.
