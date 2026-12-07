@@ -5,7 +5,7 @@ Mudanças relevantes do AI Video Studio.
 ## Ainda sem versão publicada — estado atual em desenvolvimento
 
 ### Adicionado
-- Controle de velocidade de reprodução de 0,5× a 2× em cortes e montagens, com sincronização de vídeo, áudio e legendas queimadas; duração recalculada e velocidade salva em cada export.
+- Controle de velocidade de reprodução de 0,5× a 2× em cortes e montagens, com sincronização de vídeo, áudio e legendas queimadas, timestamps SRT/VTT recalculados, prévia no player e duração final salva em cada export.
 - Comandos em linguagem natural via Ollama local para propor alterações permitidas de legenda e enquadramento; prévia, validação estrita das ações e confirmação antes de aplicar.
 - Modelos pessoais de legenda no armazenamento local do aplicativo; salvam tamanho, posição, cores e preferência por destaque palavra a palavra, com validação e gestão de duplicatas.
 - Divisão de intervalos no playhead da prévia, com inclusão das partes independentes à fila da montagem e validação de duração mínima.
