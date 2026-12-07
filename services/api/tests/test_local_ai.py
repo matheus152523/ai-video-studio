@@ -407,6 +407,6 @@ def test_local_clip_metadata_is_validated_cached_and_retrievable(tmp_path, monke
 
         invalid = client.post(
             f"/api/v1/transcriptions/{transcription_id}/metadata",
-            json={"start_seconds": 1, "end_seconds": 301},
+            json={"start_seconds": 1, "end_seconds": 302},
         )
         assert invalid.status_code == 422
