@@ -13,7 +13,7 @@ Mudanças relevantes do AI Video Studio.
 - Divisão de intervalos no playhead da prévia, com inclusão das partes independentes à fila da montagem e validação de duração mínima.
 - Remoção de fala pela transcrição: divide o intervalo local do corte ou os itens correspondentes da montagem nos limites temporais da frase, sem alterar o arquivo fonte.
 - Histórico local de edições da transcrição com desfazer/refazer e preservação em backup e restauração de projetos.
-- Sugestões locais de intervalos a partir de pausas entre segmentos transcritos, com limiar e margem configuráveis, revisão e envio de até 30 cortes à montagem.
+- Análise local da energia de áudio com FFmpeg, RMS/pico gerais e detecção de silêncios; tarefa cancelável, cache por conteúdo e configuração, integração revisável com timestamps de fala e fallback para o agrupamento anterior.
 - Geração local revisável de três títulos, descrição, hashtags, palavras-chave, classificação e conceito de thumbnail por intervalo da transcrição, com cache por texto, modelo, intervalo e estilo.
 - Limite local configurável para tarefas simultâneas de transcrição, busca semântica e análise contextual (padrão 1, faixa 1–8), com valor ativo no diagnóstico do sistema.
 - Favoritos e tags locais por projeto, com migração SQLite compatível e preservação em backup/restauração.
