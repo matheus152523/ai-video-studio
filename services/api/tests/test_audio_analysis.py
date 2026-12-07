@@ -1,33 +1,43 @@
 import hashlib
 import math
+import os
+import shutil
+import subprocess
 import struct
 import threading
 import time
+import pytest
 import wave
 from datetime import datetime, timezone
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app import audio_analysis, database
 from app.main import app
 
 
-def _write_synthetic_audio(path):
-    sample_rate = 16_000
-    portions = [(0.4, True), (0.8, False), (0.4, True)]
+def _write_portions(path, portions, sample_rate=16_000):
+    channels = len(portions[0][1])
+    total_duration = 0.0
     with wave.open(str(path), "wb") as output:
-        output.setnchannels(1)
+        output.setnchannels(channels)
         output.setsampwidth(2)
         output.setframerate(sample_rate)
-        for duration, has_tone in portions:
+        for duration, levels in portions:
             count = int(sample_rate * duration)
             samples = [
-                int(9000 * math.sin(2 * math.pi * 440 * index / sample_rate)) if has_tone else 0
+                int(32767 * level * math.sin(2 * math.pi * 440 * index / sample_rate))
                 for index in range(count)
+                for level in levels
             ]
-            output.writeframes(struct.pack(f"<{count}h", *samples))
-    return 1.6
+            output.writeframes(struct.pack(f"<{len(samples)}h", *samples))
+            total_duration += duration
+    return total_duration
 
+
+def _write_synthetic_audio(path):
+    return _write_portions(path, [(0.4, (0.275,)), (0.8, (0.0,)), (0.4, (0.275,))])
 
 def _create_media(client, tmp_path, with_audio=True):
     project = client.post("/api/v1/projects", json={"name": "Audio analysis test"}).json()
@@ -118,6 +128,13 @@ def test_audio_analysis_caches_results_by_media_and_settings(tmp_path, monkeypat
         assert second_task["analysis"]["media_id"] == media_id
         assert len(calls) == 1
 
+        changed_settings = client.post(url, json={"threshold_dbfs": -30, "min_silence_seconds": 0.2})
+        assert changed_settings.status_code == 202
+        changed_task = client.get(f"/api/v1/tasks/{changed_settings.json()['id']}/audio-analysis").json()
+        assert changed_task["task"]["status"] == "completed"
+        assert changed_task["analysis"]["cached"] is False
+        assert len(calls) == 2
+
 
 def test_audio_analysis_cancels_running_decoder_and_does_not_cache(tmp_path, monkeypatch):
     monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
@@ -160,3 +177,200 @@ def test_audio_analysis_cancels_running_decoder_and_does_not_cache(tmp_path, mon
                 "SELECT COUNT(*) AS count FROM audio_analysis_cache"
             ).fetchone()["count"]
         assert cached == 0
+
+
+
+def test_fully_silent_audio_reports_the_stream_interval_and_no_finite_levels(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    source = tmp_path / "all-silence.wav"
+    duration = _write_portions(source, [(1.6, (0.0,))])
+
+    result = audio_analysis.analyze_audio(source, duration + 0.5, min_silence_seconds=0.2)
+
+    assert result["rms_dbfs"] is None
+    assert result["peak_dbfs"] is None
+    assert len(result["silence_intervals"]) == 1
+    interval = result["silence_intervals"][0]
+    assert interval["start_seconds"] == 0
+    assert abs(interval["end_seconds"] - duration) < 0.08
+
+
+def test_initial_middle_and_trailing_silence_produce_separate_intervals(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    source = tmp_path / "several-pauses.wav"
+    duration = _write_portions(
+        source,
+        [(0.4, (0.0,)), (0.3, (0.4,)), (0.5, (0.0,)), (0.3, (0.4,)), (0.3, (0.0,))],
+    )
+
+    result = audio_analysis.analyze_audio(source, duration, min_silence_seconds=0.2)
+
+    intervals = result["silence_intervals"]
+    assert len(intervals) == 3
+    assert abs(intervals[0]["start_seconds"] - 0.0) < 0.05
+    assert abs(intervals[0]["end_seconds"] - 0.4) < 0.08
+    assert abs(intervals[1]["start_seconds"] - 0.7) < 0.08
+    assert abs(intervals[1]["end_seconds"] - 1.2) < 0.08
+    assert abs(intervals[2]["start_seconds"] - 1.5) < 0.08
+    assert abs(intervals[2]["end_seconds"] - 1.8) < 0.08
+
+
+def test_continuous_tone_has_no_silence_interval(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    source = tmp_path / "continuous-tone.wav"
+    duration = _write_portions(source, [(1.2, (0.4,))])
+
+    result = audio_analysis.analyze_audio(source, duration)
+
+    assert result["silence_intervals"] == []
+
+
+def test_stereo_analysis_does_not_mix_away_a_quiet_active_channel(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    source = tmp_path / "stereo-one-channel.wav"
+    duration = _write_portions(
+        source,
+        [(0.4, (0.012, 0.0)), (0.8, (0.0, 0.0)), (0.4, (0.012, 0.0))],
+    )
+
+    result = audio_analysis.analyze_audio(source, duration, threshold_dbfs=-42, min_silence_seconds=0.2)
+
+    assert len(result["silence_intervals"]) == 1
+    interval = result["silence_intervals"][0]
+    assert abs(interval["start_seconds"] - 0.4) < 0.08
+    assert abs(interval["end_seconds"] - 1.2) < 0.08
+
+
+def test_invalid_analysis_settings_and_corrupt_audio_fail_clearly(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    source = tmp_path / "broken.wav"
+    source.write_bytes(b"not audio")
+
+    with pytest.raises(HTTPException) as invalid:
+        audio_analysis.analyze_audio(source, 1.0, threshold_dbfs=-120)
+    assert "supported range" in str(invalid.value)
+
+    with pytest.raises(audio_analysis.AudioAnalysisError):
+        audio_analysis.analyze_audio(source, 1.0)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX executable shim is used to hold a real child process")
+def test_cancel_terminates_a_running_subprocess(tmp_path, monkeypatch):
+    source = tmp_path / "short.wav"
+    _write_synthetic_audio(source)
+    executable = tmp_path / "slow-ffmpeg"
+    executable.write_text("#!/bin/sh\nexec sleep 30\n", encoding="utf-8")
+    executable.chmod(0o700)
+    monkeypatch.setenv("AI_VIDEO_STUDIO_FFMPEG", str(executable))
+
+    child_started = threading.Event()
+    cancel = threading.Event()
+    outcome = []
+
+    def inspect_cancel():
+        child_started.set()
+        return cancel.is_set()
+
+    def run():
+        try:
+            audio_analysis.analyze_audio(source, 1.6, is_cancelled=inspect_cancel)
+        except audio_analysis.AudioAnalysisCancelled:
+            outcome.append("cancelled")
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    assert child_started.wait(timeout=3)
+    cancel.set()
+    worker.join(timeout=5)
+
+    assert not worker.is_alive()
+    assert outcome == ["cancelled"]
+
+    
+
+def test_steady_synthetic_background_noise_is_not_classified_as_silence(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    source = tmp_path / "background-noise.wav"
+    sample_rate = 16_000
+    samples = [int(0.04 * 32767 * math.sin(index * 1.37)) for index in range(sample_rate)]
+    with wave.open(str(source), "wb") as output:
+        output.setnchannels(1)
+        output.setsampwidth(2)
+        output.setframerate(sample_rate)
+        output.writeframes(struct.pack("<%dh" % len(samples), *samples))
+
+    result = audio_analysis.analyze_audio(source, 1.0, threshold_dbfs=-42)
+
+    assert result["silence_intervals"] == []
+
+
+def test_identical_active_requests_share_one_task_but_changed_settings_do_not(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    database.initialize_database()
+    scheduled = []
+    monkeypatch.setattr("app.main.run_ai_task", lambda worker, *args: scheduled.append((worker, args)))
+
+    with TestClient(app) as client:
+        project_id, media_id, _ = _create_media(client, tmp_path)
+        url = f"/api/v1/projects/{project_id}/media/{media_id}/audio-analysis"
+        first = client.post(url, json={"threshold_dbfs": -42, "min_silence_seconds": 0.25})
+        duplicate = client.post(url, json={"threshold_dbfs": -42, "min_silence_seconds": 0.25})
+        distinct = client.post(url, json={"threshold_dbfs": -35, "min_silence_seconds": 0.25})
+
+    assert first.status_code == duplicate.status_code == distinct.status_code == 202
+    assert first.json()["id"] == duplicate.json()["id"]
+    assert distinct.json()["id"] != first.json()["id"]
+    assert len(scheduled) == 2
+
+
+def test_unfinished_audio_task_is_marked_failed_on_database_restart(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    database.initialize_database()
+    scheduled = []
+    monkeypatch.setattr("app.main.run_ai_task", lambda worker, *args: scheduled.append((worker, args)))
+
+    with TestClient(app) as client:
+        project_id, media_id, _ = _create_media(client, tmp_path)
+        response = client.post(f"/api/v1/projects/{project_id}/media/{media_id}/audio-analysis", json={})
+        task_id = response.json()["id"]
+        database.initialize_database()
+        recovered = client.get(f"/api/v1/tasks/{task_id}")
+
+    assert recovered.status_code == 200
+    assert recovered.json()["status"] == "failed"
+    assert scheduled
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX executable shim is used to verify output limits")
+def test_ffmpeg_stderr_is_bounded(tmp_path, monkeypatch):
+    source = tmp_path / "short.wav"
+    _write_synthetic_audio(source)
+    executable = tmp_path / "noisy-ffmpeg"
+    executable.write_text("#!/usr/bin/env python3\nimport sys\nsys.stderr.buffer.write(b'x' * (9 * 1024 * 1024))\n", encoding="utf-8")
+    executable.chmod(0o700)
+    monkeypatch.setenv("AI_VIDEO_STUDIO_FFMPEG", str(executable))
+
+    with pytest.raises(audio_analysis.AudioAnalysisError, match="too many analysis events"):
+        audio_analysis.analyze_audio(source, 1.6)
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg is required to create an offset audio container")
+def test_silence_timestamps_preserve_audio_stream_offset(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    source = tmp_path / "source.wav"
+    _write_synthetic_audio(source)
+    shifted = tmp_path / "shifted.mka"
+    ffmpeg = shutil.which("ffmpeg")
+    result = subprocess.run(
+        [ffmpeg, "-nostdin", "-y", "-itsoffset", "0.5", "-i", str(source),
+         "-map", "0:a:0", "-c:a", "pcm_s16le", str(shifted)],
+        capture_output=True, text=True, timeout=20, check=False,
+    )
+    assert result.returncode == 0, result.stderr[-500:]
+
+    analysis = audio_analysis.analyze_audio(shifted, 2.5, min_silence_seconds=0.2)
+
+    assert len(analysis["silence_intervals"]) == 1
+    silence = analysis["silence_intervals"][0]
+    assert abs(silence["start_seconds"] - 0.9) < 0.1
+    assert abs(silence["end_seconds"] - 1.7) < 0.1
