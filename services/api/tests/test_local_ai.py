@@ -490,6 +490,12 @@ def test_editor_command_preview_route_uses_only_local_interpreter(tmp_path, monk
     monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
     model = local_ai.LocalModel("editor", "local-digest")
     calls = []
+    scheduler_calls = []
+    class InlineScheduler:
+        def run(self, function, *args):
+            scheduler_calls.append(function.__name__)
+            return function(*args)
+    monkeypatch.setattr("app.main.AI_TASK_SCHEDULER", InlineScheduler())
     monkeypatch.setattr("app.main.local_ai.resolve_model", lambda: model)
     monkeypatch.setattr("app.main.local_ai.interpret_edit_command", lambda command, selected: (
         calls.append((command, selected.name)) or {
@@ -501,6 +507,7 @@ def test_editor_command_preview_route_uses_only_local_interpreter(tmp_path, monk
         response = client.post("/api/v1/edit-command/preview", json={"command": "  Faça vertical  "})
     assert response.status_code == 200, response.text
     assert calls == [("Faça vertical", "editor")]
+    assert scheduler_calls == ["<lambda>"]
     assert response.json()["model_name"] == "editor"
     assert response.json()["aspect_ratio"] == "9:16"
 
