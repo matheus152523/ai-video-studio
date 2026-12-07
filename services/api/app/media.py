@@ -297,13 +297,14 @@ def render_clip(
                 filters.append("[abase][atrack]amix=inputs=2:duration=shortest:dropout_transition=0:normalize=0,alimiter=limit=0.98[aout]")
             else:
                 filters.append(f"[atrack]atrim=duration={duration:.6f}[aout]")
-            command.extend(["-t", f"{duration:.6f}", "-filter_complex", ";".join(filters), "-map", "[vout]", "-map", "[aout]"])
+            filters.append(f"[aout]atempo={playback_speed:.6f}[aspeed]")
+            command.extend(["-t", f"{duration:.6f}", "-filter_complex", ";".join(filters), "-map", "[vout]", "-map", "[aspeed]"])
         else:
             command.extend(["-t", f"{end_seconds - start_seconds:.6f}", "-map", "0:v:0", "-map", "0:a:0?"])
             timed_video_filter = f"{video_filter},setpts=PTS/{playback_speed:.6f}" if video_filter else f"setpts=PTS/{playback_speed:.6f}"
             command.extend(["-vf", timed_video_filter])
-        if source_has_audio or audio_source:
-            command.extend(["-filter:a", f"atempo={playback_speed:.6f}"])
+        if source_has_audio:
+            command.extend(["-af", f"atempo={playback_speed:.6f}"])
         command.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(temporary_path)])
         result = subprocess.run(command, capture_output=True, text=True, timeout=900, check=False)
     except subprocess.TimeoutExpired as error:
@@ -435,6 +436,10 @@ def render_clip_sequence(
             filters.append("[abase][atrack]amix=inputs=2:duration=shortest:dropout_transition=0:normalize=0,alimiter=limit=0.98[aout]")
         else:
             filters.append(f"[atrack]atrim=duration={total_duration:.6f}[aout]")
+    if audio_source:
+        filters.append(f"[aout]atempo={playback_speed:.6f}[aspeed]")
+    elif has_audio:
+        filters.append(f"[acat]atempo={playback_speed:.6f}[aspeed]")
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = destination.with_name(f".{destination.stem}.partial.mp4")
@@ -447,12 +452,8 @@ def render_clip_sequence(
     if audio_source:
         command.extend(["-ss", f"{audio_start_seconds:.6f}", "-f", audio_input_format, "-protocol_whitelist", "file,pipe,crypto,data", "-i", str(audio_source)])
     command.extend(["-t", f"{total_duration:.6f}", "-filter_complex", ";".join(filters), "-map", "[vout]"])
-    if audio_source:
-        command.extend(["-map", "[aout]"])
-    elif has_audio:
-        command.extend(["-map", "[acat]"])
-    if has_audio or audio_source:
-        command.extend(["-filter:a", f"atempo={playback_speed:.6f}"])
+    if audio_source or has_audio:
+        command.extend(["-map", "[aspeed]"])
     command.extend(["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(temporary_path)])
     try:
         result = subprocess.run(
