@@ -1980,6 +1980,26 @@ def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
                             or word["start"] < 0 or word["end"] <= word["start"]
                             or not isinstance(word.get("text"), str)):
                             raise invalid("The backup contains invalid word timestamps.")
+                history = item.get("edit_history", [])
+                if not isinstance(history, list) or len(history) > len(item["segments"]):
+                    raise invalid("The backup contains invalid transcript edit history.")
+                seen_history_indexes: set[int] = set()
+                for entry in history:
+                    if (not isinstance(entry, dict)
+                        or not isinstance(entry.get("segment_index"), int)
+                        or entry["segment_index"] < 0 or entry["segment_index"] >= len(item["segments"])
+                        or entry["segment_index"] in seen_history_indexes
+                        or not isinstance(entry.get("current_revision"), int)
+                        or not isinstance(entry.get("revisions"), list) or not entry["revisions"]):
+                        raise invalid("The backup contains invalid transcript edit history.")
+                    seen_history_indexes.add(entry["segment_index"])
+                    revisions = entry["revisions"]
+                    if (any(not isinstance(revision, dict) or revision.get("revision") != position
+                            or not isinstance(revision.get("text"), str) or len(revision["text"]) > 500
+                            or not isinstance(revision.get("created_at"), str)
+                            for position, revision in enumerate(revisions))
+                        or entry["current_revision"] < 0 or entry["current_revision"] >= len(revisions)):
+                        raise invalid("The backup contains invalid transcript edit history.")
             for draft in drafts:
                 if not isinstance(draft, dict) or draft.get("media_id") not in media_ids:
                     raise invalid("The backup contains an invalid edit draft.")
@@ -2112,6 +2132,20 @@ def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
                      item.get("language_probability"), str(item.get("model_name", "restored")),
                      segments_json, item.get("created_at", now)),
                 )
+                for entry in item.get("edit_history", []):
+                    segment_index = entry["segment_index"]
+                    for revision in entry["revisions"]:
+                        connection.execute(
+                            """INSERT INTO transcript_segment_edit_history
+                               (transcription_id, segment_index, revision, text, created_at)
+                               VALUES (?, ?, ?, ?, ?)""",
+                            (new_id, segment_index, revision["revision"], revision["text"], revision["created_at"]),
+                        )
+                    connection.execute(
+                        """INSERT INTO transcript_segment_edit_state
+                           (transcription_id, segment_index, current_revision) VALUES (?, ?, ?)""",
+                        (new_id, segment_index, entry["current_revision"]),
+                    )
             for item in clips:
                 segments = item.get("segments_json")
                 if segments is not None and (not isinstance(segments, str) or not isinstance(json.loads(segments), list)):
@@ -2223,6 +2257,36 @@ def backup_project(project_id: str) -> FileResponse:
         archive_files.append((f"clips/{item['id']}.mp4", output_path))
         clip_manifest.append(item)
 
+    transcript_manifest = []
+    with connect() as connection:
+        for row in transcription_rows:
+            history_rows = connection.execute(
+                """SELECT h.segment_index, h.revision, h.text, h.created_at, s.current_revision
+                   FROM transcript_segment_edit_history AS h
+                   JOIN transcript_segment_edit_state AS s
+                     ON s.transcription_id = h.transcription_id AND s.segment_index = h.segment_index
+                   WHERE h.transcription_id = ? ORDER BY h.segment_index, h.revision""",
+                (row["id"],),
+            ).fetchall()
+            by_segment: dict[int, dict] = {}
+            for revision in history_rows:
+                index = int(revision["segment_index"])
+                group = by_segment.setdefault(index, {
+                    "segment_index": index,
+                    "current_revision": int(revision["current_revision"]),
+                    "revisions": [],
+                })
+                group["revisions"].append({
+                    "revision": int(revision["revision"]),
+                    "text": revision["text"],
+                    "created_at": revision["created_at"],
+                })
+            transcript_manifest.append({
+                **{key: row[key] for key in ("id", "media_id", "language", "language_probability", "model_name", "created_at")},
+                "segments": json.loads(row["segments_json"]),
+                "edit_history": list(by_segment.values()),
+            })
+
     manifest = {
         "format_version": 1,
         "project": {
@@ -2234,13 +2298,7 @@ def backup_project(project_id: str) -> FileResponse:
         },
         "media": media_manifest,
         "clips": clip_manifest,
-        "transcriptions": [
-            {
-                **{key: row[key] for key in ("id", "media_id", "language", "language_probability", "model_name", "created_at")},
-                "segments": json.loads(row["segments_json"]),
-            }
-            for row in transcription_rows
-        ],
+        "transcriptions": transcript_manifest,
         "clip_drafts": [dict(row) for row in draft_rows],
         "notes": "Local project backup. Original media and exports are included when present.",
     }
