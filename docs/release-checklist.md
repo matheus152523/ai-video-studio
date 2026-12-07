@@ -21,7 +21,7 @@ O workflow SBOM resolve dependências Python, Node e Rust e exige mais de um com
 
 ## Verificação
 
-- [x] Passar workflow [Quality](../.github/workflows/quality.yml) em cada plataforma alvo no CI. Run 201 validou API, desktop, Debian, DMG e MSI; inclui teste pixel a pixel para confirmar o ponto focal, migração de favoritos/tags e preservação em backup/restauração. O run 186 também passou após repetir o empacotamento macOS, inicialmente bloqueado por `hdiutil: Resource busy`.
+- [x] Passar workflow [Quality](../.github/workflows/quality.yml) em cada plataforma alvo no CI. O [run 384](https://github.com/matheus152523/ai-video-studio/actions/runs/47735434985) passou API, desktop, Debian, DMG e MSI; inclui renderização sintética em velocidade ajustada, sincronização de montagem e timestamps de legenda reescalados. O teste de velocidade confirma arquivo de 2× com metade da duração original.
 - [ ] Testar importação, renderização, interrupção e recuperação com mídia sintética e casos autorizados.
 - [ ] Executar transcrição real com modelos locais identificados e registrar requisitos medidos de RAM/tempo.
 - [ ] Validar diagnóstico de hardware em máquinas reais, incluindo GPU não NVIDIA, disponibilidade de CUDA e armazenamento restrito; o relatório atual é informativo e não ajusta paralelismo ou uso de GPU.
