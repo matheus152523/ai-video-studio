@@ -1,6 +1,7 @@
 import hashlib
 import math
 import os
+import signal
 import shutil
 import subprocess
 import struct
@@ -374,3 +375,63 @@ def test_silence_timestamps_preserve_audio_stream_offset(tmp_path, monkeypatch):
     silence = analysis["silence_intervals"][0]
     assert abs(silence["start_seconds"] - 0.9) < 0.1
     assert abs(silence["end_seconds"] - 1.7) < 0.1
+
+
+@pytest.mark.skipif(os.name == "nt" or shutil.which("ffmpeg") is None, reason="POSIX signaling and FFmpeg are required")
+def test_cancel_terminates_real_ffmpeg_process(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    source = tmp_path / "cancel-real-ffmpeg.wav"
+    _write_synthetic_audio(source)
+    started = threading.Event()
+    cancel = threading.Event()
+    outcome = []
+    real_popen = subprocess.Popen
+
+    def hold_real_ffmpeg(command, **kwargs):
+        process = real_popen(command, **kwargs)
+        os.kill(process.pid, signal.SIGSTOP)
+        started.set()
+        return process
+
+    monkeypatch.setattr(audio_analysis.subprocess, "Popen", hold_real_ffmpeg)
+
+    def inspect_cancel():
+        return cancel.is_set()
+
+    def run():
+        try:
+            audio_analysis.analyze_audio(source, 1.6, is_cancelled=inspect_cancel)
+        except audio_analysis.AudioAnalysisCancelled:
+            outcome.append("cancelled")
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    assert started.wait(timeout=5)
+    cancel.set()
+    worker.join(timeout=6)
+
+    assert not worker.is_alive()
+    assert outcome == ["cancelled"]
+
+
+def test_audio_analysis_cache_keeps_only_recent_settings_per_media(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    database.initialize_database()
+    monkeypatch.setattr(audio_analysis, "MAX_CACHED_RESULTS_PER_MEDIA", 1)
+    monkeypatch.setattr("app.main.run_ai_task", lambda worker, *args: worker(*args))
+
+    with TestClient(app) as client:
+        project_id, media_id, _ = _create_media(client, tmp_path)
+        url = f"/api/v1/projects/{project_id}/media/{media_id}/audio-analysis"
+        first = client.post(url, json={"threshold_dbfs": -42, "min_silence_seconds": 0.2})
+        second = client.post(url, json={"threshold_dbfs": -30, "min_silence_seconds": 0.2})
+        first_result = client.get(f"/api/v1/tasks/{first.json()['id']}/audio-analysis")
+        with database.connect() as connection:
+            rows = connection.execute(
+                "SELECT COUNT(*) AS count FROM audio_analysis_cache WHERE media_id=?",
+                (media_id,),
+            ).fetchone()["count"]
+
+    assert first.status_code == second.status_code == 202
+    assert first_result.status_code == 410
+    assert rows == 1
