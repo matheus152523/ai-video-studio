@@ -5,6 +5,7 @@ Mudanças relevantes do AI Video Studio.
 ## Ainda sem versão publicada — estado atual em desenvolvimento
 
 ### Adicionado
+- Comandos em linguagem natural via Ollama local para propor alterações permitidas de legenda e enquadramento; prévia, validação estrita das ações e confirmação antes de aplicar.
 - Modelos pessoais de legenda no armazenamento local do aplicativo; salvam tamanho, posição, cores e preferência por destaque palavra a palavra, com validação e gestão de duplicatas.
 - Divisão de intervalos no playhead da prévia, com inclusão das partes independentes à fila da montagem e validação de duração mínima.
 - Remoção de fala pela transcrição: divide o intervalo local do corte ou os itens correspondentes da montagem nos limites temporais da frase, sem alterar o arquivo fonte.
