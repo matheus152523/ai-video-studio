@@ -48,5 +48,58 @@ jobs:
           artifact-name: ai-video-studio-sbom
           upload-artifact-retention: 14
           upload-release-assets: false
+      - name: Record resolved dependency versions and digests
+        run: |
+          python -m pip list --path .sbom-python-packages --format=freeze | sort > .sbom-python-resolved.txt
+          npm --prefix apps/desktop ls --all --json > npm-dependencies.json
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          files = [
+              "apps/desktop/package-lock.json",
+              "apps/desktop/src-tauri/Cargo.lock",
+              ".sbom-python-resolved.txt",
+              "npm-dependencies.json",
+              "ai-video-studio.cyclonedx.json",
+          ]
+          entries = {}
+          for name in files:
+              path = Path(name)
+              if not path.is_file():
+                  raise SystemExit(f"Missing dependency evidence file: {name}")
+              data = path.read_bytes()
+              entries[name] = {
+                  "size_bytes": len(data),
+                  "sha256": hashlib.sha256(data).hexdigest(),
+              }
+          manifest = {
+              "repository": os.environ["GITHUB_REPOSITORY"],
+              "commit": os.environ["GITHUB_SHA"],
+              "ref": os.environ["GITHUB_REF"],
+              "workflow": os.environ["GITHUB_WORKFLOW"],
+              "run_id": os.environ["GITHUB_RUN_ID"],
+              "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "files": entries,
+          }
+          Path("dependency-resolution-manifest.json").write_text(
+              json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+          )
+          PY
+      - name: Upload resolved dependency evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-resolution-${{ github.run_id }}
+          path: |
+            apps/desktop/package-lock.json
+            apps/desktop/src-tauri/Cargo.lock
+            .sbom-python-resolved.txt
+            npm-dependencies.json
+            ai-video-studio.cyclonedx.json
+            dependency-resolution-manifest.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Require a non-empty dependency inventory
         run: jq -e '(.components | length) > 1' ai-video-studio.cyclonedx.json
