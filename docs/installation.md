@@ -19,6 +19,7 @@ Em um terminal, a partir de `services/api`:
 py -m venv .venv
 .venv\Scripts\Activate.ps1
 python -m pip install -e ".[desktop]"
+$env:AI_VIDEO_STUDIO_DEV_AUTH_BYPASS = "1"
 uvicorn app.main:app --host 127.0.0.1 --port 8765
 ```
 
@@ -37,6 +38,7 @@ Transcrição, busca semântica e análise contextual usam uma fila com limite c
 
 ```powershell
 $env:AI_VIDEO_STUDIO_MAX_CONCURRENT_AI_TASKS = "2"
+$env:AI_VIDEO_STUDIO_DEV_AUTH_BYPASS = "1"
 uvicorn app.main:app --host 127.0.0.1 --port 8765
 ```
 

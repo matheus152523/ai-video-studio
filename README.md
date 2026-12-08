@@ -31,6 +31,7 @@ API (Python 3.11+), a partir de `services/api`:
 py -m venv .venv
 .venv\Scripts\Activate.ps1
 python -m pip install -e ".[dev]"
+$env:AI_VIDEO_STUDIO_DEV_AUTH_BYPASS = "1"
 uvicorn app.main:app --host 127.0.0.1 --port 8765
 ```
 
@@ -47,7 +48,7 @@ Importa MP4, MKV, MOV, WebM, M4V e AVI, até 5 GiB por arquivo. No projeto, pré
 
 Verificações automatizadas: `python -m pytest` em `services/api` e `npm run build`/`npm test` em `apps/desktop`. O workflow [Quality](.github/workflows/quality.yml) executa ambos, incluindo renderização audiovisual sintética, detecção de silêncio em áudio sintético, cancelamento/cache de tarefas, montagem, edição/exportação de legendas e histórico.
 
-Guias: [transições da montagem](docs/editor/transitions.md), [perfis de qualidade de exportação](docs/editor/export-quality.md), [velocidade de reprodução](docs/editor/playback-speed.md), [comandos naturais de edição](docs/editor/natural-language-commands.md), [modelos locais de legenda](docs/editor/caption-presets.md), [instalação e dados locais](docs/installation.md), [histórico de versões](CHANGELOG.md), [convivência comunitária](CODE_OF_CONDUCT.md), [contribuição](CONTRIBUTING.md), [segurança](SECURITY.md), [requisitos para integrações oficiais](docs/integrations/README.md) e [checklist de release](docs/release-checklist.md).
+Guias: [transições da montagem](docs/editor/transitions.md), [perfis de qualidade de exportação](docs/editor/export-quality.md), [velocidade de reprodução](docs/editor/playback-speed.md), [comandos naturais de edição](docs/editor/natural-language-commands.md), [modelos locais de legenda](docs/editor/caption-presets.md), [instalação e dados locais](docs/installation.md), [segurança da API local](docs/security/local-api.md), [histórico de versões](CHANGELOG.md), [convivência comunitária](CODE_OF_CONDUCT.md), [contribuição](CONTRIBUTING.md), [segurança](SECURITY.md), [requisitos para integrações oficiais](docs/integrations/README.md) e [checklist de release](docs/release-checklist.md).
 
 ### Transcrição local opcional
 
@@ -61,6 +62,7 @@ Para desenvolvimento, instale o extra desktop a partir de `services/api`, inicie
 
 ```powershell
 python -m pip install -e ".[desktop]"
+$env:AI_VIDEO_STUDIO_DEV_AUTH_BYPASS = "1"
 uvicorn app.main:app --host 127.0.0.1 --port 8765
 ```
 
