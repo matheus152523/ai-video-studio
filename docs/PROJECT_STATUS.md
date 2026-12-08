@@ -101,4 +101,3 @@ A preparação foi executada em checkout Windows isolado. O código da correçã
 - O instalador oficial do Python retornou acesso negado (código Win32 5). O interpretador isolado do uv funcionou diretamente, sem registro global. O Rust fixo foi selecionado sem alterar a instalação local.
 
 No commit testado `52e1385`, Agent Context Packs concluiu com sucesso; Quality e SBOM ainda estavam em execução na última consulta. A atualização documental cria um novo HEAD, então a aprovação final depende dos checks desse novo HEAD. Resultados locais não substituem CI nem validação E2E Tauri/WebView2, que segue atribuída ao Copilot.
-

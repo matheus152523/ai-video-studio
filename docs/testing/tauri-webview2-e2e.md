@@ -42,4 +42,3 @@ O caminho de `AI_VIDEO_STUDIO_E2E_APP` deve apontar para o executável instalado
 ## Limites e dependências
 
 As dependências WebdriverIO ficam isoladas em `apps/desktop/e2e` e são auditadas separadamente; não entram no build do aplicativo. O job instala o `tauri-driver` oficial e o resolvedor de EdgeDriver recomendado pelo Tauri, que detecta o runtime WebView2 do runner e obtém o driver correspondente da Microsoft. FFmpeg/ffprobe são instalados no runner para gerar e validar mídia sintética. Nenhuma fixture de usuário, modelo de IA ou serviço pago é usado. Os resultados sintéticos exercitam o fluxo e não constituem validação editorial nem cobertura de hardware de áudio físico.
-

@@ -232,4 +232,3 @@ jobs:
           include-hidden-files: true
       - name: Require a non-empty dependency inventory
         run: jq -e '(.components | length) > 1' ai-video-studio.cyclonedx.json
-
