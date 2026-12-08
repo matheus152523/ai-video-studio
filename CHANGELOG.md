@@ -8,6 +8,7 @@ Mudanças relevantes do AI Video Studio.
 - A chave de cache da análise acústica preserva a precisão dos parâmetros, evitando que resoluções próximas compartilhem resultado por arredondamento.
 - A API local protege leituras e mutações com sessões de curta duração, falha fechada sem credenciais, limita o bypass de desenvolvimento a clientes loopback e mantém streaming HTTP Range autenticado.
 - A exportação em lote informa falhas ao atualizar a lista; cancelamento de transcrição não ressuscita tarefas enfileiradas, e backups verificam integridade de exports sem rejeitar backups antigos.
+- A CSP do Tauri permite o hostname local usado pelas sessões `Secure` nas requisições da API e na reprodução de mídia do WebView.
 
 ### Adicionado
 - Extração e persistência local dos offsets temporais de áudio/vídeo/transcrição, com PTS/time base e origem do player medidos na importação. As respostas de mídia, transcrição e análise expõem o domínio dos timestamps; análises locais são normalizadas para o primeiro sample/frame e o ranking textual continua independente.

@@ -1,6 +1,22 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createApiSessionClient } from "./apiSession.mjs";
+
+test("Tauri CSP allows credentialed local API and media requests", () => {
+  const config = JSON.parse(
+    readFileSync(new URL("../src-tauri/tauri.conf.json", import.meta.url), "utf8"),
+  );
+  const directives = Object.fromEntries(
+    config.app.security.csp.split(";").map((directive) => {
+      const [name, ...sources] = directive.trim().split(/\s+/);
+      return [name, sources];
+    }),
+  );
+
+  assert.ok(directives["connect-src"].includes("http://localhost:8765"));
+  assert.ok(directives["media-src"].includes("http://localhost:8765"));
+});
 
 function response(status, body = {}) {
   return {

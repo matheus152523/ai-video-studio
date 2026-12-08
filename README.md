@@ -75,7 +75,7 @@ npm run tauri:dev
 
 Para criar o instalador da plataforma atual, rode `npm run tauri:build` em `apps/desktop`. O build compila a API como sidecar e inclui o código de execução de faster-whisper, mas não inclui FFmpeg nem pesos de modelo. Em builds de produção, a shell inicia e encerra o sidecar junto com o aplicativo. No modo de desenvolvimento, inicie a API separadamente.
 
-O CI compila a shell e o sidecar em Linux, Windows e macOS; também cria e verifica instaladores Debian, MSI e DMG, incluindo instalação/remoção ou montagem em ambientes descartáveis. Isso não substitui testes da interface gráfica instalada em máquinas reais; suporte e publicação continuam condicionados à revisão do checklist de release.
+O CI compila a shell e o sidecar em Linux, Windows e macOS; também cria e verifica instaladores Debian, MSI e DMG, incluindo instalação/remoção ou montagem em ambientes descartáveis. A CSP da shell permite o hostname `localhost` usado pelas sessões seguras e pela reprodução autenticada. Os checks atuais não substituem a validação de reprodução de mídia na interface gráfica instalada em máquinas reais; suporte e publicação continuam condicionados à revisão do checklist de release.
 
 ## Princípios
 
