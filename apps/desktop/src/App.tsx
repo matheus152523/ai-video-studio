@@ -1,7 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { suggestSpeechCuts } from "./speechGaps.mjs";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { buildClipExportPayload } from "./batchExportPayload.mjs";
+import { buildClipExportPayload, formatBatchRefreshError } from "./batchExportPayload.mjs";
 import { createApiSessionClient } from "./apiSession.mjs";
 import { splitInterval, subtractInterval } from "./timelineCuts.mjs";
 import { appendCaptionPreset, parseCaptionPresets, removeCaptionPreset, type CaptionPreset } from "./captionPresets.mjs";
@@ -976,7 +976,11 @@ export default function App() {
     } catch (error) {
       setApiError(error instanceof Error ? error.message : "Falha ao combinar os intervalos.");
     } finally {
-      try { await refreshClips(projectId); } catch { /* Mantém a fila e os cortes já exportados. */ }
+      try {
+        await refreshClips(projectId);
+      } catch (error) {
+        setApiError((current) => formatBatchRefreshError(current, error));
+      }
       setBatchBusy(false);
     }
   }
@@ -1007,7 +1011,11 @@ export default function App() {
       const detail = error instanceof Error ? error.message : "Falha ao exportar o lote.";
       setApiError(`Lote interrompido: ${completed} de ${queue.length} corte(s) concluído(s). ${detail}`);
     } finally {
-      try { await refreshClips(projectId); } catch { /* A falha de atualização não apaga os cortes já exportados. */ }
+      try {
+        await refreshClips(projectId);
+      } catch (error) {
+        setApiError((current) => formatBatchRefreshError(current, error));
+      }
       setBatchBusy(false);
     }
   }

@@ -2580,6 +2580,14 @@ def _backup_safe_name(value: object) -> str:
     return name if name not in ("", ".", "..") else "source-video.mp4"
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while chunk := source.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 @app.post("/api/v1/projects/restore", response_model=ProjectRead, status_code=status.HTTP_201_CREATED)
 def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
     root = data_directory().resolve()
@@ -2769,6 +2777,13 @@ def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
                     raise invalid()
                 if end > media_by_id[media_id]["duration_seconds"]:
                     raise invalid("An exported clip exceeds its source duration.")
+                clip_digest = item.get("sha256")
+                if clip_digest is not None and (
+                    not isinstance(clip_digest, str)
+                    or len(clip_digest) != 64
+                    or any(ch not in "0123456789abcdefABCDEF" for ch in clip_digest)
+                ):
+                    raise invalid("An exported clip checksum is invalid.")
                 segments_json = item.get("segments_json")
                 if segments_json is not None:
                     montage_segments = json.loads(segments_json) if isinstance(segments_json, str) else None
@@ -2795,7 +2810,7 @@ def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
                 staged = staging / f"{new_id}.mp4"
                 target = root / "exports" / project_id / f"{new_id}.mp4"
                 clip_targets[source_id] = target
-                extraction.append((archive_name, staged, target, None, size))
+                extraction.append((archive_name, staged, target, clip_digest, size))
 
             if set(entries) != expected:
                 raise invalid("The backup contains unreferenced archive entries.")
@@ -2999,6 +3014,9 @@ def backup_project(project_id: str) -> FileResponse:
             raise HTTPException(status_code=409, detail="An export is outside the local data directory.")
         if not output_path.is_file():
             raise HTTPException(status_code=409, detail="An exported clip is missing; the project cannot be backed up.")
+        if output_path.stat().st_size != item["size_bytes"]:
+            raise HTTPException(status_code=409, detail="An exported clip changed on disk; the project cannot be backed up.")
+        item["sha256"] = _sha256_file(output_path)
         archive_files.append((f"clips/{item['id']}.mp4", output_path))
         clip_manifest.append(item)
 
