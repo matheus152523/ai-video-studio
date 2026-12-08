@@ -292,7 +292,7 @@ def test_deterministic_highlights_run_without_ollama_and_stay_within_media_durat
         assert payload["highlights"][0]["end_seconds"] == 30.0
 
 
-def test_offline_ranker_import_to_mp4_export(tmp_path, monkeypatch):
+def test_offline_ranker_import_transcription_to_mp4_export(tmp_path, monkeypatch):
     import shutil
     import subprocess
     from pathlib import Path
@@ -315,6 +315,33 @@ def test_offline_ranker_import_to_mp4_export(tmp_path, monkeypatch):
         check=True,
         capture_output=True,
     )
+    segments = [
+        {"start": 0.2, "end": 0.7, "text": "The story begins."},
+        {"start": 0.7, "end": 1.1, "text": "A surprising change happens."},
+        {"start": 1.1, "end": 1.8, "text": "The story ends clearly."},
+    ]
+
+    def fake_transcription_worker(task_id):
+        with database.connect() as connection:
+            task = connection.execute("SELECT media_id FROM tasks WHERE id=?", (task_id,)).fetchone()
+            transcript_id = "offline-e2e-transcript"
+            connection.execute(
+                """
+                INSERT INTO transcriptions (
+                    id, media_id, language, language_probability, model_name,
+                    segments_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (transcript_id, task["media_id"], "en", 0.99, "test-transcriber",
+                 json.dumps(segments), "2026-12-07T00:00:00+00:00"),
+            )
+            connection.execute(
+                "UPDATE tasks SET status='completed', progress=100, result_id=?, updated_at=? WHERE id=?",
+                (transcript_id, "2026-12-07T00:00:00+00:00", task_id),
+            )
+
+    monkeypatch.setattr("app.main.transcription_setup_error", lambda: None)
+    monkeypatch.setattr("app.main.run_transcription_task", fake_transcription_worker)
     monkeypatch.setattr(
         local_ai, "resolve_model",
         lambda: (_ for _ in ()).throw(AssertionError("offline path must not resolve Ollama")),
@@ -332,13 +359,25 @@ def test_offline_ranker_import_to_mp4_export(tmp_path, monkeypatch):
         }]
 
     monkeypatch.setattr("app.ai_tasks.suggest_deterministic_highlights", deterministic_candidate)
-    segments = [
-        {"start": 0.2, "end": 0.7, "text": "The story begins."},
-        {"start": 0.7, "end": 1.1, "text": "A surprising change happens."},
-        {"start": 1.1, "end": 1.8, "text": "The story ends clearly."},
-    ]
     with TestClient(app) as client:
-        transcription_id = _test_transcript(client, source.read_bytes(), segments)
+        project = client.post("/api/v1/projects", json={"name": "Offline Creator Alpha"}).json()
+        imported = client.post(
+            f"/api/v1/projects/{project['id']}/media",
+            files={"file": ("ranker-source.mp4", source.read_bytes(), "video/mp4")},
+        )
+        assert imported.status_code == 201, imported.text
+        media = imported.json()
+
+        transcription_task = client.post(
+            f"/api/v1/projects/{project['id']}/media/{media['id']}/transcriptions"
+        )
+        assert transcription_task.status_code == 202, transcription_task.text
+        state = client.get(f"/api/v1/tasks/{transcription_task.json()['id']}")
+        assert state.status_code == 200 and state.json()["status"] == "completed"
+        transcript = client.get(f"/api/v1/transcriptions/{state.json()['result_id']}")
+        assert transcript.status_code == 200, transcript.text
+        transcription_id = transcript.json()["id"]
+
         started = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights")
         assert started.status_code == 202, started.text
         task = started.json()
@@ -352,15 +391,11 @@ def test_offline_ranker_import_to_mp4_export(tmp_path, monkeypatch):
         suggestions = client.get(f"/api/v1/transcriptions/{transcription_id}/highlights")
         assert suggestions.status_code == 200, suggestions.text
         assert suggestions.json()["timestamp_basis"] == "player_presentation_seconds"
-        clip = suggestions.json()["highlights"][0]
-        with database.connect() as connection:
-            media = connection.execute(
-                "SELECT project_id, media_id FROM transcriptions t JOIN media m ON m.id=t.media_id WHERE t.id=?",
-                (transcription_id,),
-            ).fetchone()
+        suggestion = suggestions.json()["highlights"][0]
+        assert 0 <= suggestion["start_seconds"] < suggestion["end_seconds"] <= media["duration_seconds"]
         exported = client.post(
-            f"/api/v1/projects/{media['project_id']}/media/{media['media_id']}/clips",
-            json={"start_seconds": clip["start_seconds"], "end_seconds": clip["end_seconds"]},
+            f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
+            json={"start_seconds": suggestion["start_seconds"], "end_seconds": suggestion["end_seconds"]},
         )
         assert exported.status_code == 201, exported.text
         clip_file = client.get(f"/api/v1/clips/{exported.json()['id']}/file")
@@ -370,7 +405,6 @@ def test_offline_ranker_import_to_mp4_export(tmp_path, monkeypatch):
             output_path = connection.execute(
                 "SELECT output_path FROM clips WHERE id=?", (exported.json()["id"],)
             ).fetchone()["output_path"]
-        from app.media import probe_video
         metadata = probe_video(Path(output_path))
         assert abs(metadata["duration_seconds"] - 1.0) < 0.15
 
