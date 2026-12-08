@@ -71,3 +71,21 @@ npm run tauri:build
 ```
 
 Confirme a versão selecionada por `.python-version`, `.nvmrc` e `rust-toolchain.toml`. Para validação de mídia, instale FFmpeg/ffprobe e confirme com `ffmpeg -version` e `ffprobe -version`.
+
+## Validação local do PR #25 — 2026-12-08
+
+A preparação foi executada em checkout Windows isolado. O código da correção da fixture foi testado no commit `52e1385223cc332b9027731e517c5cee1bce6314`; esta atualização documental não altera esse código.
+
+- Python gerenciado pelo uv: 3.13.17; Node portátil oficial: 24.23.0; uv: 0.13.13; Rust/Cargo já instalados: 1.100.1.
+- API: `uv run --locked --python <python-3.13.17> python -m pytest` — 170 aprovados, 4 ignorados, 0 falhas.
+- Regressão de cancelamento e cache: 4 aprovados.
+- Desktop: `npm test` — 31 aprovados; `npm run build` — aprovado.
+- Segurança Python: `pip-audit` sem vulnerabilidades conhecidas; projeto local não publicado no PyPI foi excluído da auditoria.
+- Segurança Node: `npm audit --audit-level=high` — 0 vulnerabilidades.
+- Empacotamento do sidecar PyInstaller e verificação de disponibilidade do runtime Faster Whisper — aprovados; nenhum peso de modelo foi baixado.
+- Smoke test do sidecar empacotado — health respondeu e mutações sem autenticação ou só com token de bootstrap retornaram HTTP 401.
+- Aplicação Windows Tauri compilada em release. A geração MSI parou nas validações ICE do WiX porque o serviço Windows Installer não estava acessível neste ambiente isolado; nenhum serviço ou política foi alterado.
+- A instalação local de `cargo-audit` foi bloqueada ao compilar a dependência AWS-LC por erros de includes C; portanto não há resultado de auditoria Cargo local. A CI SBOM permanece a fonte para essa verificação.
+- O instalador oficial do Python retornou acesso negado (código Win32 5). O interpretador isolado do uv funcionou diretamente, sem registro global. O Rust fixo foi selecionado sem alterar a instalação local.
+
+No commit testado `52e1385`, Agent Context Packs concluiu com sucesso; Quality e SBOM ainda estavam em execução na última consulta. A atualização documental cria um novo HEAD, então a aprovação final depende dos checks desse novo HEAD. Resultados locais não substituem CI nem validação E2E Tauri/WebView2, que segue atribuída ao Copilot.
