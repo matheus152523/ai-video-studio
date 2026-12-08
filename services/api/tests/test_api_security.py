@@ -1,4 +1,5 @@
 import io
+import json
 import zipfile
 from pathlib import Path
 
@@ -6,6 +7,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import database
+from desktop_entry import main as desktop_main, validate_packaged_api_token
+
 from app.main import (
     API_SESSION_COOKIE,
     API_SESSION_TTL_SECONDS,
@@ -71,6 +74,22 @@ def test_sensitive_reads_require_an_authenticated_session(authenticated_api_clie
 def test_mutations_require_an_authenticated_session_before_validation(authenticated_api_client):
     response = authenticated_api_client.post("/api/v1/projects/restore")
     assert response.status_code == 401
+
+
+def test_master_token_alone_does_not_authenticate_resource_reads_or_mutations(
+    authenticated_api_client,
+):
+    headers = {
+        "Authorization": f"Bearer {API_TOKEN}",
+        "Origin": ALLOWED_ORIGIN,
+    }
+
+    assert authenticated_api_client.get("/api/v1/hardware", headers=headers).status_code == 401
+    assert authenticated_api_client.post(
+        "/api/v1/projects/restore",
+        headers=headers,
+        json={},
+    ).status_code == 401
 
 
 def test_bootstrap_rejects_malformed_credentials_and_untrusted_origins(authenticated_api_client):
@@ -178,8 +197,8 @@ def test_sessions_are_revoked_when_the_api_lifespan_restarts(tmp_path, monkeypat
         assert restarted.get("/api/v1/projects").status_code == 200
 
 
-def test_authenticated_media_range_and_backup_download_stream_without_exposing_source(
-    authenticated_api_client, monkeypatch
+def test_authenticated_range_subtitles_clip_and_backup_downloads(
+    authenticated_api_client, monkeypatch, tmp_path
 ):
     source_bytes = b"synthetic authorized source bytes"
     monkeypatch.setattr(
@@ -216,11 +235,79 @@ def test_authenticated_media_range_and_backup_download_stream_without_exposing_s
     assert ranged.content == source_bytes[2:8]
     assert ranged.headers["content-range"].startswith("bytes 2-7/")
 
+    transcript_id = "authenticated-transcript"
+    clip_id = "authenticated-clip"
+    clip_bytes = b"synthetic exported clip bytes"
+    clip_path = tmp_path / "exports" / project["id"] / f"{clip_id}.mp4"
+    clip_path.parent.mkdir(parents=True, exist_ok=True)
+    clip_path.write_bytes(clip_bytes)
+    alignment = {
+        "contract_version": "media-presentation-v1",
+        "canonical_domain": "player_presentation_seconds",
+        "media_origin_seconds": 0.0,
+        "media_origin_basis": "synthetic_fixture",
+        "audio_offset_seconds": 0.0,
+        "video_offset_seconds": 0.0,
+        "transcript_offset_seconds": 0.0,
+        "transcript_timestamp_basis": "synthetic_fixture",
+        "streams": {},
+    }
+    with database.connect() as connection:
+        connection.execute(
+            "UPDATE media SET timeline_alignment_json = ? WHERE id = ?",
+            (json.dumps(alignment), media["id"]),
+        )
+        connection.execute(
+            """INSERT INTO transcriptions (
+                id, media_id, language, language_probability, model_name, segments_json, created_at
+            ) VALUES (?, ?, 'en', 1.0, 'synthetic', ?, '2026-12-08T00:00:00+00:00')""",
+            (
+                transcript_id,
+                media["id"],
+                json.dumps([{"start": 0.5, "end": 1.5, "text": "Synthetic caption", "words": []}]),
+            ),
+        )
+        connection.execute(
+            """INSERT INTO clips (
+                id, project_id, media_id, start_seconds, end_seconds,
+                output_path, size_bytes, created_at
+            ) VALUES (?, ?, ?, 0.5, 1.5, ?, ?, '2026-12-08T00:00:00+00:00')""",
+            (clip_id, project["id"], media["id"], str(clip_path), len(clip_bytes)),
+        )
+
+    subtitles = authenticated_api_client.get(
+        f"/api/v1/transcriptions/{transcript_id}/subtitles?format=srt"
+    )
+    assert subtitles.status_code == 200
+    assert "Synthetic caption" in subtitles.text
+    assert "00:00:00,500 --> 00:00:01,500" in subtitles.text
+
+    clip_subtitles = authenticated_api_client.get(
+        f"/api/v1/clips/{clip_id}/subtitles?format=vtt"
+    )
+    assert clip_subtitles.status_code == 200
+    assert clip_subtitles.text.startswith("WEBVTT\n")
+    assert "Synthetic caption" in clip_subtitles.text
+    assert "00:00:00.000 --> 00:00:01.000" in clip_subtitles.text
+
+    clip_download = authenticated_api_client.get(f"/api/v1/clips/{clip_id}/file")
+    assert clip_download.status_code == 200
+    assert clip_download.content == clip_bytes
+    assert "attachment" in clip_download.headers["content-disposition"]
+    ranged_clip = authenticated_api_client.get(
+        f"/api/v1/clips/{clip_id}/file",
+        headers={"Range": "bytes=3-9"},
+    )
+    assert ranged_clip.status_code == 206
+    assert ranged_clip.content == clip_bytes[3:10]
+
     backup = authenticated_api_client.get(f"/api/v1/projects/{project['id']}/backup")
     assert backup.status_code == 200
     assert backup.headers["content-type"].startswith("application/zip")
     with zipfile.ZipFile(io.BytesIO(backup.content)) as archive:
-        assert any(name.startswith(f"media/{media['id']}/") for name in archive.namelist())
+        names = archive.namelist()
+        assert any(name.startswith(f"media/{media['id']}/") for name in names)
+        assert f"clips/{clip_id}.mp4" in names
     with database.connect() as connection:
         source_path = connection.execute(
             "SELECT stored_path FROM media WHERE id = ?", (media["id"],)
@@ -261,3 +348,44 @@ def test_explicit_development_bypass_is_loopback_only(monkeypatch):
         assert local_client.get("/api/v1/projects").status_code == 200
     with TestClient(app, client=("192.0.2.1", 50000)) as remote_client:
         assert remote_client.get("/api/v1/projects").status_code == 503
+
+
+def test_packaged_entrypoint_rejects_missing_or_malformed_token(monkeypatch, capsys):
+    monkeypatch.delenv("AI_VIDEO_STUDIO_API_TOKEN", raising=False)
+    monkeypatch.setattr("desktop_entry.uvicorn.run", lambda *args, **kwargs: pytest.fail("API started"))
+    assert desktop_main([]) == 2
+    assert "token" in capsys.readouterr().err.lower()
+
+    monkeypatch.setenv("AI_VIDEO_STUDIO_API_TOKEN", "not-a-token")
+    assert desktop_main([]) == 2
+    assert "not-a-token" not in capsys.readouterr().err
+
+
+def test_packaged_entrypoint_starts_only_with_256_bit_hex_token(monkeypatch):
+    calls = []
+    monkeypatch.setenv("AI_VIDEO_STUDIO_API_TOKEN", "d" * 64)
+    monkeypatch.setattr("desktop_entry.uvicorn.run", lambda *args, **kwargs: calls.append((args, kwargs)))
+    assert desktop_main([]) == 0
+    assert len(calls) == 1
+    assert calls[0][1]["host"] == "127.0.0.1"
+
+
+def test_packaged_token_validator_rejects_non_64_character_values():
+    for token in (None, "", "a" * 63, "a" * 65, "g" * 64):
+        with pytest.raises(ValueError):
+            validate_packaged_api_token(token)
+
+
+def test_cors_preflight_allows_authenticated_draft_saves(monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_API_TOKEN", "c" * 64)
+    response = TestClient(app).options(
+        "/api/v1/media/example/edit-draft",
+        headers={
+            "Origin": "tauri://localhost",
+            "Access-Control-Request-Method": "PUT",
+            "Access-Control-Request-Headers": "authorization,content-type",
+        },
+    )
+    assert response.status_code == 200
+    assert "PUT" in response.headers["access-control-allow-methods"]
+    assert "authorization" in response.headers["access-control-allow-headers"].lower()
