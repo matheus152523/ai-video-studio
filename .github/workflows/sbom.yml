@@ -25,13 +25,14 @@ jobs:
           toolchain: 1.100.1
       - name: Install the pinned uv lockfile tool
         run: python -m pip install uv==0.13.13
-      - name: Generate universal Python locks from the project metadata
+      - name: Verify versioned universal Python locks
         run: |
-          uv lock --project services/api
+          uv lock --project services/api --check
           uv export --project services/api --locked --extra dev --no-emit-project --format requirements.txt --output-file services/api/requirements-dev.lock
           uv export --project services/api --locked --extra desktop --no-emit-project --format requirements.txt --output-file services/api/requirements-desktop.lock
           uv export --project services/api --locked --extra transcription --no-emit-project --format requirements.txt --output-file services/api/requirements-transcription.lock
           uv export --project services/api --locked --group audit --no-emit-project --format requirements.txt --output-file services/api/requirements-audit.lock
+          git diff --exit-code -- services/api/uv.lock services/api/requirements-dev.lock services/api/requirements-desktop.lock services/api/requirements-transcription.lock services/api/requirements-audit.lock
           uv export --project services/api --locked --all-extras --no-emit-project --format requirements.txt --output-file .sbom-python-requirements.txt
           python -m pip install --target .sbom-python-packages --require-hashes -r .sbom-python-requirements.txt
       - name: Resolve desktop dependencies
