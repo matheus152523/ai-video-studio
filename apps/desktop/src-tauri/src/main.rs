@@ -33,6 +33,7 @@ fn main() {
                 let (mut events, child) = app
                     .shell()
                     .sidecar("ai-video-studio-api")?
+                    .set_process_group(true)
                     .env("AI_VIDEO_STUDIO_API_TOKEN", api_token)
                     .spawn()?;
                 app.manage(ApiProcess(Mutex::new(Some(child))));

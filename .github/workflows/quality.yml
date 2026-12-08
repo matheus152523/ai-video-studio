@@ -152,7 +152,8 @@ jobs:
               throw "Authorized malformed mutation unexpectedly passed validation."
             } catch { if ($_.Exception.Response.StatusCode.value__ -ne 422) { throw } }
           } finally {
-            if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
+            & taskkill.exe /PID $process.Id /T /F | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Could not stop the packaged sidecar process tree." }
           }
       - name: Build Windows MSI installer
         run: npm run tauri:build -- --bundles msi
