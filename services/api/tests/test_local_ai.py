@@ -498,6 +498,7 @@ def test_invalid_deterministic_worker_input_is_diagnosed_without_echoing_transcr
 
 
 def test_offline_ranker_import_transcription_to_mp4_export(tmp_path, monkeypatch):
+    import hashlib
     import shutil
     import subprocess
     from pathlib import Path
@@ -522,6 +523,7 @@ def test_offline_ranker_import_transcription_to_mp4_export(tmp_path, monkeypatch
         check=True,
         capture_output=True,
     )
+    source_digest_before = hashlib.sha256(source.read_bytes()).hexdigest()
     segments = [
         {"start": 0.0, "end": 5.0, "text": "Olá pessoal, sejam bem-vindos ao episódio de hoje."},
         {"start": 6.0, "end": 12.0, "text": "Você já se perguntou por que tantos projetos de software atrasam?"},
@@ -616,6 +618,8 @@ def test_offline_ranker_import_transcription_to_mp4_export(tmp_path, monkeypatch
         metadata = probe_video(Path(output_path))
         expected_duration = suggestion["end_seconds"] - suggestion["start_seconds"]
         assert abs(metadata["duration_seconds"] - expected_duration) < 0.15
+        assert source.exists(), "export must leave the user-selected source in place"
+        assert hashlib.sha256(source.read_bytes()).hexdigest() == source_digest_before
 
 
 def test_queued_local_highlight_task_can_be_cancelled(tmp_path, monkeypatch):
