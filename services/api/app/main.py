@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import hashlib
+import hmac
 import math
 import os
 import stat
@@ -147,6 +148,28 @@ class UploadSizeGuard:
         await self.app(scope, limited_receive, guarded_send)
 
 
+class LocalApiTokenGuard(BaseHTTPMiddleware):
+    """Require the desktop sidecar's per-process credential for state changes."""
+
+    async def dispatch(self, request: Request, call_next):
+        if request.method.upper() not in {"POST", "PUT", "PATCH", "DELETE"}:
+            return await call_next(request)
+
+        expected = os.environ.get("AI_VIDEO_STUDIO_API_TOKEN")
+        # The token is injected only by the packaged desktop shell. Leaving it
+        # unset keeps direct loopback development and automated tests usable.
+        if not expected:
+            return await call_next(request)
+        if len(expected) < 64:
+            return JSONResponse(status_code=503, content={"detail": "Local API security is misconfigured"})
+
+        authorization = request.headers.get("authorization", "")
+        scheme, separator, supplied = authorization.partition(" ")
+        if not separator or scheme.lower() != "bearer" or not hmac.compare_digest(supplied, expected):
+            return JSONResponse(status_code=401, content={"detail": "Authentication required for this local operation"})
+        return await call_next(request)
+
+
 class LocalOriginGuard(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         origin = request.headers.get("origin")
@@ -176,10 +199,11 @@ app.add_middleware(
     allow_origins=sorted(ALLOWED_ORIGINS),
     allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH", "DELETE"],
-    allow_headers=["Content-Type"],
+    allow_headers=["Content-Type", "Authorization"],
 )
 app.add_middleware(UploadSizeGuard)
 app.add_middleware(LocalOriginGuard)
+app.add_middleware(LocalApiTokenGuard)
 
 
 def now_iso() -> str:
