@@ -480,7 +480,6 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
             vertical_row = connection.execute(
                 "SELECT output_path FROM clips WHERE id = ?", (vertical.json()["id"],)
             ).fetchone()
-        from pathlib import Path
         from app.media import probe_video
         vertical_meta = probe_video(Path(vertical_row["output_path"]))
         assert (vertical_meta["width"], vertical_meta["height"]) == (720, 1280)
@@ -814,8 +813,6 @@ def test_running_transcription_stops_at_next_segment_boundary(tmp_path, monkeypa
     def fake_ffmpeg(arguments, **kwargs):
         Path(arguments[-1]).write_bytes(b"wav")
         return FinishedProcess()
-
-    from pathlib import Path
 
     monkeypatch.setattr("app.transcription.subprocess.Popen", fake_ffmpeg)
     from app.transcription import LocalTranscriptionCancelled, transcribe_media
