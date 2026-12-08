@@ -292,6 +292,127 @@ def test_deterministic_highlights_run_without_ollama_and_stay_within_media_durat
         assert payload["highlights"][0]["end_seconds"] == 30.0
 
 
+@pytest.mark.parametrize(
+    ("offset", "outside_interval", "inside_interval", "expected_interval"),
+    [
+        (2.0, (-5.0, -3.0), (1.0, 2.0), (3.0, 4.0)),
+        (-2.0, (0.0, 1.0), (3.0, 4.0), (1.0, 2.0)),
+    ],
+)
+def test_legacy_cache_fallback_is_labeled_and_filters_invalid_intervals(
+    tmp_path, monkeypatch, offset, outside_interval, inside_interval, expected_interval
+):
+    import hashlib
+
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    timeline_alignment = {
+        "contract_version": "media-presentation-v1",
+        "canonical_domain": "player_presentation_seconds",
+        "media_origin_seconds": 0.0,
+        "media_origin_basis": "fixture",
+        "audio_offset_seconds": offset,
+        "video_offset_seconds": 0.0,
+        "transcript_offset_seconds": offset,
+        "transcript_timestamp_basis": "fixture",
+        "streams": {"audio": None, "video": None},
+    }
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 30.0, "width": 1280, "height": 720,
+            "video_codec": "h264", "audio_codec": "aac",
+            "timeline_alignment": timeline_alignment,
+        },
+    )
+    with TestClient(app) as client:
+        transcription_id = _test_transcript(client)
+        with database.connect() as connection:
+            transcript = connection.execute(
+                "SELECT media_id, segments_json FROM transcriptions WHERE id=?",
+                (transcription_id,),
+            ).fetchone()
+            fingerprint = hashlib.sha256(transcript["segments_json"].encode("utf-8")).hexdigest()
+            invalid = {
+                "start_index": 0, "end_index": 0,
+                "start_seconds": outside_interval[0], "end_seconds": outside_interval[1],
+                "text": "outside media", "category": "story", "score": 70,
+                "rationale": "Old cached result outside the media.",
+            }
+            valid = {
+                "start_index": 0, "end_index": 1,
+                "start_seconds": inside_interval[0], "end_seconds": inside_interval[1],
+                "text": "valid interval", "category": "story", "score": 80,
+                "rationale": "This interval remains inside the media.",
+            }
+            reversed_interval = dict(valid, start_seconds=5.0, end_seconds=4.0)
+            connection.execute(
+                """
+                INSERT INTO local_highlight_cache (
+                    transcription_id, transcript_fingerprint, model_digest, model_name,
+                    engine_version, results_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    transcription_id, fingerprint, "legacy-fixture", "editor:latest",
+                    local_ai.ENGINE_VERSION,
+                    json.dumps([invalid, reversed_interval, valid]),
+                    "2026-12-07T00:00:00+00:00",
+                ),
+            )
+
+        fallback = client.get(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        assert fallback.status_code == 200, fallback.text
+        payload = fallback.json()
+        assert payload["ranker"] == "legacy"
+        assert payload["model_name"] == "editor:latest"
+        assert len(payload["highlights"]) == 1
+        actual = payload["highlights"][0]
+        assert (actual["start_seconds"], actual["end_seconds"]) == expected_interval
+
+        explicit_legacy = client.get(
+            f"/api/v1/transcriptions/{transcription_id}/highlights?ranker=legacy"
+        )
+        assert explicit_legacy.status_code == 200
+        assert explicit_legacy.json()["ranker"] == "legacy"
+
+
+@pytest.mark.parametrize("invalid_duration", ["not-a-duration", float("inf")])
+def test_highlight_analysis_returns_409_for_invalid_persisted_duration(
+    tmp_path, monkeypatch, invalid_duration
+):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 30.0, "width": 1280, "height": 720,
+            "video_codec": "h264", "audio_codec": "aac",
+            "timeline_alignment": {
+                "contract_version": "media-presentation-v1",
+                "canonical_domain": "player_presentation_seconds",
+                "media_origin_seconds": 0.0,
+                "media_origin_basis": "fixture",
+                "audio_offset_seconds": 0.0,
+                "video_offset_seconds": 0.0,
+                "transcript_offset_seconds": 0.0,
+                "transcript_timestamp_basis": "fixture",
+                "streams": {"audio": None, "video": None},
+            },
+        },
+    )
+    with TestClient(app) as client:
+        transcription_id = _test_transcript(client)
+        with database.connect() as connection:
+            media_id = connection.execute(
+                "SELECT media_id FROM transcriptions WHERE id=?", (transcription_id,)
+            ).fetchone()["media_id"]
+            connection.execute(
+                "UPDATE media SET duration_seconds=? WHERE id=?",
+                (invalid_duration, media_id),
+            )
+        response = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        assert response.status_code == 409, response.text
+
+
 def test_offline_ranker_import_transcription_to_mp4_export(tmp_path, monkeypatch):
     import shutil
     import subprocess
