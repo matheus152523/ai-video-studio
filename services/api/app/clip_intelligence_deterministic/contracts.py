@@ -10,6 +10,8 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Sequence
 
+from app.media_timeline import TimelineAlignment
+
 ENGINE_VERSION = "deterministic-ranker-v1"
 MAX_INPUT_SEGMENTS = 5000
 HARD_MAX_CLIP_SECONDS = 300.0
@@ -127,7 +129,7 @@ class TemporalAlignmentContext:
     corresponding modality offsets are explicitly finite numbers.
     """
 
-    timeline_basis: str = "transcript_relative_unverified"
+    timeline_basis: str = "transcript_local_seconds"
     transcript_offset_seconds: float | None = None
     audio_offset_seconds: float | None = None
     video_offset_seconds: float | None = None
@@ -171,13 +173,21 @@ class TemporalAlignmentContext:
         if modality == "audio":
             if not self.can_fuse_audio():
                 return None
-            assert self.audio_offset_seconds is not None and self.transcript_offset_seconds is not None
-            return ts + (self.audio_offset_seconds - self.transcript_offset_seconds)
+            alignment = TimelineAlignment(
+                audio_offset_seconds=self.audio_offset_seconds,
+                transcript_offset_seconds=self.transcript_offset_seconds,
+            )
+            player_seconds = alignment.to_media_time(ts, "audio")
+            return alignment.from_media_time(player_seconds, "transcript")
         if modality == "video":
             if not self.can_fuse_video():
                 return None
-            assert self.video_offset_seconds is not None and self.transcript_offset_seconds is not None
-            return ts + (self.video_offset_seconds - self.transcript_offset_seconds)
+            alignment = TimelineAlignment(
+                video_offset_seconds=self.video_offset_seconds,
+                transcript_offset_seconds=self.transcript_offset_seconds,
+            )
+            player_seconds = alignment.to_media_time(ts, "video")
+            return alignment.from_media_time(player_seconds, "transcript")
         raise DeterministicClipConfigError(f"Unsupported modality: {modality}")
 
 
@@ -470,7 +480,7 @@ class DeterministicClipCandidate:
     boundary_flags: dict[str, bool] = field(default_factory=dict)
     deduplication_meta: dict[str, float | None] = field(default_factory=dict)
     duplicate_of_start_seconds: float | None = None
-    timeline_basis: str = "transcript_relative_unverified"
+    timeline_basis: str = "transcript_local_seconds"
     engine_version: str = ENGINE_VERSION
 
     def to_local_highlight_dict(self) -> dict[str, Any]:
