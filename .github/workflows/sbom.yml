@@ -48,7 +48,7 @@ jobs:
         run: cargo metadata --locked --format-version 1 --manifest-path apps/desktop/src-tauri/Cargo.toml > cargo-metadata.json
       - name: Audit resolved Rust vulnerabilities and license policy
         run: |
-          cargo install cargo-audit --locked
+          cargo install cargo-audit --version 0.23.0 --locked
           cargo audit --file apps/desktop/src-tauri/Cargo.lock
           cargo install cargo-deny --version 0.22.3 --locked
           cargo deny --manifest-path apps/desktop/src-tauri/Cargo.toml check licenses
@@ -61,6 +61,31 @@ jobs:
           artifact-name: ai-video-studio-sbom
           upload-artifact-retention: 14
           upload-release-assets: false
+      - name: Record pinned audit tool versions
+        run: |
+          python - <<'PY'
+          import json
+          import subprocess
+          from pathlib import Path
+
+          commands = {
+              "python": ["python", "--version"],
+              "node": ["node", "--version"],
+              "npm": ["npm", "--version"],
+              "rustc": ["rustc", "--version"],
+              "cargo": ["cargo", "--version"],
+              "uv": ["uv", "--version"],
+              "cargo-audit": ["cargo", "audit", "--version"],
+              "cargo-deny": ["cargo", "deny", "--version"],
+          }
+          versions = {
+              name: subprocess.check_output(command, text=True).strip()
+              for name, command in commands.items()
+          }
+          Path("tool-versions.json").write_text(
+              json.dumps(versions, indent=2) + "\\n", encoding="utf-8"
+          )
+          PY
       - name: Record resolved dependency versions and digests
         run: |
           python -m pip list --path .sbom-python-packages --format=freeze | sort > python-resolved.txt
@@ -81,6 +106,7 @@ jobs:
               "services/api/requirements-audit.lock",
               "apps/desktop/package-lock.json",
               "apps/desktop/src-tauri/Cargo.lock",
+              "tool-versions.json",
               "python-resolved.txt",
               "python-licenses.json",
               "npm-dependencies.json",
@@ -123,6 +149,7 @@ jobs:
             services/api/requirements-audit.lock
             apps/desktop/package-lock.json
             apps/desktop/src-tauri/Cargo.lock
+            tool-versions.json
             python-resolved.txt
             python-licenses.json
             npm-dependencies.json
