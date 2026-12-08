@@ -33,3 +33,8 @@ Qualquer erro de segredo, certificado, cadeia, timestamp ou verificação Authen
 A assinatura válida identifica o publicador e preserva integridade desde a assinatura, mas não garante que SmartScreen deixe de mostrar aviso. Arquivos e certificados novos podem não ter reputação; a Store é a alternativa gratuita que assina MSIX após certificação. Um aviso do Windows não é resolvido por checksum ou atestação de build.
 
 Fontes: [SmartScreen e reputação](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation), [opções de assinatura Windows](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options), [assinatura MSIX](https://learn.microsoft.com/en-us/windows/msix/package/signing-package-overview), [guia de assinatura Tauri](https://v2.tauri.app/distribute/sign/windows/).
+
+
+## Revisão dos parâmetros de assinatura
+
+A ação de atestação está fixada em `actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d` (v4.2.1); seu parâmetro `subject-path` aceita uma lista de arquivos, permitindo atestar o MSI e o manifesto juntos. O workflow usa os campos Tauri v2 `certificateThumbprint`, `digestAlgorithm` e `timestampUrl`. O sidecar é verificado imediatamente depois da assinatura, antes do empacotamento. A limpeza do runner remove certificados importados durante a execução mesmo se a importação do PFX falhar parcialmente. A assinatura com certificado real permanece sem validação até haver credenciais legítimas e ambiente protegido aprovado.
