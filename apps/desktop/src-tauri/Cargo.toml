@@ -1,6 +1,7 @@
 [package]
 name = "ai-video-studio-desktop"
 version = "0.1.0"
+license = "AGPL-3.0-or-later"
 description = "AI Video Studio desktop shell"
 authors = ["AI Video Studio contributors"]
 edition = "2021"
