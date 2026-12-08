@@ -1,0 +1,35 @@
+name: Agent Context Packs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  context:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Test context generator
+        run: python -m unittest discover -s scripts -p test_generate_agent_context.py
+      - name: Generate context packs
+        run: python scripts/generate_agent_context.py --output agent-context-output
+      - name: Upload context packs
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-context-packs
+          path: agent-context-output/
+          retention-days: 7
+          if-no-files-found: error

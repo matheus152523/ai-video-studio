@@ -16,8 +16,9 @@ from typing import Callable
 from fastapi import HTTPException
 
 from .database import connect
+from .media_timeline import source_timeline_evidence
 
-ANALYZER_VERSION = "ffmpeg-scdet-scene-v1"
+ANALYZER_VERSION = "ffmpeg-scdet-scene-v2-timeline-evidence"
 DEFAULT_SENSITIVITY = 0.6
 DEFAULT_MIN_EVENT_GAP_SECONDS = 1.0
 MAX_ANALYSIS_LOG_BYTES = 8 * 1024 * 1024
@@ -213,7 +214,8 @@ def run_visual_analysis_task(task_id: str) -> None:
         connection.execute("BEGIN IMMEDIATE")
         task = connection.execute(
             """SELECT t.id, t.status, t.media_id, t.result_id, j.sensitivity,
-                      j.minimum_event_gap_seconds, m.stored_path, m.duration_seconds
+                      j.minimum_event_gap_seconds, m.stored_path, m.duration_seconds,
+                      m.timeline_alignment_json
                FROM tasks t JOIN visual_analysis_jobs j ON j.task_id=t.id
                JOIN media m ON m.id=t.media_id WHERE t.id=? AND t.kind='visual_analysis'""",
             (task_id,),
@@ -249,6 +251,12 @@ def run_visual_analysis_task(task_id: str) -> None:
         if _task_is_cancelled(task_id):
             raise VisualAnalysisCancelled()
         result["media_id"] = task["media_id"]
+        timeline = json.loads(task["timeline_alignment_json"]) if task["timeline_alignment_json"] else None
+        result["timeline_alignment"] = source_timeline_evidence(
+            timeline,
+            "video",
+            "video event timestamps are local to the first decoded frame (setpts=PTS-STARTPTS)",
+        )
         result["cached"] = False
         with connect() as connection:
             connection.execute("BEGIN IMMEDIATE")

@@ -428,7 +428,7 @@ def test_ffmpeg_stderr_is_bounded(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg is required to create an offset audio container")
-def test_silence_timestamps_preserve_audio_stream_offset(tmp_path, monkeypatch):
+def test_silence_timestamps_are_local_to_audio_stream_origin(tmp_path, monkeypatch):
     monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
     source = tmp_path / "source.wav"
     _write_synthetic_audio(source)
@@ -445,8 +445,8 @@ def test_silence_timestamps_preserve_audio_stream_offset(tmp_path, monkeypatch):
 
     assert len(analysis["silence_intervals"]) == 1
     silence = analysis["silence_intervals"][0]
-    assert abs(silence["start_seconds"] - 0.9) < 0.1
-    assert abs(silence["end_seconds"] - 1.7) < 0.1
+    assert abs(silence["start_seconds"] - 0.4) < 0.1
+    assert abs(silence["end_seconds"] - 1.2) < 0.1
 
 
 @pytest.mark.skipif(os.name == "nt" or shutil.which("ffmpeg") is None, reason="POSIX signaling and FFmpeg are required")

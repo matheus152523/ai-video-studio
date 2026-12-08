@@ -11,7 +11,7 @@ from typing import Callable
 OLLAMA_HOST = "127.0.0.1"
 OLLAMA_PORT = 11434
 ENGINE_VERSION = "context-ranker-v1"
-METADATA_ENGINE_VERSION = "clip-metadata-v1"
+METADATA_ENGINE_VERSION = "clip-metadata-v2-player-timeline"
 METADATA_STYLES = {"balanced", "curiosity", "educational", "playful"}
 CHUNK_SIZE = 100
 CHUNK_OVERLAP = 12
