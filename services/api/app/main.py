@@ -214,6 +214,15 @@ def _validated_timeline_alignment(raw: str | None) -> MediaTimelineAlignmentRead
     except (TypeError, ValueError, json.JSONDecodeError):
         return None
 
+def _validated_media_duration(raw: object) -> float:
+    try:
+        duration = float(raw)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise HTTPException(status_code=409, detail="The physical media duration is unavailable.") from error
+    if not math.isfinite(duration) or duration <= 0:
+        raise HTTPException(status_code=409, detail="The physical media duration is unavailable.")
+    return duration
+
 
 def _ensure_media_timeline_alignment(connection, media_id: str) -> MediaTimelineAlignmentRead | None:
     row = connection.execute(
@@ -1054,19 +1063,19 @@ def get_local_highlights(
         )
         row = connection.execute(
             """
-            SELECT model_name, results_json, created_at
+            SELECT model_name, engine_version, results_json, created_at
             FROM local_highlight_cache
             WHERE transcription_id=? AND transcript_fingerprint=? AND engine_version=?
             ORDER BY created_at DESC LIMIT 1
             """,
             (transcription_id, fingerprint, engine_version),
         ).fetchone()
-        # Existing installations may only have legacy results. Keep them readable
-        # until the new offline ranker has generated a result for this transcript.
+        # Old projects may only contain legacy cache entries. Keep them readable,
+        # and explicitly label the actual ranker in the response.
         if not row and ranker == "deterministic":
             row = connection.execute(
                 """
-                SELECT model_name, results_json, created_at
+                SELECT model_name, engine_version, results_json, created_at
                 FROM local_highlight_cache
                 WHERE transcription_id=? AND transcript_fingerprint=?
                 ORDER BY created_at DESC LIMIT 1
@@ -1075,24 +1084,72 @@ def get_local_highlights(
             ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="No local contextual analysis is saved for this transcript.")
-    highlights = json.loads(row["results_json"])
+    cached_highlights = json.loads(row["results_json"])
     offset = alignment.transcript_offset_seconds if alignment else None
     timestamp_basis = "transcript_local_seconds"
+    timeline = None
+    duration = None
     if offset is not None:
-        duration = float(transcript["duration_seconds"])
-        for highlight in highlights:
-            start = max(0.0, float(highlight["start_seconds"]) + offset)
-            end = min(duration, float(highlight["end_seconds"]) + offset)
-            highlight["start_seconds"] = min(duration, round(start, 3))
-            highlight["end_seconds"] = min(duration, round(end, 3))
-            duplicate = highlight.get("duplicate_of_start_seconds")
-            if duplicate is not None:
-                duplicate_time = min(duration, max(0.0, float(duplicate) + offset))
-                highlight["duplicate_of_start_seconds"] = min(duration, round(duplicate_time, 3))
+        try:
+            offset = float(offset)
+        except (TypeError, ValueError, OverflowError) as error:
+            raise HTTPException(status_code=409, detail="Transcript-to-player alignment is invalid.") from error
+        if not math.isfinite(offset):
+            raise HTTPException(status_code=409, detail="Transcript-to-player alignment is invalid.")
+        duration = _validated_media_duration(transcript["duration_seconds"])
+        timeline = TimelineAlignment(transcript_offset_seconds=offset)
         timestamp_basis = "player_presentation_seconds"
+
+    highlights = []
+    for cached in cached_highlights:
+        try:
+            start = float(cached["start_seconds"])
+            end = float(cached["end_seconds"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if not math.isfinite(start) or not math.isfinite(end) or end <= start:
+            continue
+        if timeline is not None and duration is not None:
+            start = max(0.0, timeline.to_media_time(start, "transcript"))
+            end = min(duration, timeline.to_media_time(end, "transcript"))
+            if not math.isfinite(start) or not math.isfinite(end) or end <= start:
+                continue
+            start = min(duration, round(start, 3))
+            end = min(duration, round(end, 3))
+            if end <= start:
+                continue
+        item = dict(cached)
+        item["start_seconds"] = start
+        item["end_seconds"] = end
+        duplicate = item.get("duplicate_of_start_seconds")
+        if duplicate is not None and timeline is not None and duration is not None:
+            try:
+                duplicate_time = timeline.to_media_time(float(duplicate), "transcript")
+            except (TypeError, ValueError, OverflowError):
+                item["duplicate_of_start_seconds"] = None
+            else:
+                if math.isfinite(duplicate_time):
+                    duplicate_time = min(duration, max(0.0, duplicate_time))
+                    item["duplicate_of_start_seconds"] = min(duration, round(duplicate_time, 3))
+                else:
+                    item["duplicate_of_start_seconds"] = None
+        elif duplicate is not None:
+            try:
+                duplicate_time = float(duplicate)
+                item["duplicate_of_start_seconds"] = duplicate_time if math.isfinite(duplicate_time) else None
+            except (TypeError, ValueError, OverflowError):
+                item["duplicate_of_start_seconds"] = None
+        highlights.append(item)
+
+    resolved_ranker = (
+        "deterministic"
+        if row["engine_version"] == DETERMINISTIC_RANKER_VERSION
+        else "legacy"
+    )
     return LocalHighlightsRead(
         transcription_id=transcription_id,
         model_name=row["model_name"],
+        ranker=resolved_ranker,
         transcript_fingerprint=fingerprint,
         generated_at=row["created_at"],
         cached=True,
@@ -1100,6 +1157,7 @@ def get_local_highlights(
         timeline_alignment=alignment,
         highlights=highlights,
     )
+
 
 
 @app.post(
@@ -1149,9 +1207,14 @@ def start_local_highlight_analysis(
                 status_code=409,
                 detail="Transcript-to-player alignment is unknown. Reinspect or reimport this media before generating clips.",
             )
-        duration_seconds = float(transcript["duration_seconds"])
-        if not math.isfinite(duration_seconds) or duration_seconds <= 0:
-            raise HTTPException(status_code=409, detail="The physical media duration is unavailable.")
+        duration_seconds = _validated_media_duration(transcript["duration_seconds"])
+        offset = alignment.transcript_offset_seconds
+        try:
+            offset = float(offset)
+        except (TypeError, ValueError, OverflowError) as error:
+            raise HTTPException(status_code=409, detail="Transcript-to-player alignment is invalid.") from error
+        if not math.isfinite(offset):
+            raise HTTPException(status_code=409, detail="Transcript-to-player alignment is invalid.")
         segments = json.loads(transcript["segments_json"])
         if not segments:
             raise HTTPException(status_code=422, detail="The transcript has no segments to analyze.")
