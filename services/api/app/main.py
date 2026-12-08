@@ -1039,7 +1039,7 @@ def get_local_highlights(
 
     with connect() as connection:
         transcript = connection.execute(
-            """SELECT t.media_id, t.segments_json, m.timeline_alignment_json
+            """SELECT t.media_id, t.segments_json, m.timeline_alignment_json, m.duration_seconds
                FROM transcriptions AS t JOIN media AS m ON m.id=t.media_id WHERE t.id=?""",
             (transcription_id,),
         ).fetchone()
@@ -1079,12 +1079,16 @@ def get_local_highlights(
     offset = alignment.transcript_offset_seconds if alignment else None
     timestamp_basis = "transcript_local_seconds"
     if offset is not None:
+        duration = float(transcript["duration_seconds"])
         for highlight in highlights:
-            highlight["start_seconds"] = round(float(highlight["start_seconds"]) + offset, 3)
-            highlight["end_seconds"] = round(float(highlight["end_seconds"]) + offset, 3)
+            start = max(0.0, float(highlight["start_seconds"]) + offset)
+            end = min(duration, float(highlight["end_seconds"]) + offset)
+            highlight["start_seconds"] = min(duration, round(start, 3))
+            highlight["end_seconds"] = min(duration, round(end, 3))
             duplicate = highlight.get("duplicate_of_start_seconds")
             if duplicate is not None:
-                highlight["duplicate_of_start_seconds"] = round(float(duplicate) + offset, 3)
+                duplicate_time = min(duration, max(0.0, float(duplicate) + offset))
+                highlight["duplicate_of_start_seconds"] = min(duration, round(duplicate_time, 3))
         timestamp_basis = "player_presentation_seconds"
     return LocalHighlightsRead(
         transcription_id=transcription_id,
