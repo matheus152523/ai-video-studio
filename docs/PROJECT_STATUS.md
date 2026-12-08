@@ -55,7 +55,7 @@ Aguardar os checks de Quality, SBOM e Agent Context Packs do HEAD final do PR #2
 API, a partir de `services/api`:
 
 ```powershell
-uv sync --locked --group dev
+uv sync --locked --extra dev
 uv run --locked pytest
 uv run --locked pytest tests/test_transcription_model_cache.py
 ```
