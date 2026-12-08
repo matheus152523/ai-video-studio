@@ -4,12 +4,12 @@
 **Repositório:** [matheus152523/ai-video-studio](https://github.com/matheus152523/ai-video-studio)
 **Main:** `5dddea3969ee3111cc99c590bc92fce8f3317b77` — base conhecida após PR #14.
 **PR #23:** integração Creator Alpha, branch base de trabalho; HEAD conhecido `d6d6199464f0d9cfd7ac116f9a38c7d8586322ec`.
-**PR #25:** [Reprodutibilidade e estabilidade Creator Alpha](https://github.com/matheus152523/ai-video-studio/pull/25), branch `codex/creator-alpha-stability-locks`, aberta, sem merge. HEAD verificado antes desta atualização: `8d81fc14c612737c7135ca90c097587bde1efa3d`.
+**PR #25:** [Reprodutibilidade e estabilidade Creator Alpha](https://github.com/matheus152523/ai-video-studio/pull/25), branch `codex/creator-alpha-stability-locks`, aberta, sem merge. HEAD verificado: `027c313f8db1db20d51a1a3cafb9ee399ec8fecf`.
 **Estado:** desenvolvimento ativo; sem release público.
 
 ## Integração atual — PRs #24 e #25
 
-Branch independente: `codex/creator-alpha-integrated-validation`, criada a partir do HEAD `d6d6199464f0d9cfd7ac116f9a38c7d8586322ec` do PR #23. Reúne o E2E Tauri/WebView2 do PR #24 (`397b33f442f8401223af26703bb470b9d1b59fae`) e os lockfiles/cache/benchmark do PR #25 (`027c313f8db1db20d51a1a3cafb9ee399ec8fecf`). Nenhuma alteração foi feita em `main`; o PR de integração e a CI do seu SHA final ainda serão publicados.
+Branch independente: `codex/creator-alpha-integrated-validation`, criada a partir do HEAD `d6d6199464f0d9cfd7ac116f9a38c7d8586322ec` do PR #23. Reúne o E2E Tauri/WebView2 do PR #24 (`397b33f442f8401223af26703bb470b9d1b59fae`) e os lockfiles/cache/benchmark do PR #25 (`027c313f8db1db20d51a1a3cafb9ee399ec8fecf`). Nenhuma alteração foi feita em `main`. O [PR #26](https://github.com/matheus152523/ai-video-studio/pull/26) está aberto para revisão contra `codex/creator-alpha-integration`; a CI do HEAD final do PR precisa ser confirmada antes de declarar aprovação.
 
 A integração preserva a correção CORS para respostas de autenticação, o middleware de autenticação local, o teste E2E Windows, os locks Python/npm/Cargo, cache e cancelamento Faster Whisper e o benchmark visual obrigatório. O conflito no SBOM foi resolvido mantendo os pins por arquivo (`.nvmrc`, `.python-version`, `rust-toolchain.toml`), o audit do lock E2E e a instalação Python com hashes. O E2E agora usa os mesmos pins Node/Python/Rust do restante da CI.
 
