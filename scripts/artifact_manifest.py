@@ -21,6 +21,8 @@ def _relative_path(root: Path, relative: str) -> Path:
     if not isinstance(relative, str) or not relative or "\\" in relative:
         raise ManifestError("Manifest paths must be non-empty POSIX relative paths.")
     pure = PurePosixPath(relative)
+    if pure.as_posix() != relative:
+        raise ManifestError("Manifest paths must use canonical POSIX relative spelling.")
     if pure.is_absolute() or any(part in ("", ".", "..") for part in pure.parts):
         raise ManifestError("Manifest contains an unsafe relative path.")
     candidate = root.joinpath(*pure.parts)
@@ -38,6 +40,8 @@ def _safe_output_path(root: Path, relative: str) -> Path:
     if not isinstance(relative, str) or not relative or "\\" in relative:
         raise ManifestError("Manifest output must be a POSIX relative path.")
     pure = PurePosixPath(relative)
+    if pure.as_posix() != relative:
+        raise ManifestError("Manifest paths must use canonical POSIX relative spelling.")
     if pure.is_absolute() or any(part in ("", ".", "..") for part in pure.parts):
         raise ManifestError("Manifest output path is unsafe.")
     candidate = root.joinpath(*pure.parts)
