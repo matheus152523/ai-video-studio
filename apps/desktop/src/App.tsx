@@ -1,6 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { suggestSpeechCuts } from "./speechGaps.mjs";
 import { isTauri } from "@tauri-apps/api/core";
+import { buildClipExportPayload } from "./batchExportPayload.mjs";
 import { splitInterval, subtractInterval } from "./timelineCuts.mjs";
 import { appendCaptionPreset, parseCaptionPresets, removeCaptionPreset, type CaptionPreset } from "./captionPresets.mjs";
 import { isPlayerPresentationTimestampBasis, toPlayerPresentationSeconds } from "./mediaTimeline.mjs";
@@ -955,7 +956,7 @@ export default function App() {
         const response = await fetch(`${API}/projects/${projectId}/media/${queued.mediaId}/clips`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ start_seconds: queued.start, end_seconds: queued.end, aspect_ratio: queued.aspectRatio }),
+          body: JSON.stringify(buildClipExportPayload(queued)),
         });
         if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível renderizar um dos cortes."));
         completed += 1;
