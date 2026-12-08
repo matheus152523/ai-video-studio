@@ -9,14 +9,14 @@ from app import database, local_ai
 from app.main import app
 
 
-def _test_transcript(client):
+def _test_transcript(client, source_bytes=None, segments=None):
     project = client.post("/api/v1/projects", json={"name": "Local AI test"}).json()
     media = client.post(
         f"/api/v1/projects/{project['id']}/media",
-        files={"file": ("source.mp4", b"local synthetic media", "video/mp4")},
+        files={"file": ("source.mp4", source_bytes or b"local synthetic media", "video/mp4")},
     )
     assert media.status_code == 201
-    segments = [
+    segments = segments or [
         {"start": 2.0, "end": 3.0, "text": "A character starts telling a story."},
         {"start": 3.0, "end": 5.0, "text": "The unexpected ending changes the meaning."},
         {"start": 5.0, "end": 6.0, "text": "Everyone laughs at the conclusion."},
@@ -121,6 +121,17 @@ def test_local_highlights_run_as_task_cache_and_invalidate_after_transcript_edit
             "height": 720,
             "video_codec": "h264",
             "audio_codec": "aac",
+            "timeline_alignment": {
+                "contract_version": "media-presentation-v1",
+                "canonical_domain": "player_presentation_seconds",
+                "media_origin_seconds": 0.0,
+                "media_origin_basis": "fixture",
+                "audio_offset_seconds": 0.0,
+                "video_offset_seconds": 0.0,
+                "transcript_offset_seconds": 0.0,
+                "transcript_timestamp_basis": "fixture",
+                "streams": {"audio": None, "video": None},
+            },
         },
     )
     monkeypatch.setattr(local_ai, "resolve_model", lambda: local_ai.LocalModel("editor:latest", "digest-1"))
@@ -146,7 +157,7 @@ def test_local_highlights_run_as_task_cache_and_invalidate_after_transcript_edit
     monkeypatch.setattr(local_ai, "suggest_highlights", fake_suggest)
     with TestClient(app) as client:
         transcription_id = _test_transcript(client)
-        started = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        started = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights?ranker=legacy")
         assert started.status_code == 202, started.text
         task = started.json()
         for _ in range(100):
@@ -157,13 +168,13 @@ def test_local_highlights_run_as_task_cache_and_invalidate_after_transcript_edit
             time.sleep(0.02)
         assert state.json()["status"] == "completed", state.text
 
-        results = client.get(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        results = client.get(f"/api/v1/transcriptions/{transcription_id}/highlights?ranker=legacy")
         assert results.status_code == 200
         assert results.json()["cached"] is True
         assert results.json()["highlights"][0]["category"] == "story"
         assert len(generated) == 1
 
-        cached_task = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        cached_task = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights?ranker=legacy")
         assert cached_task.status_code == 202
         assert cached_task.json()["status"] == "completed"
         assert len(generated) == 1
@@ -173,9 +184,9 @@ def test_local_highlights_run_as_task_cache_and_invalidate_after_transcript_edit
             json={"text": "The ending changes after the reveal."},
         )
         assert edited.status_code == 200
-        assert client.get(f"/api/v1/transcriptions/{transcription_id}/highlights").status_code == 404
+        assert client.get(f"/api/v1/transcriptions/{transcription_id}/highlights?ranker=legacy").status_code == 404
 
-        rerun = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        rerun = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights?ranker=legacy")
         assert rerun.status_code == 202
         rerun_task = rerun.json()
         assert rerun_task["status"] in {"queued", "running", "completed"}
@@ -202,6 +213,17 @@ def test_local_highlight_analysis_requires_a_configured_model(tmp_path, monkeypa
             "height": 180,
             "video_codec": "h264",
             "audio_codec": None,
+            "timeline_alignment": {
+                "contract_version": "media-presentation-v1",
+                "canonical_domain": "player_presentation_seconds",
+                "media_origin_seconds": 0.0,
+                "media_origin_basis": "fixture",
+                "audio_offset_seconds": 0.0,
+                "video_offset_seconds": 0.0,
+                "transcript_offset_seconds": 0.0,
+                "transcript_timestamp_basis": "fixture",
+                "streams": {"audio": None, "video": None},
+            },
         },
     )
     monkeypatch.setattr(
@@ -211,8 +233,389 @@ def test_local_highlight_analysis_requires_a_configured_model(tmp_path, monkeypa
     )
     with TestClient(app) as client:
         transcription_id = _test_transcript(client)
-        response = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        response = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights?ranker=legacy")
         assert response.status_code == 503
+
+
+def test_deterministic_highlights_run_without_ollama_and_stay_within_media_duration(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 30.0,
+            "width": 1280,
+            "height": 720,
+            "video_codec": "h264",
+            "audio_codec": "aac",
+            "timeline_alignment": {
+                "contract_version": "media-presentation-v1",
+                "canonical_domain": "player_presentation_seconds",
+                "media_origin_seconds": 0.0,
+                "media_origin_basis": "fixture",
+                "audio_offset_seconds": 0.5,
+                "video_offset_seconds": 0.0,
+                "transcript_offset_seconds": 0.5,
+                "transcript_timestamp_basis": "fixture",
+                "streams": {"audio": None, "video": None},
+            },
+        },
+    )
+    monkeypatch.setattr(
+        local_ai,
+        "resolve_model",
+        lambda: (_ for _ in ()).throw(AssertionError("default ranker must not require Ollama")),
+    )
+
+    def fake_deterministic(segments, *, config=None, alignment=None, on_progress=None, **kwargs):
+        if on_progress:
+            on_progress(50.0)
+        return [{
+            "start_index": 0,
+            "end_index": 0,
+            "start_seconds": 28.0,
+            "end_seconds": 36.0,
+            "text": "A complete moment reaches the end.",
+            "category": "story",
+            "score": 82,
+            "rationale": "A clear ending completes the story.",
+        }]
+
+    monkeypatch.setattr("app.ai_tasks.suggest_deterministic_highlights", fake_deterministic)
+    with TestClient(app) as client:
+        transcription_id = _test_transcript(client)
+        started = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        assert started.status_code == 202, started.text
+        task = started.json()
+        assert task["status"] in {"queued", "running", "completed"}
+        for _ in range(100):
+            state = client.get(f"/api/v1/tasks/{task['id']}")
+            if state.json()["status"] in {"completed", "failed", "cancelled"}:
+                break
+            time.sleep(0.02)
+        assert state.json()["status"] == "completed", state.text
+
+        result = client.get(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        assert result.status_code == 200, result.text
+        payload = result.json()
+        assert payload["model_name"] == "deterministic-ranker-v1"
+        assert payload["timestamp_basis"] == "player_presentation_seconds"
+        assert payload["highlights"][0]["start_seconds"] == 28.5
+        assert payload["highlights"][0]["end_seconds"] == 30.0
+
+
+@pytest.mark.parametrize(
+    ("offset", "outside_interval", "inside_interval", "expected_interval"),
+    [
+        (2.0, (-5.0, -3.0), (1.0, 2.0), (3.0, 4.0)),
+        (-2.0, (0.0, 1.0), (3.0, 4.0), (1.0, 2.0)),
+    ],
+)
+def test_legacy_cache_fallback_is_labeled_and_filters_invalid_intervals(
+    tmp_path, monkeypatch, offset, outside_interval, inside_interval, expected_interval
+):
+    import hashlib
+
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    timeline_alignment = {
+        "contract_version": "media-presentation-v1",
+        "canonical_domain": "player_presentation_seconds",
+        "media_origin_seconds": 0.0,
+        "media_origin_basis": "fixture",
+        "audio_offset_seconds": offset,
+        "video_offset_seconds": 0.0,
+        "transcript_offset_seconds": offset,
+        "transcript_timestamp_basis": "fixture",
+        "streams": {"audio": None, "video": None},
+    }
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 30.0, "width": 1280, "height": 720,
+            "video_codec": "h264", "audio_codec": "aac",
+            "timeline_alignment": timeline_alignment,
+        },
+    )
+    with TestClient(app) as client:
+        transcription_id = _test_transcript(client)
+        with database.connect() as connection:
+            transcript = connection.execute(
+                "SELECT media_id, segments_json FROM transcriptions WHERE id=?",
+                (transcription_id,),
+            ).fetchone()
+            fingerprint = hashlib.sha256(transcript["segments_json"].encode("utf-8")).hexdigest()
+            invalid = {
+                "start_index": 0, "end_index": 0,
+                "start_seconds": outside_interval[0], "end_seconds": outside_interval[1],
+                "text": "outside media", "category": "story", "score": 70,
+                "rationale": "Old cached result outside the media.",
+            }
+            valid = {
+                "start_index": 0, "end_index": 1,
+                "start_seconds": inside_interval[0], "end_seconds": inside_interval[1],
+                "text": "valid interval", "category": "story", "score": 80,
+                "rationale": "This interval remains inside the media.",
+            }
+            reversed_interval = dict(valid, start_seconds=5.0, end_seconds=4.0)
+            connection.execute(
+                """
+                INSERT INTO local_highlight_cache (
+                    transcription_id, transcript_fingerprint, model_digest, model_name,
+                    engine_version, results_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    transcription_id, fingerprint, "legacy-fixture", "editor:latest",
+                    local_ai.ENGINE_VERSION,
+                    json.dumps([invalid, reversed_interval, valid]),
+                    "2026-12-07T00:00:00+00:00",
+                ),
+            )
+
+        fallback = client.get(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        assert fallback.status_code == 200, fallback.text
+        payload = fallback.json()
+        assert payload["ranker"] == "legacy"
+        assert payload["model_name"] == "editor:latest"
+        assert len(payload["highlights"]) == 1
+        actual = payload["highlights"][0]
+        assert (actual["start_seconds"], actual["end_seconds"]) == expected_interval
+
+        explicit_legacy = client.get(
+            f"/api/v1/transcriptions/{transcription_id}/highlights?ranker=legacy"
+        )
+        assert explicit_legacy.status_code == 200
+        assert explicit_legacy.json()["ranker"] == "legacy"
+
+
+@pytest.mark.parametrize("invalid_duration", ["not-a-duration", float("inf")])
+def test_highlight_analysis_returns_409_for_invalid_persisted_duration(
+    tmp_path, monkeypatch, invalid_duration
+):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 30.0, "width": 1280, "height": 720,
+            "video_codec": "h264", "audio_codec": "aac",
+            "timeline_alignment": {
+                "contract_version": "media-presentation-v1",
+                "canonical_domain": "player_presentation_seconds",
+                "media_origin_seconds": 0.0,
+                "media_origin_basis": "fixture",
+                "audio_offset_seconds": 0.0,
+                "video_offset_seconds": 0.0,
+                "transcript_offset_seconds": 0.0,
+                "transcript_timestamp_basis": "fixture",
+                "streams": {"audio": None, "video": None},
+            },
+        },
+    )
+    with TestClient(app) as client:
+        transcription_id = _test_transcript(client)
+        with database.connect() as connection:
+            media_id = connection.execute(
+                "SELECT media_id FROM transcriptions WHERE id=?", (transcription_id,)
+            ).fetchone()["media_id"]
+            connection.execute(
+                "UPDATE media SET duration_seconds=? WHERE id=?",
+                (invalid_duration, media_id),
+            )
+        response = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        assert response.status_code == 409, response.text
+
+
+def test_invalid_deterministic_worker_input_is_diagnosed_without_echoing_transcript(tmp_path, monkeypatch):
+    import hashlib
+    from app.ai_tasks import run_local_highlight_task
+
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 30.0, "width": 1280, "height": 720,
+            "video_codec": "h264", "audio_codec": "aac",
+            "timeline_alignment": {
+                "contract_version": "media-presentation-v1",
+                "canonical_domain": "player_presentation_seconds",
+                "media_origin_seconds": 0.0,
+                "media_origin_basis": "fixture",
+                "audio_offset_seconds": 0.0,
+                "video_offset_seconds": 0.0,
+                "transcript_offset_seconds": 0.0,
+                "transcript_timestamp_basis": "fixture",
+                "streams": {"audio": None, "video": None},
+            },
+        },
+    )
+    private_text = "PRIVATE_TRANSCRIPT_SENTINEL"
+    invalid_segments = [{"start": 7.0, "end": 6.0, "text": private_text}]
+    with TestClient(app) as client:
+        transcription_id = _test_transcript(client)
+        task_id = "invalid-ranker-worker-input"
+        timestamp = "2026-12-07T00:00:00+00:00"
+        raw_segments = json.dumps(invalid_segments)
+        fingerprint = hashlib.sha256(raw_segments.encode("utf-8")).hexdigest()
+        with database.connect() as connection:
+            transcript = connection.execute(
+                "SELECT media_id FROM transcriptions WHERE id=?", (transcription_id,)
+            ).fetchone()
+            connection.execute(
+                "UPDATE transcriptions SET segments_json=? WHERE id=?",
+                (raw_segments, transcription_id),
+            )
+            media = connection.execute(
+                "SELECT project_id FROM media WHERE id=?", (transcript["media_id"],)
+            ).fetchone()
+            connection.execute(
+                """
+                INSERT INTO tasks (
+                    id, kind, project_id, media_id, status, progress, message,
+                    error_message, result_id, created_at, updated_at
+                ) VALUES (?, 'highlight_analysis', ?, ?, 'queued', 0, ?, NULL, NULL, ?, ?)
+                """,
+                (task_id, media["project_id"], transcript["media_id"], "Queued", timestamp, timestamp),
+            )
+            connection.execute(
+                """
+                INSERT INTO local_highlight_jobs (
+                    task_id, transcription_id, transcript_fingerprint, model_name, model_digest
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    task_id, transcription_id, fingerprint,
+                    "deterministic-ranker-v1", "deterministic-ranker-v1",
+                ),
+            )
+
+        run_local_highlight_task(task_id)
+        with database.connect() as connection:
+            failed = connection.execute(
+                "SELECT status, error_message FROM tasks WHERE id=?", (task_id,)
+            ).fetchone()
+        assert failed["status"] == "failed"
+        assert "DeterministicClipInputError" in failed["error_message"]
+        assert private_text not in failed["error_message"]
+
+
+def test_offline_ranker_import_transcription_to_mp4_export(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    from app.media import probe_video
+
+    ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        pytest.skip("FFmpeg and ffprobe are required for the media integration check.")
+
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    source = tmp_path / "ranker-source.mp4"
+    subprocess.run(
+        [
+            ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "color=c=teal:s=160x120:r=24:d=72",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=72",
+            "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+            str(source),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    segments = [
+        {"start": 0.0, "end": 5.0, "text": "Olá pessoal, sejam bem-vindos ao episódio de hoje."},
+        {"start": 6.0, "end": 12.0, "text": "Você já se perguntou por que tantos projetos de software atrasam?"},
+        {"start": 12.2, "end": 20.0, "text": "O problema é que as equipes começam a codificar antes de validar os contratos de dados."},
+        {"start": 20.3, "end": 28.0, "text": "Por isso que a arquitetura modular com testes determinísticos economiza semanas de retrabalho!"},
+        {"start": 30.0, "end": 38.0, "text": "Vamos agora comentar sobre o clima desta semana na cidade."},
+        {"start": 38.5, "end": 46.0, "text": "Parece que vai chover bastante durante a tarde."},
+        {"start": 48.0, "end": 55.0, "text": "Na verdade, existe uma segunda técnica essencial para escalar sistemas locais."},
+        {"start": 55.3, "end": 63.0, "text": "Quando você limita a geração de candidatos com complexidade linear, o processamento roda em milissegundos."},
+        {"start": 63.2, "end": 71.0, "text": "Esse resultado garante previsibilidade mesmo em podcasts de três horas."},
+    ]
+
+    def fake_transcription_worker(task_id):
+        with database.connect() as connection:
+            task = connection.execute("SELECT media_id FROM tasks WHERE id=?", (task_id,)).fetchone()
+            transcript_id = "offline-e2e-transcript"
+            connection.execute(
+                """
+                INSERT INTO transcriptions (
+                    id, media_id, language, language_probability, model_name,
+                    segments_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (transcript_id, task["media_id"], "en", 0.99, "test-transcriber",
+                 json.dumps(segments), "2026-12-07T00:00:00+00:00"),
+            )
+            connection.execute(
+                "UPDATE tasks SET status='completed', progress=100, result_id=?, updated_at=? WHERE id=?",
+                (transcript_id, "2026-12-07T00:00:00+00:00", task_id),
+            )
+
+    monkeypatch.setattr("app.main.transcription_setup_error", lambda: None)
+    monkeypatch.setattr("app.main.run_transcription_task", fake_transcription_worker)
+    monkeypatch.setattr(
+        local_ai, "resolve_model",
+        lambda: (_ for _ in ()).throw(AssertionError("offline path must not resolve Ollama")),
+    )
+
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Offline Creator Alpha"}).json()
+        imported = client.post(
+            f"/api/v1/projects/{project['id']}/media",
+            files={"file": ("ranker-source.mp4", source.read_bytes(), "video/mp4")},
+        )
+        assert imported.status_code == 201, imported.text
+        media = imported.json()
+
+        transcription_task = client.post(
+            f"/api/v1/projects/{project['id']}/media/{media['id']}/transcriptions"
+        )
+        assert transcription_task.status_code == 202, transcription_task.text
+        for _ in range(100):
+            state = client.get(f"/api/v1/tasks/{transcription_task.json()['id']}")
+            assert state.status_code == 200, state.text
+            if state.json()["status"] in {"completed", "failed", "cancelled"}:
+                break
+            time.sleep(0.02)
+        assert state.json()["status"] == "completed", state.text
+        transcript = client.get(f"/api/v1/transcriptions/{state.json()['result_id']}")
+        assert transcript.status_code == 200, transcript.text
+        transcription_id = transcript.json()["id"]
+
+        started = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        assert started.status_code == 202, started.text
+        task = started.json()
+        for _ in range(100):
+            state = client.get(f"/api/v1/tasks/{task['id']}")
+            if state.json()["status"] in {"completed", "failed", "cancelled"}:
+                break
+            time.sleep(0.02)
+        assert state.json()["status"] == "completed", state.text
+
+        suggestions = client.get(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        assert suggestions.status_code == 200, suggestions.text
+        assert suggestions.json()["timestamp_basis"] == "player_presentation_seconds"
+        assert suggestions.json()["ranker"] == "deterministic"
+        assert suggestions.json()["highlights"], "the real deterministic ranker should return a candidate"
+        suggestion = suggestions.json()["highlights"][0]
+        assert 0 <= suggestion["start_seconds"] < suggestion["end_seconds"] <= media["duration_seconds"]
+        exported = client.post(
+            f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
+            json={"start_seconds": suggestion["start_seconds"], "end_seconds": suggestion["end_seconds"]},
+        )
+        assert exported.status_code == 201, exported.text
+        clip_file = client.get(f"/api/v1/clips/{exported.json()['id']}/file")
+        assert clip_file.status_code == 200
+        assert len(clip_file.content) > 0
+        with database.connect() as connection:
+            output_path = connection.execute(
+                "SELECT output_path FROM clips WHERE id=?", (exported.json()["id"],)
+            ).fetchone()["output_path"]
+        metadata = probe_video(Path(output_path))
+        expected_duration = suggestion["end_seconds"] - suggestion["start_seconds"]
+        assert abs(metadata["duration_seconds"] - expected_duration) < 0.15
 
 
 def test_queued_local_highlight_task_can_be_cancelled(tmp_path, monkeypatch):
