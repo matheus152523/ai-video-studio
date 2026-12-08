@@ -38,3 +38,8 @@ Fontes: [SmartScreen e reputação](https://learn.microsoft.com/windows/apps/pac
 ## Revisão dos parâmetros de assinatura
 
 A ação de atestação está fixada em `actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d` (v4.2.1); seu parâmetro `subject-path` aceita uma lista de arquivos, permitindo atestar o MSI e o manifesto juntos. O workflow usa os campos Tauri v2 `certificateThumbprint`, `digestAlgorithm` e `timestampUrl`. O sidecar é verificado imediatamente depois da assinatura, antes do empacotamento. A limpeza do runner remove certificados importados durante a execução mesmo se a importação do PFX falhar parcialmente. A assinatura com certificado real permanece sem validação até haver credenciais legítimas e ambiente protegido aprovado.
+
+
+## Reprodutibilidade do inventário
+
+Cada execução do workflow SBOM publica um artefato de evidências com versões resolvidas de Python/npm/Rust, os lockfiles usados naquela execução, o CycloneDX e um manifesto SHA-256 vinculado ao commit/run. Como os lockfiles de npm e Cargo ainda são gerados durante o workflow e não fixados no repositório, isso dá rastreabilidade por execução, mas não garante resolução idêntica entre execuções futuras. Fixar lockfiles versionados segue necessário antes de uma distribuição pública.
