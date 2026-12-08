@@ -11,7 +11,7 @@ Este documento registra dependências diretas declaradas nos manifests atuais. �
 | Vite / @vitejs/plugin-react | Build da interface | MIT | Conferir dependências transitivas no SBOM. |
 | @types/react / @types/react-dom | Tipos de desenvolvimento | MIT | Ferramentas de build. |
 | @wdio/cli, @wdio/local-runner, @wdio/mocha-framework, @wdio/spec-reporter | Testes E2E de desenvolvimento | MIT | Dependências isoladas e auditadas em `apps/desktop/e2e`; não são incluídas no aplicativo distribuído. |
-| tauri-driver | Ponte WebDriver instalada pelo Cargo para E2E | Apache-2.0 OR MIT | Ferramenta de teste; não é incluída no aplicativo distribuído. |
+| tauri-driver, msedgedriver-tool | Ponte WebDriver e resolvedor de EdgeDriver instalados pelo Cargo para E2E | Apache-2.0 OR MIT | Ferramentas de teste; não são incluídas no aplicativo distribuído. |
 | FastAPI | API local | MIT | Starlette e Pydantic têm licenças próprias e entram no SBOM. |
 | Uvicorn | Servidor local | BSD-3-Clause | Conferir extras e dependências da plataforma. |
 | python-multipart | Recebimento de arquivos | Apache-2.0 | Preservar aviso e texto de licença. |

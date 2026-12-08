@@ -240,27 +240,35 @@ jobs:
         run: choco install ffmpeg --yes --no-progress
       - name: Install the official Tauri WebDriver bridge
         run: cargo install tauri-driver --locked
-      - name: Download the matching Microsoft EdgeDriver
+      - name: Install the WebView2-matched EdgeDriver resolver
+        run: cargo install --git https://github.com/chippers/msedgedriver-tool --rev 8c4b34f51b45f5cf08013366d703de464ab871d1 --locked
+      - name: Download EdgeDriver for the installed WebView2 runtime
         shell: pwsh
         run: |
-          $edgePaths = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe")
-          $edgePath = $edgePaths | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-          if (-not $edgePath) { throw "Microsoft Edge was not found on the runner." }
-          $edgeVersion = (Get-Item -LiteralPath $edgePath).VersionInfo.ProductVersion
-          $driverArchive = Join-Path $env:RUNNER_TEMP "msedgedriver.zip"
           $driverDirectory = Join-Path $env:RUNNER_TEMP "msedgedriver"
-          Invoke-WebRequest -Uri "https://msedgedriver.microsoft.com/$edgeVersion/edgedriver_win64.zip" -OutFile $driverArchive
-          Expand-Archive -LiteralPath $driverArchive -DestinationPath $driverDirectory -Force
-          $edgeDriver = Get-ChildItem -LiteralPath $driverDirectory -Filter "msedgedriver.exe" -File -Recurse | Select-Object -First 1
-          if (-not $edgeDriver) { throw "Microsoft EdgeDriver was not present in the downloaded archive." }
-          $expectedVersion = ($edgeVersion.Split(".")[0..2] -join ".")
-          $driverVersion = & $edgeDriver.FullName --version
+          New-Item -ItemType Directory -Path $driverDirectory -Force | Out-Null
+          $driverTool = Join-Path $env:USERPROFILE ".cargo\bin\msedgedriver-tool.exe"
+          if (-not (Test-Path -LiteralPath $driverTool)) { throw "The WebView2 EdgeDriver resolver was not installed." }
+          Push-Location $driverDirectory
+          try {
+            $toolOutput = & $driverTool
+            if ($LASTEXITCODE -ne 0) { throw "Could not resolve the EdgeDriver for the installed WebView2 runtime." }
+          } finally {
+            Pop-Location
+          }
+          $webViewVersionLine = $toolOutput | Where-Object { $_ -like "found webview2 version:*" } | Select-Object -First 1
+          if (-not $webViewVersionLine) { throw "The WebView2 runtime version was not reported." }
+          $webViewVersion = ($webViewVersionLine -split ": ", 2)[1]
+          $edgeDriverPath = Join-Path $driverDirectory "msedgedriver.exe"
+          if (-not (Test-Path -LiteralPath $edgeDriverPath)) { throw "Microsoft EdgeDriver was not extracted." }
+          $expectedVersion = ($webViewVersion.Split(".")[0..2] -join ".")
+          $driverVersion = & $edgeDriverPath --version
           if ($LASTEXITCODE -ne 0 -or $driverVersion -notmatch [regex]::Escape($expectedVersion)) {
-            throw "Downloaded EdgeDriver does not match the installed Microsoft Edge version."
+            throw "Downloaded EdgeDriver does not match the installed WebView2 runtime."
           }
           $tauriDriver = Join-Path $env:USERPROFILE ".cargo\bin\tauri-driver.exe"
           if (-not (Test-Path -LiteralPath $tauriDriver)) { throw "The Tauri WebDriver bridge was not installed." }
-          Add-Content -Path $env:GITHUB_ENV -Value "AI_VIDEO_STUDIO_EDGE_DRIVER=$($edgeDriver.FullName)"
+          Add-Content -Path $env:GITHUB_ENV -Value "AI_VIDEO_STUDIO_EDGE_DRIVER=$edgeDriverPath"
           Add-Content -Path $env:GITHUB_ENV -Value "AI_VIDEO_STUDIO_TAURI_DRIVER=$tauriDriver"
       - name: Install isolated E2E dependencies
         run: npm install --prefix apps/desktop/e2e
