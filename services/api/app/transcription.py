@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import importlib.util
 import json
 import os
@@ -9,13 +10,115 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 from uuid import uuid4
 
 from .database import connect, data_directory
 from .media import INPUT_FORMATS
 
 INFERENCE_LOCK = threading.Lock()
+
+WHISPER_MODEL_IDLE_TTL_SECONDS = 120.0
+_WHISPER_MODEL_CACHE_LOCK = threading.Lock()
+_WHISPER_MODEL_CACHE: Any | None = None
+_WHISPER_MODEL_CACHE_KEY: tuple[object, ...] | None = None
+_WHISPER_MODEL_CACHE_TIMER: threading.Timer | None = None
+_WHISPER_MODEL_CACHE_GENERATION = 0
+
+
+def _model_cache_key(model_path: Path) -> tuple[object, ...]:
+    resolved = model_path.expanduser().resolve()
+    file_state = []
+    for name in ("model.bin", "config.json", "tokenizer.json"):
+        stat = (resolved / name).stat()
+        file_state.append((name, stat.st_size, stat.st_mtime_ns))
+    return (str(resolved), *file_state)
+
+
+def clear_whisper_model_cache() -> None:
+    """Drop the one cached local model and release Python references."""
+    global _WHISPER_MODEL_CACHE, _WHISPER_MODEL_CACHE_KEY
+    global _WHISPER_MODEL_CACHE_TIMER, _WHISPER_MODEL_CACHE_GENERATION
+    with _WHISPER_MODEL_CACHE_LOCK:
+        timer = _WHISPER_MODEL_CACHE_TIMER
+        if timer:
+            timer.cancel()
+        model = _WHISPER_MODEL_CACHE
+        _WHISPER_MODEL_CACHE = None
+        _WHISPER_MODEL_CACHE_KEY = None
+        _WHISPER_MODEL_CACHE_TIMER = None
+        _WHISPER_MODEL_CACHE_GENERATION += 1
+    del model
+    gc.collect()
+
+
+def _expire_whisper_model_cache(generation: int) -> None:
+    global _WHISPER_MODEL_CACHE, _WHISPER_MODEL_CACHE_KEY
+    global _WHISPER_MODEL_CACHE_TIMER, _WHISPER_MODEL_CACHE_GENERATION
+    with _WHISPER_MODEL_CACHE_LOCK:
+        if generation != _WHISPER_MODEL_CACHE_GENERATION:
+            return
+        model = _WHISPER_MODEL_CACHE
+        _WHISPER_MODEL_CACHE = None
+        _WHISPER_MODEL_CACHE_KEY = None
+        _WHISPER_MODEL_CACHE_TIMER = None
+        _WHISPER_MODEL_CACHE_GENERATION += 1
+    del model
+    gc.collect()
+
+
+def _get_cached_whisper_model(model_path: Path, model_factory: Callable[..., Any]) -> Any:
+    global _WHISPER_MODEL_CACHE, _WHISPER_MODEL_CACHE_KEY
+    global _WHISPER_MODEL_CACHE_TIMER, _WHISPER_MODEL_CACHE_GENERATION
+    key = _model_cache_key(model_path)
+    with _WHISPER_MODEL_CACHE_LOCK:
+        if _WHISPER_MODEL_CACHE is not None and _WHISPER_MODEL_CACHE_KEY == key:
+            if _WHISPER_MODEL_CACHE_TIMER:
+                _WHISPER_MODEL_CACHE_TIMER.cancel()
+            _WHISPER_MODEL_CACHE_TIMER = None
+            _WHISPER_MODEL_CACHE_GENERATION += 1
+            return _WHISPER_MODEL_CACHE
+
+        timer = _WHISPER_MODEL_CACHE_TIMER
+        if timer:
+            timer.cancel()
+        old_model = _WHISPER_MODEL_CACHE
+        _WHISPER_MODEL_CACHE = None
+        _WHISPER_MODEL_CACHE_KEY = None
+        _WHISPER_MODEL_CACHE_TIMER = None
+        _WHISPER_MODEL_CACHE_GENERATION += 1
+        del old_model
+        gc.collect()
+
+        model = model_factory(
+            key[0],
+            device="cpu",
+            compute_type="int8",
+            cpu_threads=max(1, min(os.cpu_count() or 1, 8)),
+            num_workers=1,
+            local_files_only=True,
+        )
+        _WHISPER_MODEL_CACHE = model
+        _WHISPER_MODEL_CACHE_KEY = key
+        return model
+
+
+def _schedule_whisper_model_expiry(model: Any) -> None:
+    global _WHISPER_MODEL_CACHE_TIMER, _WHISPER_MODEL_CACHE_GENERATION
+    with _WHISPER_MODEL_CACHE_LOCK:
+        if model is not _WHISPER_MODEL_CACHE:
+            return
+        if _WHISPER_MODEL_CACHE_TIMER:
+            _WHISPER_MODEL_CACHE_TIMER.cancel()
+        _WHISPER_MODEL_CACHE_GENERATION += 1
+        timer = threading.Timer(
+            WHISPER_MODEL_IDLE_TTL_SECONDS,
+            _expire_whisper_model_cache,
+            args=(_WHISPER_MODEL_CACHE_GENERATION,),
+        )
+        timer.daemon = True
+        _WHISPER_MODEL_CACHE_TIMER = timer
+        timer.start()
 
 
 class LocalTranscriptionError(RuntimeError):
@@ -68,6 +171,7 @@ def transcribe_media(
     temp_directory.mkdir(parents=True, exist_ok=True)
     audio_path = temp_directory / f"{uuid4()}.wav"
     acquired_inference_lock = False
+    model: Any | None = None
 
     try:
         while not INFERENCE_LOCK.acquire(timeout=0.5):
@@ -127,14 +231,7 @@ def transcribe_media(
 
         if on_progress and on_progress(0):
             raise LocalTranscriptionCancelled("Transcription cancellation requested.")
-        model = WhisperModel(
-            str(model_path),
-            device="cpu",
-            compute_type="int8",
-            cpu_threads=max(1, min(os.cpu_count() or 1, 8)),
-            num_workers=1,
-            local_files_only=True,
-        )
+        model = _get_cached_whisper_model(model_path, WhisperModel)
         if on_progress and on_progress(0):
             raise LocalTranscriptionCancelled("Transcription cancellation requested.")
         segments, info = model.transcribe(
@@ -179,8 +276,12 @@ def transcribe_media(
         try:
             audio_path.unlink(missing_ok=True)
         finally:
-            if acquired_inference_lock:
-                INFERENCE_LOCK.release()
+            try:
+                if acquired_inference_lock:
+                    INFERENCE_LOCK.release()
+            finally:
+                if model is not None:
+                    _schedule_whisper_model_expiry(model)
 
 
 def finish_transcription_failure(task_id: str, error_message: str) -> None:
