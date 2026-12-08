@@ -16,6 +16,17 @@ import tempfile
 import time
 from pathlib import Path
 
+# The API is an application source tree, not an installed Python package in
+# CI (requirements-dev.lock intentionally excludes the project itself). When
+# Python runs this file by path, sys.path[0] is scripts/, not services/api/.
+# Resolve the API source directory relative to this script so the benchmark
+# works identically regardless of the caller's working directory.
+REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+API_SOURCE = REPOSITORY_ROOT / "services" / "api"
+if not API_SOURCE.is_dir():
+    raise RuntimeError(f"API source directory was not found: {API_SOURCE}")
+sys.path.insert(0, str(API_SOURCE))
+
 from app.visual_scene_analysis import analyze_video_scenes
 
 

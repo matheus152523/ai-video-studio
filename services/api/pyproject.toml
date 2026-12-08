@@ -21,3 +21,9 @@ desktop = ["pyinstaller>=6,<7", "faster-whisper>=1.1.1,<2"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.uv]
+required-version = "==0.13.13"
+
+[dependency-groups]
+audit = ["pip-audit==2.10.1", "pip-licenses==6.0.1"]
