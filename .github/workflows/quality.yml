@@ -223,6 +223,104 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  desktop-e2e-windows:
+    name: Tauri WebView2 E2E (Windows)
+    needs: desktop-shell-windows
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install FFmpeg for synthetic media
+        run: choco install ffmpeg --yes --no-progress
+      - name: Install the official Tauri WebDriver bridge
+        run: cargo install tauri-driver --locked
+      - name: Install the WebView2-matched EdgeDriver resolver
+        run: cargo install --git https://github.com/chippers/msedgedriver-tool --rev 8c4b34f51b45f5cf08013366d703de464ab871d1 --locked
+      - name: Download EdgeDriver for the installed WebView2 runtime
+        shell: pwsh
+        run: |
+          $driverDirectory = Join-Path $env:RUNNER_TEMP "msedgedriver"
+          New-Item -ItemType Directory -Path $driverDirectory -Force | Out-Null
+          $driverTool = Join-Path $env:USERPROFILE ".cargo\bin\msedgedriver-tool.exe"
+          if (-not (Test-Path -LiteralPath $driverTool)) { throw "The WebView2 EdgeDriver resolver was not installed." }
+          Push-Location $driverDirectory
+          try {
+            $toolOutput = & $driverTool
+            if ($LASTEXITCODE -ne 0) { throw "Could not resolve the EdgeDriver for the installed WebView2 runtime." }
+          } finally {
+            Pop-Location
+          }
+          $webViewVersionLine = $toolOutput | Where-Object { $_ -like "found webview2 version:*" } | Select-Object -First 1
+          if (-not $webViewVersionLine) { throw "The WebView2 runtime version was not reported." }
+          $webViewVersion = ($webViewVersionLine -split ": ", 2)[1]
+          $edgeDriverPath = Join-Path $driverDirectory "msedgedriver.exe"
+          if (-not (Test-Path -LiteralPath $edgeDriverPath)) { throw "Microsoft EdgeDriver was not extracted." }
+          $expectedVersion = ($webViewVersion.Split(".")[0..2] -join ".")
+          $driverVersion = & $edgeDriverPath --version
+          if ($LASTEXITCODE -ne 0 -or $driverVersion -notmatch [regex]::Escape($expectedVersion)) {
+            throw "Downloaded EdgeDriver does not match the installed WebView2 runtime."
+          }
+          $tauriDriver = Join-Path $env:USERPROFILE ".cargo\bin\tauri-driver.exe"
+          if (-not (Test-Path -LiteralPath $tauriDriver)) { throw "The Tauri WebDriver bridge was not installed." }
+          Add-Content -Path $env:GITHUB_ENV -Value "AI_VIDEO_STUDIO_EDGE_DRIVER=$edgeDriverPath"
+          Add-Content -Path $env:GITHUB_ENV -Value "AI_VIDEO_STUDIO_TAURI_DRIVER=$tauriDriver"
+      - name: Install isolated E2E dependencies
+        run: npm ci --prefix apps/desktop/e2e
+      - uses: actions/download-artifact@v4
+        with:
+          name: ai-video-studio-windows-x86_64-unsigned-internal
+          path: ${{ runner.temp }}/ai-video-studio-windows-e2e
+      - name: Verify the MSI artifact manifest
+        shell: pwsh
+        run: python scripts/artifact_manifest.py verify --directory "$env:RUNNER_TEMP\ai-video-studio-windows-e2e"
+      - name: Install MSI and run real WebView2 tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $artifactDirectory = Join-Path $env:RUNNER_TEMP "ai-video-studio-windows-e2e"
+          $installer = Get-ChildItem -LiteralPath $artifactDirectory -Filter "*.msi" -File | Select-Object -First 1
+          if (-not $installer) { throw "The verified Windows MSI artifact was not found." }
+          $install = Start-Process -FilePath "msiexec.exe" -ArgumentList "/i `"$($installer.FullName)`" /qn /norestart" -Wait -PassThru
+          if ($install.ExitCode -notin @(0, 3010)) { throw "MSI installation failed with exit code $($install.ExitCode)." }
+          try {
+            $installRoots = @("$env:ProgramFiles\AI Video Studio", "$env:LOCALAPPDATA\Programs\AI Video Studio", "${env:ProgramFiles(x86)}\AI Video Studio") | Where-Object { Test-Path -LiteralPath $_ }
+            $installedFiles = foreach ($root in $installRoots) { Get-ChildItem -LiteralPath $root -Filter "*.exe" -File -Recurse -ErrorAction SilentlyContinue }
+            $desktopExe = $installedFiles | Where-Object { $_.Name -notlike "ai-video-studio-api*.exe" } | Select-Object -First 1
+            $sidecarExe = $installedFiles | Where-Object { $_.Name -like "ai-video-studio-api*.exe" } | Select-Object -First 1
+            if (-not $desktopExe -or -not $sidecarExe) { throw "The installed desktop executable or API sidecar was not found." }
+
+            $env:AI_VIDEO_STUDIO_E2E_APP = $desktopExe.FullName
+            $env:AI_VIDEO_STUDIO_DATA_DIR = Join-Path $env:RUNNER_TEMP "ai-video-studio-e2e-data"
+            $env:AI_VIDEO_STUDIO_API_TOKEN = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            New-Item -ItemType Directory -Path $env:AI_VIDEO_STUDIO_DATA_DIR -Force | Out-Null
+
+            Push-Location "apps\desktop\e2e"
+            try {
+              npm run test:e2e
+              if ($LASTEXITCODE -ne 0) { throw "The Tauri/WebView2 E2E suite failed." }
+            } finally {
+              Pop-Location
+            }
+          } finally {
+            $processPaths = @($desktopExe, $sidecarExe) | Where-Object { $_ } | ForEach-Object { $_.FullName }
+            foreach ($processPath in $processPaths) {
+              $runningProcesses = Get-CimInstance Win32_Process | Where-Object {
+                $_.ExecutablePath -and $_.ExecutablePath.Equals($processPath, [StringComparison]::OrdinalIgnoreCase)
+              }
+              foreach ($runningProcess in $runningProcesses) {
+                Stop-Process -Id $runningProcess.ProcessId -Force -ErrorAction SilentlyContinue
+              }
+            }
+            $remove = Start-Process -FilePath "msiexec.exe" -ArgumentList "/x `"$($installer.FullName)`" /qn /norestart" -Wait -PassThru
+            if ($remove.ExitCode -notin @(0, 3010)) { throw "MSI removal failed with exit code $($remove.ExitCode)." }
+          }
+
   desktop-shell-macos:
     runs-on: macos-15
     steps:

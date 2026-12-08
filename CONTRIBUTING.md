@@ -27,6 +27,8 @@ npm run build
 
 FFmpeg e ffprobe são dependências do sistema para os testes de mídia. A transcrição real exige a dependência opcional e pesos locais; o CI usa um adaptador simulado e não mede a qualidade dos modelos.
 
+Os testes E2E da shell instalada usam Windows, WebView2 e mídia sintética; veja os [pré-requisitos e comandos](docs/testing/tauri-webview2-e2e.md).
+
 ## Critérios para revisão
 
 - Preserve a fonte e use parâmetros de processo sem shell interpolado.
