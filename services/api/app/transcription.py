@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -66,87 +67,120 @@ def transcribe_media(
     temp_directory = data_directory() / ".transcription-tmp"
     temp_directory.mkdir(parents=True, exist_ok=True)
     audio_path = temp_directory / f"{uuid4()}.wav"
+    acquired_inference_lock = False
 
     try:
-        with INFERENCE_LOCK:
-            extract = subprocess.run(
-                [
-                    ffmpeg,
-                    "-nostdin",
-                    "-hide_banner",
-                    "-loglevel", "error",
-                    "-y",
-                    "-f", input_format,
-                    "-protocol_whitelist", "file,pipe,crypto,data",
-                    "-i", str(source_path),
-                    "-map", "0:a:0",
-                    "-vn",
-                    "-ac", "1",
-                    "-ar", "16000",
-                    "-c:a", "pcm_s16le",
-                    "-af", "asetpts=PTS-STARTPTS",
-                    str(audio_path),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=900,
-                check=False,
-            )
-            if extract.returncode != 0 or not audio_path.is_file() or audio_path.stat().st_size == 0:
-                raise LocalTranscriptionError(
-                    "FFmpeg could not extract an audio track. Check that the source has readable audio."
-                )
+        while not INFERENCE_LOCK.acquire(timeout=0.5):
+            if on_progress and on_progress(0):
+                raise LocalTranscriptionCancelled("Transcription cancellation requested.")
+        acquired_inference_lock = True
+        if on_progress and on_progress(0):
+            raise LocalTranscriptionCancelled("Transcription cancellation requested.")
 
-            from faster_whisper import WhisperModel
-
-            model = WhisperModel(
-                str(model_path),
-                device="cpu",
-                compute_type="int8",
-                cpu_threads=max(1, min(os.cpu_count() or 1, 8)),
-                num_workers=1,
-                local_files_only=True,
-            )
-            segments, info = model.transcribe(
+        process = subprocess.Popen(
+            [
+                ffmpeg,
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel", "error",
+                "-y",
+                "-f", input_format,
+                "-protocol_whitelist", "file,pipe,crypto,data",
+                "-i", str(source_path),
+                "-map", "0:a:0",
+                "-vn",
+                "-ac", "1",
+                "-ar", "16000",
+                "-c:a", "pcm_s16le",
+                "-af", "asetpts=PTS-STARTPTS",
                 str(audio_path),
-                beam_size=5,
-                vad_filter=True,
-                word_timestamps=True,
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        deadline = time.monotonic() + 900
+        try:
+            while process.poll() is None:
+                if on_progress and on_progress(0):
+                    raise LocalTranscriptionCancelled("Transcription cancellation requested.")
+                if time.monotonic() >= deadline:
+                    raise LocalTranscriptionError("Audio extraction exceeded its 15-minute limit.")
+                time.sleep(0.5)
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
+        if on_progress and on_progress(0):
+            raise LocalTranscriptionCancelled("Transcription cancellation requested.")
+        if process.returncode != 0 or not audio_path.is_file() or audio_path.stat().st_size == 0:
+            raise LocalTranscriptionError(
+                "FFmpeg could not extract an audio track. Check that the source has readable audio."
             )
 
-            result_segments: list[dict[str, object]] = []
-            for segment in segments:
-                words = [
-                    {
-                        "start": round(float(word.start), 3),
-                        "end": round(float(word.end), 3),
-                        "text": str(word.word),
-                    }
-                    for word in (segment.words or [])
-                ]
-                result_segments.append(
-                    {
-                        "start": round(float(segment.start), 3),
-                        "end": round(float(segment.end), 3),
-                        "text": str(segment.text).strip(),
-                        "words": words,
-                    }
-                )
-                if on_progress and duration_seconds > 0:
-                    progress = min(95.0, max(1.0, float(segment.end) / duration_seconds * 95.0))
-                    if on_progress(round(progress, 1)):
-                        raise LocalTranscriptionCancelled("Transcription cancellation requested.")
+        from faster_whisper import WhisperModel
 
-            return {
-                "language": getattr(info, "language", None),
-                "language_probability": getattr(info, "language_probability", None),
-                "model_name": model_path.name,
-                "segments": result_segments,
-            }
-    except subprocess.TimeoutExpired as error:
-        raise LocalTranscriptionError("Audio extraction exceeded its 15-minute limit.") from error
+        if on_progress and on_progress(0):
+            raise LocalTranscriptionCancelled("Transcription cancellation requested.")
+        model = WhisperModel(
+            str(model_path),
+            device="cpu",
+            compute_type="int8",
+            cpu_threads=max(1, min(os.cpu_count() or 1, 8)),
+            num_workers=1,
+            local_files_only=True,
+        )
+        if on_progress and on_progress(0):
+            raise LocalTranscriptionCancelled("Transcription cancellation requested.")
+        segments, info = model.transcribe(
+            str(audio_path),
+            beam_size=5,
+            vad_filter=True,
+            word_timestamps=True,
+        )
+
+        result_segments: list[dict[str, object]] = []
+        for segment in segments:
+            words = [
+                {
+                    "start": round(float(word.start), 3),
+                    "end": round(float(word.end), 3),
+                    "text": str(word.word),
+                }
+                for word in (segment.words or [])
+            ]
+            result_segments.append(
+                {
+                    "start": round(float(segment.start), 3),
+                    "end": round(float(segment.end), 3),
+                    "text": str(segment.text).strip(),
+                    "words": words,
+                }
+            )
+            if on_progress and duration_seconds > 0:
+                progress = min(95.0, max(1.0, float(segment.end) / duration_seconds * 95.0))
+                if on_progress(round(progress, 1)):
+                    raise LocalTranscriptionCancelled("Transcription cancellation requested.")
+
+        if on_progress and on_progress(0):
+            raise LocalTranscriptionCancelled("Transcription cancellation requested.")
+        return {
+            "language": getattr(info, "language", None),
+            "language_probability": getattr(info, "language_probability", None),
+            "model_name": model_path.name,
+            "segments": result_segments,
+        }
     finally:
-        audio_path.unlink(missing_ok=True)
+        try:
+            audio_path.unlink(missing_ok=True)
+        finally:
+            if acquired_inference_lock:
+                INFERENCE_LOCK.release()
 
 
 def finish_transcription_failure(task_id: str, error_message: str) -> None:
@@ -194,18 +228,25 @@ def run_transcription_task(task_id: str) -> None:
                 """
                 UPDATE tasks SET status = 'failed', message = 'Transcription failed.',
                     error_message = 'The source media could not be found.', updated_at = CURRENT_TIMESTAMP
-                WHERE id = ?
+                WHERE id = ? AND status = 'queued'
                 """,
                 (task_id,),
             )
             return
-        connection.execute(
-            "UPDATE tasks SET status = 'running', progress = 0, message = 'Transcribing on this device.', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        started = connection.execute(
+            "UPDATE tasks SET status = 'running', progress = 0, message = 'Transcribing on this device.', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'queued'",
             (task_id,),
         )
+        if started.rowcount != 1:
+            return
 
     def update_progress(progress: float) -> bool:
         with connect() as connection:
+            if progress <= 0:
+                row = connection.execute(
+                    "SELECT status FROM tasks WHERE id = ?", (task_id,)
+                ).fetchone()
+                return not row or row["status"] != "running"
             cursor = connection.execute(
                 "UPDATE tasks SET progress = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'running'",
                 (max(0.0, min(95.0, progress)), task_id),

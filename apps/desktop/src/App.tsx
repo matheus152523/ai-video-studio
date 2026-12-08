@@ -1,7 +1,8 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { suggestSpeechCuts } from "./speechGaps.mjs";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { buildClipExportPayload } from "./batchExportPayload.mjs";
+import { buildClipExportPayload, formatBatchRefreshError } from "./batchExportPayload.mjs";
+import { createApiSessionClient } from "./apiSession.mjs";
 import { splitInterval, subtractInterval } from "./timelineCuts.mjs";
 import { appendCaptionPreset, parseCaptionPresets, removeCaptionPreset, type CaptionPreset } from "./captionPresets.mjs";
 import { isPlayerPresentationTimestampBasis, toPlayerPresentationSeconds } from "./mediaTimeline.mjs";
@@ -155,18 +156,17 @@ type LocalHighlights = {
 };
 
 
-const API = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8765/api/v1";
+const API = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8765/api/v1";
 
-let localApiTokenPromise: Promise<string> | null = null;
+const apiSession = createApiSessionClient({
+  apiBase: API,
+  fetchImpl: (input, init) => window.fetch(input, init),
+  getBootstrapToken: () => invoke<string>("api_auth_token"),
+  enabled: () => isTauri() && !import.meta.env.DEV,
+});
 
 async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
-  const method = (init.method ?? "GET").toUpperCase();
-  const headers = new Headers(init.headers);
-  if (isTauri() && ["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
-    localApiTokenPromise ??= invoke<string>("api_auth_token");
-    headers.set("Authorization", `Bearer ${await localApiTokenPromise}`);
-  }
-  return window.fetch(input, { ...init, headers });
+  return apiSession.fetch(input, init);
 }
 
 
@@ -325,6 +325,32 @@ export default function App() {
   const [highlightAnalysisTranscriptId, setHighlightAnalysisTranscriptId] = useState<string | null>(null);
   const [highlightAnalysisMessage, setHighlightAnalysisMessage] = useState("");
   const [highlightAnalysisErrors, setHighlightAnalysisErrors] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!isTauri() || import.meta.env.DEV) return;
+    const renewSession = () => {
+      void apiSession.ensure().catch((error: unknown) => {
+        setApiError(error instanceof Error ? error.message : "Não foi possível renovar a sessão local.");
+      });
+    };
+    const timer = window.setInterval(renewSession, 60_000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") renewSession();
+    };
+    const revokeSession = () => {
+      void apiSession.revoke().catch((error: unknown) => {
+        setApiError(error instanceof Error ? error.message : "Não foi possível revogar a sessão local.");
+      });
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", revokeSession);
+    renewSession();
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", revokeSession);
+    };
+  }, []);
 
   const refreshCollections = useCallback(async () => {
     const response = await apiFetch(`${API}/collections`);
@@ -950,7 +976,11 @@ export default function App() {
     } catch (error) {
       setApiError(error instanceof Error ? error.message : "Falha ao combinar os intervalos.");
     } finally {
-      try { await refreshClips(projectId); } catch { /* Mantém a fila e os cortes já exportados. */ }
+      try {
+        await refreshClips(projectId);
+      } catch (error) {
+        setApiError((current) => formatBatchRefreshError(current, error));
+      }
       setBatchBusy(false);
     }
   }
@@ -981,7 +1011,11 @@ export default function App() {
       const detail = error instanceof Error ? error.message : "Falha ao exportar o lote.";
       setApiError(`Lote interrompido: ${completed} de ${queue.length} corte(s) concluído(s). ${detail}`);
     } finally {
-      try { await refreshClips(projectId); } catch { /* A falha de atualização não apaga os cortes já exportados. */ }
+      try {
+        await refreshClips(projectId);
+      } catch (error) {
+        setApiError((current) => formatBatchRefreshError(current, error));
+      }
       setBatchBusy(false);
     }
   }
@@ -1764,7 +1798,7 @@ export default function App() {
                               }}
                               controls
                               preload="metadata"
-                              crossOrigin="anonymous"
+                              crossOrigin="use-credentials"
                               src={`${API}/media/${item.id}/file`}
                               aria-label={`Prévia de ${item.original_name}`} />
                           </div>
@@ -2488,7 +2522,7 @@ export default function App() {
                       <span>{formatDuration(clip.duration_seconds)} · {clip.aspect_ratio} · {formatBytes(clip.size_bytes)}</span>
                       <details className="clip-preview">
                         <summary>Pré-visualizar MP4</summary>
-                        <video controls preload="none" src={`${API}/clips/${clip.id}/preview`} aria-label="Pré-visualização do corte exportado" />
+                        <video controls preload="none" crossOrigin="use-credentials" src={`${API}/clips/${clip.id}/preview`} aria-label="Pré-visualização do corte exportado" />
                       </details>
                       <button className="button quiet" type="button" onClick={() => void deleteClip(clip)}>
                         Excluir MP4

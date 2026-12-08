@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildClipExportPayload } from "./batchExportPayload.mjs";
+import { buildClipExportPayload, formatBatchRefreshError } from "./batchExportPayload.mjs";
 
 test("batch export keeps each queued item's render settings", () => {
   const queueItem = {
@@ -54,4 +54,15 @@ test("batch export represents no external audio track as null", () => {
     audioMix: { mediaId: "", start: 0, timelineStart: 0, duration: null, fadeIn: 0, fadeOut: 0, gain: 0.5, sourceGain: 1 },
   };
   assert.equal(buildClipExportPayload(queueItem).audio_media_id, null);
+});
+
+test("batch export reports refresh failures without hiding export errors", () => {
+  assert.equal(
+    formatBatchRefreshError("", new Error("offline")),
+    "Exportação concluída, mas a lista de cortes não foi atualizada: offline",
+  );
+  assert.equal(
+    formatBatchRefreshError("Lote interrompido.", new Error("offline")),
+    "Lote interrompido. A atualização da lista também falhou: offline",
+  );
 });

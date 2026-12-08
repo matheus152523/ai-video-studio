@@ -54,3 +54,5 @@ export function buildClipExportPayload(queued: QueuedClipExport): {
   audio_gain: number;
   source_audio_gain: number;
 };
+
+export function formatBatchRefreshError(currentError: string, refreshError: unknown): string;

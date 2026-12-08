@@ -25,3 +25,12 @@ export function buildClipExportPayload(queued) {
     source_audio_gain: audio.sourceGain,
   };
 }
+
+export function formatBatchRefreshError(currentError, refreshError) {
+  const detail = refreshError instanceof Error
+    ? refreshError.message
+    : "Não foi possível carregar os cortes.";
+  return currentError
+    ? `${currentError} A atualização da lista também falhou: ${detail}`
+    : `Exportação concluída, mas a lista de cortes não foi atualizada: ${detail}`;
+}
