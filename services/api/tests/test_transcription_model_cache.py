@@ -68,7 +68,7 @@ def test_local_model_cache_invalidates_changed_weights(tmp_path: Path) -> None:
 
 def test_local_model_cache_idle_expiry_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     transcription.clear_whisper_model_cache()
-    monkeypatch.setattr(transcription, "WHISPER_MODEL_IDLE_TTL_SECONDS", 0.02)
+    monkeypatch.setattr(transcription, "WHISPER_MODEL_IDLE_TTL_SECONDS", 0.15)
 
     try:
         model_dir = _model_dir(tmp_path)
