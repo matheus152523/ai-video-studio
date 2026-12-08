@@ -71,6 +71,20 @@ def test_sensitive_reads_require_an_authenticated_session(authenticated_api_clie
     assert response.status_code == 401
 
 
+def test_tauri_webview_can_read_authentication_errors_and_revoked_sessions(authenticated_api_client):
+    headers = {"Origin": ALLOWED_ORIGIN}
+    unauthenticated = authenticated_api_client.get("/api/v1/hardware", headers=headers)
+    assert unauthenticated.status_code == 401
+    assert unauthenticated.headers["access-control-allow-origin"] == ALLOWED_ORIGIN
+    assert unauthenticated.headers["access-control-allow-credentials"] == "true"
+
+    assert _create_session(authenticated_api_client).status_code == 201
+    assert authenticated_api_client.delete("/api/v1/auth/session", headers=headers).status_code == 204
+    revoked = authenticated_api_client.get("/api/v1/hardware", headers=headers)
+    assert revoked.status_code == 401
+    assert revoked.headers["access-control-allow-origin"] == ALLOWED_ORIGIN
+
+
 def test_mutations_require_an_authenticated_session_before_validation(authenticated_api_client):
     response = authenticated_api_client.post("/api/v1/projects/restore")
     assert response.status_code == 401
