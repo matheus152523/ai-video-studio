@@ -8,7 +8,7 @@ O projeto ainda não publicou uma versão estável. O CI constrói pacotes Debia
 
 - Windows, macOS ou Linux compatível com Tauri 2. Os pré-requisitos nativos dependem do sistema; consulte o [guia de pré-requisitos do Tauri](https://v2.tauri.app/start/prerequisites/).
 - FFmpeg e ffprobe disponíveis no PATH, com libx264 e AAC para exportação. O aplicativo não os inclui nem instala.
-- Para este branch de validação: Python 3.11.18, Node.js 24.23.0, Rust 1.100.1 e uv 0.13.13. Os arquivos `.python-version`, `.nvmrc`, `rust-toolchain.toml` e os lockfiles fixam essas versões e dependências.
+- Para este branch de validação: Python 3.13.17, Node.js 24.23.0, Rust 1.100.1 e uv 0.13.13. Os arquivos `.python-version`, `.nvmrc`, `rust-toolchain.toml` e os lockfiles fixam essas versões e dependências.
 - Para transcrição: extra faster-whisper e pesos de um modelo local. A aplicação não baixa modelos.
 
 ## Executar a interface web local
