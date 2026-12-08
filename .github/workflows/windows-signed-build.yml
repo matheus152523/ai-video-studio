@@ -38,11 +38,13 @@ jobs:
           if ($timestamp.Scheme -ne "https") { throw "The RFC 3161 timestamp URL must use HTTPS." }
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version-file: .nvmrc
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version-file: services/api/.python-version
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
       - name: Build sidecar and import approved signing certificate
         shell: pwsh
         env:
@@ -50,8 +52,8 @@ jobs:
           WINDOWS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_PASSWORD }}
           WINDOWS_SIGNING_PUBLISHER: ${{ vars.WINDOWS_SIGNING_PUBLISHER }}
         run: |
-          npm install --prefix apps/desktop
-          python -m pip install -e "services/api[desktop]"
+          npm ci --prefix apps/desktop
+          python -m pip install --require-hashes -r services/api/requirements-desktop.lock
           npm --prefix apps/desktop run sidecar:build
           $pfx = Join-Path $env:RUNNER_TEMP "windows-signing.pfx"
           $existingThumbprints = @(Get-ChildItem Cert:\CurrentUser\My | ForEach-Object Thumbprint)
