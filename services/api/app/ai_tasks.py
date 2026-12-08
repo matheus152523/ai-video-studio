@@ -8,7 +8,9 @@ from . import local_ai
 from .database import connect
 from .clip_intelligence_deterministic import (
     DeterministicClipCancelled,
+    DeterministicClipConfigError,
     DeterministicClipError,
+    DeterministicClipInputError,
     ENGINE_VERSION as DETERMINISTIC_RANKER_VERSION,
     TemporalAlignmentContext,
     suggest_deterministic_highlights,
@@ -209,24 +211,55 @@ def run_local_highlight_task(task_id: str) -> None:
         _finish_cancelled(task_id)
     except DeterministicClipCancelled:
         _finish_cancelled(task_id)
+    except DeterministicClipInputError:
+        error_detail = "Entrada inválida para o ranker determinístico (DeterministicClipInputError)."
+        with connect() as connection:
+            connection.execute(
+                """
+                UPDATE tasks SET status='failed', message='A transcrição contém dados inválidos.',
+                    error_message=?, updated_at=? WHERE id=?
+                """,
+                (error_detail, _now(), task_id),
+            )
+    except DeterministicClipConfigError:
+        error_detail = "Configuração inválida do ranker determinístico (DeterministicClipConfigError)."
+        with connect() as connection:
+            connection.execute(
+                """
+                UPDATE tasks SET status='failed', message='Configuração da análise inválida.',
+                    error_message=?, updated_at=? WHERE id=?
+                """,
+                (error_detail, _now(), task_id),
+            )
     except DeterministicClipError as error:
+        error_detail = f"Falha determinística ({type(error).__name__})."
         with connect() as connection:
             connection.execute(
                 """
                 UPDATE tasks SET status='failed', message='Análise determinística falhou.',
                     error_message=?, updated_at=? WHERE id=?
                 """,
-                (str(error)[:500], _now(), task_id),
+                (error_detail[:200], _now(), task_id),
+            )
+    except (TypeError, ValueError, OverflowError) as error:
+        error_detail = f"Dados locais inválidos ({type(error).__name__})."
+        with connect() as connection:
+            connection.execute(
+                """
+                UPDATE tasks SET status='failed', message='Análise local falhou na validação.',
+                    error_message=?, updated_at=? WHERE id=?
+                """,
+                (error_detail[:200], _now(), task_id),
             )
     except local_ai.LocalAIError as error:
-        message = str(error).strip() or "A análise local falhou."
+        error_detail = f"Ranker legado indisponível ou inválido ({type(error).__name__})."
         with connect() as connection:
             connection.execute(
                 """
                 UPDATE tasks SET status='failed', message='Análise local falhou.',
                     error_message=?, updated_at=? WHERE id=?
                 """,
-                (message[:500], _now(), task_id),
+                (error_detail[:200], _now(), task_id),
             )
     except Exception:
         with connect() as connection:
