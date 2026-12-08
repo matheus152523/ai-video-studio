@@ -413,6 +413,79 @@ def test_highlight_analysis_returns_409_for_invalid_persisted_duration(
         assert response.status_code == 409, response.text
 
 
+def test_invalid_deterministic_worker_input_is_diagnosed_without_echoing_transcript(tmp_path, monkeypatch):
+    import hashlib
+    from app.ai_tasks import run_local_highlight_task
+
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 30.0, "width": 1280, "height": 720,
+            "video_codec": "h264", "audio_codec": "aac",
+            "timeline_alignment": {
+                "contract_version": "media-presentation-v1",
+                "canonical_domain": "player_presentation_seconds",
+                "media_origin_seconds": 0.0,
+                "media_origin_basis": "fixture",
+                "audio_offset_seconds": 0.0,
+                "video_offset_seconds": 0.0,
+                "transcript_offset_seconds": 0.0,
+                "transcript_timestamp_basis": "fixture",
+                "streams": {"audio": None, "video": None},
+            },
+        },
+    )
+    private_text = "PRIVATE_TRANSCRIPT_SENTINEL"
+    invalid_segments = [{"start": 7.0, "end": 6.0, "text": private_text}]
+    with TestClient(app) as client:
+        transcription_id = _test_transcript(client)
+        task_id = "invalid-ranker-worker-input"
+        timestamp = "2026-12-07T00:00:00+00:00"
+        raw_segments = json.dumps(invalid_segments)
+        fingerprint = hashlib.sha256(raw_segments.encode("utf-8")).hexdigest()
+        with database.connect() as connection:
+            transcript = connection.execute(
+                "SELECT media_id FROM transcriptions WHERE id=?", (transcription_id,)
+            ).fetchone()
+            connection.execute(
+                "UPDATE transcriptions SET segments_json=? WHERE id=?",
+                (raw_segments, transcription_id),
+            )
+            media = connection.execute(
+                "SELECT project_id FROM media WHERE id=?", (transcript["media_id"],)
+            ).fetchone()
+            connection.execute(
+                """
+                INSERT INTO tasks (
+                    id, kind, project_id, media_id, status, progress, message,
+                    error_message, result_id, created_at, updated_at
+                ) VALUES (?, 'highlight_analysis', ?, ?, 'queued', 0, ?, NULL, NULL, ?, ?)
+                """,
+                (task_id, media["project_id"], transcript["media_id"], "Queued", timestamp, timestamp),
+            )
+            connection.execute(
+                """
+                INSERT INTO local_highlight_jobs (
+                    task_id, transcription_id, transcript_fingerprint, model_name, model_digest
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    task_id, transcription_id, fingerprint,
+                    "deterministic-ranker-v1", "deterministic-ranker-v1",
+                ),
+            )
+
+        run_local_highlight_task(task_id)
+        with database.connect() as connection:
+            failed = connection.execute(
+                "SELECT status, error_message FROM tasks WHERE id=?", (task_id,)
+            ).fetchone()
+        assert failed["status"] == "failed"
+        assert "DeterministicClipInputError" in failed["error_message"]
+        assert private_text not in failed["error_message"]
+
+
 def test_offline_ranker_import_transcription_to_mp4_export(tmp_path, monkeypatch):
     import shutil
     import subprocess
