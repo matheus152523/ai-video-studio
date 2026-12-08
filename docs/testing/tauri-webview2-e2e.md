@@ -7,7 +7,7 @@ O workflow **Quality** instala o MSI Windows gerado pelo próprio job e conduz o
 O spec `apps/desktop/e2e/creator-alpha.e2e.mjs` gera um MP4 temporário com FFmpeg (vídeo sintético, faixa preta para legenda e tom senoidal) e verifica:
 
 - inicialização da shell e bootstrap de leitura protegida da API;
-- renovação antecipada e expiração no cliente do WebView, usando relógio do frontend simulado, além de recuperação após revogação/401;
+- recuperação após revogação/401 observável pelo WebView2, renovação antecipada e expiração no cliente usando relógio do frontend simulado;
 - importação autenticada, metadados e reprodução no WebView2, incluindo avanço do playhead e bytes de áudio decodificados;
 - seek e divisão no playhead, com dois intervalos independentes na timeline;
 - exportação MP4 local, streams de vídeo/áudio, duração, legenda queimada visível e VTT alinhado ao intervalo exportado;
@@ -33,7 +33,7 @@ Push-Location $driverDirectory
 try { & "$HOME\.cargo\bin\msedgedriver-tool.exe" } finally { Pop-Location }
 $env:AI_VIDEO_STUDIO_EDGE_DRIVER = Join-Path $driverDirectory "msedgedriver.exe"
 cd apps\desktop\e2e
-npm install
+npm ci
 npm run test:e2e
 ```
 

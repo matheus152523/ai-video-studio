@@ -176,18 +176,48 @@ describe("Creator Alpha installed Tauri app", function () {
     assert.equal(protectedRead.status, 200, "The installed app must bootstrap an authenticated API session.");
 
     await browser.execute(() => { window.__e2eFetchEvents = []; });
+    const revoked = await pageRequest("/auth/session", { method: "DELETE" });
+    assert.equal(revoked.status, 204, "The synthetic E2E session must be revocable.");
+    const revokedRead = await pageRequest("/hardware");
+    assert.equal(revokedRead.status, 401, "The API must reject the revoked session.");
+    await browser.execute(() => { window.__e2eFetchEvents = []; });
+    await browser.$("button=Consultar recursos").waitForEnabled({ timeout: 30000 });
+    await browser.$("button=Consultar recursos").click();
+    let recoveryEvents = [];
+    try {
+      await browser.waitUntil(async () => {
+        recoveryEvents = await fetchEvents();
+        return recoveryEvents.some((event) => event.path.endsWith("/hardware") && event.status === 401)
+          && recoveryEvents.some((event) => event.path.endsWith("/auth/session") && event.method === "POST" && event.status === 201)
+          && recoveryEvents.some((event) => event.path.endsWith("/hardware") && event.status === 200);
+      }, { timeout: 30000, interval: 250, timeoutMsg: "The app did not recover from the revoked session." });
+    } catch (error) {
+      throw new Error(
+        `The app did not recover from the revoked session. Captured requests: ${JSON.stringify(recoveryEvents)}`,
+        { cause: error },
+      );
+    }
+    assert.ok(
+      recoveryEvents.some((event) => event.path.endsWith("/hardware") && event.status === 401),
+      "A protected request must observe the revoked session before recovery.",
+    );
+    await browser.$("button=Atualizar diagnóstico").waitForEnabled({ timeout: 30000 });
+
+    await browser.execute(() => { window.__e2eFetchEvents = []; });
     await setWebViewClockOffset(29);
     try {
-      await browser.$("button=Consultar recursos").click();
+      await browser.$("button=Atualizar diagnóstico").click();
       await browser.waitUntil(async () => {
         const events = await fetchEvents();
-        return events.some((event) => event.path.endsWith("/auth/session/renew") && event.status === 200);
+        return events.some((event) => event.path.endsWith("/auth/session/renew") && event.status === 200)
+          && events.some((event) => event.path.endsWith("/hardware") && event.status === 200);
       }, { timeout: 30000, interval: 250, timeoutMsg: "The app did not renew its near-expiry session." });
       const renewals = await fetchEvents();
       assert.ok(
         renewals.some((event) => event.path.endsWith("/auth/session/renew") && event.status === 200),
         "A protected request near expiry must renew the session in the WebView.",
       );
+      await browser.$("button=Atualizar diagnóstico").waitForEnabled({ timeout: 30000 });
     } finally {
       await restoreWebViewClock();
     }
@@ -198,32 +228,18 @@ describe("Creator Alpha installed Tauri app", function () {
       await browser.$("button=Atualizar diagnóstico").click();
       await browser.waitUntil(async () => {
         const events = await fetchEvents();
-        return events.some((event) => event.path.endsWith("/auth/session") && event.method === "POST" && event.status === 200);
-      }, { timeout: 30000, interval: 250, timeoutMsg: "The app did not bootstrap a session after its client-side expiry." });
+        return events.some((event) => event.path.endsWith("/auth/session") && event.method === "POST" && event.status === 201)
+          && events.some((event) => event.path.endsWith("/hardware") && event.status === 200);
+      }, { timeout: 30000, interval: 250, timeoutMsg: "The app did not bootstrap and complete a protected request after its client-side expiry." });
       const expiryEvents = await fetchEvents();
       assert.ok(
         !expiryEvents.some((event) => event.path.endsWith("/auth/session/renew")),
         "An expired client session must bootstrap a new session instead of attempting renewal.",
       );
+      await browser.$("button=Atualizar diagnóstico").waitForEnabled({ timeout: 30000 });
     } finally {
       await restoreWebViewClock();
     }
-
-    await browser.execute(() => { window.__e2eFetchEvents = []; });
-    const revoked = await pageRequest("/auth/session", { method: "DELETE" });
-    assert.equal(revoked.status, 204, "The synthetic E2E session must be revocable.");
-
-    await browser.$("button=Atualizar diagnóstico").click();
-    await browser.waitUntil(async () => {
-      const events = await fetchEvents();
-      return events.some((event) => event.path.endsWith("/auth/session") && event.method === "POST" && event.status === 200)
-        && events.some((event) => event.path.endsWith("/hardware") && event.status === 200);
-    }, { timeout: 30000, interval: 250, timeoutMsg: "The app did not recover from the revoked session." });
-    const recoveryEvents = await fetchEvents();
-    assert.ok(
-      recoveryEvents.some((event) => event.path.endsWith("/hardware") && event.status === 401),
-      "The recovery flow must observe the invalidated session before bootstrapping a replacement.",
-    );
   });
 
   it("imports and plays synthetic audio/video and navigates the timeline", async () => {
@@ -320,7 +336,14 @@ describe("Creator Alpha installed Tauri app", function () {
       { timeout: 15000, interval: 250, timeoutMsg: "The clip range draft did not save." },
     );
 
-    const captionToggle = await browser.$(".media-card label.caption-export-toggle input[type='checkbox']");
+    let captionToggle;
+    for (const label of await browser.$$(".media-card label.caption-export-toggle")) {
+      if ((await label.getText()).trim().startsWith("Queimar legendas no MP4")) {
+        captionToggle = await label.$("input[type='checkbox']");
+        break;
+      }
+    }
+    assert.ok(captionToggle, "The MP4 caption-burn toggle must be available.");
     if (!(await captionToggle.isSelected())) await captionToggle.click();
     assert.equal(await captionToggle.isSelected(), true);
     await (await browser.$(".media-card")).$("button=Gerar corte MP4").click();
@@ -415,9 +438,52 @@ describe("Creator Alpha installed Tauri app", function () {
   });
 
   it("reopens the app with its project, source, and export persisted", async () => {
+    execFileSync("powershell.exe", ["-NoProfile", "-Command", `
+      $appProcesses = @(Get-CimInstance Win32_Process | Where-Object {
+        $_.ExecutablePath -and $_.ExecutablePath.Equals(
+          $env:AI_VIDEO_STUDIO_E2E_APP,
+          [StringComparison]::OrdinalIgnoreCase
+        )
+      })
+      if ($appProcesses.Count -ne 1) { throw "Expected one running E2E application process." }
+      $process = Get-Process -Id $appProcesses[0].ProcessId -ErrorAction Stop
+      if (-not $process.CloseMainWindow()) { throw "Could not request a graceful application close." }
+      if (-not $process.WaitForExit(15000)) { throw "The application did not close gracefully." }
+    `], { windowsHide: true, stdio: "inherit" });
+    await browser.waitUntil(async () => {
+      try {
+        const response = await fetch(`${API}/health`);
+        await response.arrayBuffer();
+        return false;
+      } catch (error) {
+        if (error instanceof TypeError && error.message === "fetch failed") return true;
+        throw error;
+      }
+    }, { timeout: 30000, interval: 250, timeoutMsg: "The API sidecar remained active after closing the app." });
     await browser.reloadSession();
     await browser.$("h1").waitForDisplayed({ timeout: 90000 });
-    await browser.$(".connection.online").waitForDisplayed({ timeout: 90000 });
+    await installFetchRecorder();
+    try {
+      await browser.$(".connection.online").waitForDisplayed({ timeout: 90000 });
+    } catch (error) {
+      const apiHealth = await fetch(`${API}/health`)
+        .then((response) => response.status)
+        .catch((healthError) => healthError.message);
+      let browserState = "WebView state unavailable";
+      try {
+        browserState = JSON.stringify(await browser.execute(() => ({
+          connection: document.querySelector(".connection")?.className ?? null,
+          error: document.querySelector(".notice[role='alert']")?.textContent ?? null,
+          events: window.__e2eFetchEvents ?? [],
+        })));
+      } catch (browserError) {
+        browserState = browserError.message;
+      }
+      throw new Error(
+        `The relaunched app did not connect. API health: ${apiHealth}; WebView state: ${browserState}`,
+        { cause: error },
+      );
+    }
     const protectedRead = await pageRequest("/hardware");
     assert.equal(protectedRead.status, 200, "The relaunched app must bootstrap a fresh API session.");
 

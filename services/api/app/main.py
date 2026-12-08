@@ -335,6 +335,8 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_middleware(UploadSizeGuard)
+app.add_middleware(LocalApiAuthMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=sorted(ALLOWED_ORIGINS),
@@ -342,9 +344,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
     allow_headers=["Content-Type", "Authorization"],
 )
-app.add_middleware(UploadSizeGuard)
 app.add_middleware(LocalOriginGuard)
-app.add_middleware(LocalApiAuthMiddleware)
 
 
 def now_iso() -> str:

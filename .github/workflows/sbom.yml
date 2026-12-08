@@ -30,7 +30,7 @@ jobs:
       - name: Audit resolved npm dependencies
         run: npm audit --prefix apps/desktop --audit-level=high
       - name: Resolve isolated E2E dependencies
-        run: npm install --prefix apps/desktop/e2e
+        run: npm ci --prefix apps/desktop/e2e
       - name: Audit resolved E2E dependencies
         run: npm audit --prefix apps/desktop/e2e --audit-level=high
       - name: Audit resolved Python dependencies

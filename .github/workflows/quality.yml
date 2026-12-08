@@ -271,7 +271,7 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value "AI_VIDEO_STUDIO_EDGE_DRIVER=$edgeDriverPath"
           Add-Content -Path $env:GITHUB_ENV -Value "AI_VIDEO_STUDIO_TAURI_DRIVER=$tauriDriver"
       - name: Install isolated E2E dependencies
-        run: npm install --prefix apps/desktop/e2e
+        run: npm ci --prefix apps/desktop/e2e
       - uses: actions/download-artifact@v4
         with:
           name: ai-video-studio-windows-x86_64-unsigned-internal
