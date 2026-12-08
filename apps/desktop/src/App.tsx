@@ -1,6 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { suggestSpeechCuts } from "./speechGaps.mjs";
 import { isTauri } from "@tauri-apps/api/core";
+import { buildClipExportPayload } from "./batchExportPayload.mjs";
 import { splitInterval, subtractInterval } from "./timelineCuts.mjs";
 import { appendCaptionPreset, parseCaptionPresets, removeCaptionPreset, type CaptionPreset } from "./captionPresets.mjs";
 import { isPlayerPresentationTimestampBasis, toPlayerPresentationSeconds } from "./mediaTimeline.mjs";
@@ -955,7 +956,7 @@ export default function App() {
         const response = await fetch(`${API}/projects/${projectId}/media/${queued.mediaId}/clips`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ start_seconds: queued.start, end_seconds: queued.end, aspect_ratio: queued.aspectRatio }),
+          body: JSON.stringify(buildClipExportPayload(queued)),
         });
         if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível renderizar um dos cortes."));
         completed += 1;
@@ -1014,13 +1015,13 @@ export default function App() {
     if (highlightAnalysisTaskId) return;
     setHighlightAnalysisTranscriptId(transcriptionId);
     setHighlightAnalysisErrors((current) => ({ ...current, [transcriptionId]: "" }));
-    setHighlightAnalysisMessage("Conectando ao modelo local…");
+    setHighlightAnalysisMessage("Calculando sugestões determinísticas locais…");
     try {
       const cachedResponse = await fetch(API + "/transcriptions/" + transcriptionId + "/highlights");
       if (cachedResponse.ok) {
         const cached: LocalHighlights = await cachedResponse.json();
         setLocalHighlights((current) => ({ ...current, [transcriptionId]: cached }));
-        setHighlightAnalysisMessage("Resultado salvo carregado sem consultar o modelo.");
+        setHighlightAnalysisMessage("Sugestões determinísticas carregadas do cache local.");
         return;
       }
       if (cachedResponse.status !== 404) {
@@ -1052,7 +1053,7 @@ export default function App() {
     } catch (error) {
       setHighlightAnalysisErrors((current) => ({
         ...current,
-        [transcriptionId]: error instanceof Error ? error.message : "Falha na análise com modelo local.",
+        [transcriptionId]: error instanceof Error ? error.message : "Falha ao gerar sugestões locais.",
       }));
     } finally {
       setHighlightAnalysisTaskId(null);
