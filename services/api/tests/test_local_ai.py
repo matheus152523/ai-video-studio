@@ -297,6 +297,8 @@ def test_offline_ranker_import_transcription_to_mp4_export(tmp_path, monkeypatch
     import subprocess
     from pathlib import Path
 
+    from app.media import probe_video
+
     ffmpeg = shutil.which("ffmpeg")
     ffprobe = shutil.which("ffprobe")
     if not ffmpeg or not ffprobe:
