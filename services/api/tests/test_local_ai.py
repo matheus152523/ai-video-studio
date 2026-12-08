@@ -9,14 +9,14 @@ from app import database, local_ai
 from app.main import app
 
 
-def _test_transcript(client):
+def _test_transcript(client, source_bytes=None, segments=None):
     project = client.post("/api/v1/projects", json={"name": "Local AI test"}).json()
     media = client.post(
         f"/api/v1/projects/{project['id']}/media",
-        files={"file": ("source.mp4", b"local synthetic media", "video/mp4")},
+        files={"file": ("source.mp4", source_bytes or b"local synthetic media", "video/mp4")},
     )
     assert media.status_code == 201
-    segments = [
+    segments = segments or [
         {"start": 2.0, "end": 3.0, "text": "A character starts telling a story."},
         {"start": 3.0, "end": 5.0, "text": "The unexpected ending changes the meaning."},
         {"start": 5.0, "end": 6.0, "text": "Everyone laughs at the conclusion."},
@@ -290,6 +290,89 @@ def test_deterministic_highlights_run_without_ollama_and_stay_within_media_durat
         assert payload["timestamp_basis"] == "player_presentation_seconds"
         assert payload["highlights"][0]["start_seconds"] == 28.5
         assert payload["highlights"][0]["end_seconds"] == 30.0
+
+
+def test_offline_ranker_import_to_mp4_export(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
+    if not ffmpeg or not ffprobe:
+        pytest.skip("FFmpeg and ffprobe are required for the media integration check.")
+
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    source = tmp_path / "ranker-source.mp4"
+    subprocess.run(
+        [
+            ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "color=c=teal:s=160x120:r=24:d=3",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=3",
+            "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+            str(source),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    monkeypatch.setattr(
+        local_ai, "resolve_model",
+        lambda: (_ for _ in ()).throw(AssertionError("offline path must not resolve Ollama")),
+    )
+
+    def deterministic_candidate(segments, *, config=None, alignment=None, on_progress=None, **kwargs):
+        if on_progress:
+            on_progress(50.0)
+        return [{
+            "start_index": 0, "end_index": 2,
+            "start_seconds": 0.5, "end_seconds": 1.5,
+            "text": "A complete local test clip.",
+            "category": "story", "score": 90,
+            "rationale": "A clear and complete test story.",
+        }]
+
+    monkeypatch.setattr("app.ai_tasks.suggest_deterministic_highlights", deterministic_candidate)
+    segments = [
+        {"start": 0.2, "end": 0.7, "text": "The story begins."},
+        {"start": 0.7, "end": 1.1, "text": "A surprising change happens."},
+        {"start": 1.1, "end": 1.8, "text": "The story ends clearly."},
+    ]
+    with TestClient(app) as client:
+        transcription_id = _test_transcript(client, source.read_bytes(), segments)
+        started = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        assert started.status_code == 202, started.text
+        task = started.json()
+        for _ in range(100):
+            state = client.get(f"/api/v1/tasks/{task['id']}")
+            if state.json()["status"] in {"completed", "failed", "cancelled"}:
+                break
+            time.sleep(0.02)
+        assert state.json()["status"] == "completed", state.text
+
+        suggestions = client.get(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        assert suggestions.status_code == 200, suggestions.text
+        assert suggestions.json()["timestamp_basis"] == "player_presentation_seconds"
+        clip = suggestions.json()["highlights"][0]
+        with database.connect() as connection:
+            media = connection.execute(
+                "SELECT project_id, media_id FROM transcriptions t JOIN media m ON m.id=t.media_id WHERE t.id=?",
+                (transcription_id,),
+            ).fetchone()
+        exported = client.post(
+            f"/api/v1/projects/{media['project_id']}/media/{media['media_id']}/clips",
+            json={"start_seconds": clip["start_seconds"], "end_seconds": clip["end_seconds"]},
+        )
+        assert exported.status_code == 201, exported.text
+        clip_file = client.get(f"/api/v1/clips/{exported.json()['id']}/file")
+        assert clip_file.status_code == 200
+        assert len(clip_file.content) > 0
+        with database.connect() as connection:
+            output_path = connection.execute(
+                "SELECT output_path FROM clips WHERE id=?", (exported.json()["id"],)
+            ).fetchone()["output_path"]
+        from app.media import probe_video
+        metadata = probe_video(Path(output_path))
+        assert abs(metadata["duration_seconds"] - 1.0) < 0.15
 
 
 def test_queued_local_highlight_task_can_be_cancelled(tmp_path, monkeypatch):
