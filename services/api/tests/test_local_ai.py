@@ -372,8 +372,13 @@ def test_offline_ranker_import_transcription_to_mp4_export(tmp_path, monkeypatch
             f"/api/v1/projects/{project['id']}/media/{media['id']}/transcriptions"
         )
         assert transcription_task.status_code == 202, transcription_task.text
-        state = client.get(f"/api/v1/tasks/{transcription_task.json()['id']}")
-        assert state.status_code == 200 and state.json()["status"] == "completed"
+        for _ in range(100):
+            state = client.get(f"/api/v1/tasks/{transcription_task.json()['id']}")
+            assert state.status_code == 200, state.text
+            if state.json()["status"] in {"completed", "failed", "cancelled"}:
+                break
+            time.sleep(0.02)
+        assert state.json()["status"] == "completed", state.text
         transcript = client.get(f"/api/v1/transcriptions/{state.json()['result_id']}")
         assert transcript.status_code == 200, transcript.text
         transcription_id = transcript.json()["id"]
