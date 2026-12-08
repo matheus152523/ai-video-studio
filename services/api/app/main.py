@@ -25,6 +25,13 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from .database import connect, data_directory, initialize_database
+from .clip_intelligence_deterministic import (
+    ENGINE_VERSION as DETERMINISTIC_RANKER_VERSION,
+    RankerConfig,
+    TemporalAlignmentContext,
+    suggest_deterministic_highlights,
+)
+from .media_timeline import TimelineAlignment
 from .hardware import collect_hardware
 from . import local_ai
 from .ai_tasks import run_local_highlight_task, run_local_metadata_task
@@ -1024,7 +1031,10 @@ def get_transcription(transcription_id: str) -> TranscriptRead:
     "/api/v1/transcriptions/{transcription_id}/highlights",
     response_model=LocalHighlightsRead,
 )
-def get_local_highlights(transcription_id: str) -> LocalHighlightsRead:
+def get_local_highlights(
+    transcription_id: str,
+    ranker: Literal["deterministic", "legacy"] = Query(default="deterministic"),
+) -> LocalHighlightsRead:
     import hashlib
 
     with connect() as connection:
@@ -1039,23 +1049,36 @@ def get_local_highlights(transcription_id: str) -> LocalHighlightsRead:
         if alignment is None:
             alignment = _ensure_media_timeline_alignment(connection, transcript["media_id"])
         fingerprint = hashlib.sha256(transcript["segments_json"].encode("utf-8")).hexdigest()
+        engine_version = (
+            DETERMINISTIC_RANKER_VERSION if ranker == "deterministic" else local_ai.ENGINE_VERSION
+        )
         row = connection.execute(
             """
             SELECT model_name, results_json, created_at
             FROM local_highlight_cache
-            WHERE transcription_id=? AND transcript_fingerprint=?
+            WHERE transcription_id=? AND transcript_fingerprint=? AND engine_version=?
             ORDER BY created_at DESC LIMIT 1
             """,
-            (transcription_id, fingerprint),
+            (transcription_id, fingerprint, engine_version),
         ).fetchone()
+        # Existing installations may only have legacy results. Keep them readable
+        # until the new offline ranker has generated a result for this transcript.
+        if not row and ranker == "deterministic":
+            row = connection.execute(
+                """
+                SELECT model_name, results_json, created_at
+                FROM local_highlight_cache
+                WHERE transcription_id=? AND transcript_fingerprint=?
+                ORDER BY created_at DESC LIMIT 1
+                """,
+                (transcription_id, fingerprint),
+            ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="No local contextual analysis is saved for this transcript.")
     highlights = json.loads(row["results_json"])
     offset = alignment.transcript_offset_seconds if alignment else None
     timestamp_basis = "transcript_local_seconds"
     if offset is not None:
-        # Ranking stays cached in transcript-local time; the API response maps
-        # only the returned temporal fields into the player timeline.
         for highlight in highlights:
             highlight["start_seconds"] = round(float(highlight["start_seconds"]) + offset, 3)
             highlight["end_seconds"] = round(float(highlight["end_seconds"]) + offset, 3)
@@ -1083,13 +1106,20 @@ def get_local_highlights(transcription_id: str) -> LocalHighlightsRead:
 def start_local_highlight_analysis(
     transcription_id: str,
     background_tasks: BackgroundTasks,
+    ranker: Literal["deterministic", "legacy"] = Query(default="deterministic"),
 ) -> TaskRead:
     import hashlib
 
-    try:
-        model = local_ai.resolve_model()
-    except local_ai.LocalAIError as error:
-        raise HTTPException(status_code=503, detail=str(error)) from error
+    engine_version = (
+        DETERMINISTIC_RANKER_VERSION if ranker == "deterministic" else local_ai.ENGINE_VERSION
+    )
+    if ranker == "deterministic":
+        model = local_ai.LocalModel(DETERMINISTIC_RANKER_VERSION, DETERMINISTIC_RANKER_VERSION)
+    else:
+        try:
+            model = local_ai.resolve_model()
+        except local_ai.LocalAIError as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
 
     task_id = str(uuid4())
     created_at = now_iso()
@@ -1097,7 +1127,8 @@ def start_local_highlight_analysis(
         connection.execute("BEGIN IMMEDIATE")
         transcript = connection.execute(
             """
-            SELECT t.id, t.media_id, t.segments_json, m.project_id
+            SELECT t.id, t.media_id, t.segments_json, m.project_id,
+                   m.duration_seconds, m.timeline_alignment_json
             FROM transcriptions AS t
             JOIN media AS m ON m.id=t.media_id
             WHERE t.id=?
@@ -1106,6 +1137,17 @@ def start_local_highlight_analysis(
         ).fetchone()
         if not transcript:
             raise HTTPException(status_code=404, detail="Transcription not found")
+        alignment = _validated_timeline_alignment(transcript["timeline_alignment_json"])
+        if alignment is None:
+            alignment = _ensure_media_timeline_alignment(connection, transcript["media_id"])
+        if alignment is None or alignment.transcript_offset_seconds is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Transcript-to-player alignment is unknown. Reinspect or reimport this media before generating clips.",
+            )
+        duration_seconds = float(transcript["duration_seconds"])
+        if not math.isfinite(duration_seconds) or duration_seconds <= 0:
+            raise HTTPException(status_code=409, detail="The physical media duration is unavailable.")
         segments = json.loads(transcript["segments_json"])
         if not segments:
             raise HTTPException(status_code=422, detail="The transcript has no segments to analyze.")
@@ -1121,7 +1163,7 @@ def start_local_highlight_analysis(
             WHERE transcription_id=? AND transcript_fingerprint=?
                 AND model_digest=? AND engine_version=?
             """,
-            (transcription_id, fingerprint, model.digest, local_ai.ENGINE_VERSION),
+            (transcription_id, fingerprint, model.digest, engine_version),
         ).fetchone()
         active = connection.execute(
             """
@@ -1129,10 +1171,11 @@ def start_local_highlight_analysis(
                    t.message, t.error_message, t.result_id, t.created_at, t.updated_at
             FROM tasks AS t
             JOIN local_highlight_jobs AS j ON j.task_id=t.id
-            WHERE j.transcription_id=? AND t.status IN ('queued','running','cancel_requested')
+            WHERE j.transcription_id=? AND j.model_name=? AND j.model_digest=?
+              AND t.status IN ('queued','running','cancel_requested')
             ORDER BY t.created_at DESC LIMIT 1
             """,
-            (transcription_id,),
+            (transcription_id, model.name, model.digest),
         ).fetchone()
         if active:
             return TaskRead(**dict(active))
@@ -1149,7 +1192,7 @@ def start_local_highlight_analysis(
                 transcript["media_id"],
                 "completed" if cached else "queued",
                 100 if cached else 0,
-                "Análise contextual local já está em cache." if cached else "Aguardando o modelo local.",
+                "Análise determinística local já está em cache." if cached else "Aguardando o ranker local.",
                 transcription_id if cached else None,
                 created_at,
                 created_at,
