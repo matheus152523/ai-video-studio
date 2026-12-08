@@ -88,6 +88,62 @@ jobs:
           )
           json.loads(Path("tool-versions.json").read_text(encoding="utf-8"))
           PY
+      - name: Validate and report licenses from all locked ecosystems
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+
+          def sha256(path: str) -> str:
+              return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+          python_packages = json.loads(Path("python-licenses.json").read_text(encoding="utf-8"))
+          npm_lock = json.loads(Path("apps/desktop/package-lock.json").read_text(encoding="utf-8"))
+          npm_packages = [
+              {"name": name, "version": value.get("version"), "license": value.get("license")}
+              for name, value in npm_lock.get("packages", {}).items()
+              if name
+          ]
+          rust_metadata = json.loads(Path("cargo-metadata.json").read_text(encoding="utf-8"))
+          rust_packages = [
+              {"name": item["name"], "version": item["version"], "license": item.get("license")}
+              for item in rust_metadata.get("packages", [])
+          ]
+
+          ecosystems = {
+              "pypi": {
+                  "packages": python_packages,
+                  "missing_license_count": sum(
+                      1 for item in python_packages
+                      if not item.get("License") or item["License"].strip().upper() in ("UNKNOWN", "UNKNOWN LICENSE")
+                  ),
+                  "sources": ["services/api/uv.lock", "services/api/requirements-desktop.lock", "services/api/requirements-transcription.lock"],
+              },
+              "npm": {
+                  "packages": npm_packages,
+                  "missing_license_count": sum(1 for item in npm_packages if not item.get("license")),
+                  "sources": ["apps/desktop/package-lock.json"],
+              },
+              "cargo": {
+                  "packages": rust_packages,
+                  "missing_license_count": sum(1 for item in rust_packages if not item.get("license")),
+                  "sources": ["apps/desktop/src-tauri/Cargo.lock", "apps/desktop/src-tauri/Cargo.toml"],
+              },
+          }
+          for ecosystem, result in ecosystems.items():
+              if result["missing_license_count"]:
+                  raise SystemExit(
+                      f"{ecosystem} lock inventory has {result['missing_license_count']} packages without license metadata"
+                  )
+              result["package_count"] = len(result["packages"])
+              result["source_sha256"] = {source: sha256(source) for source in result["sources"]}
+
+          report = {"schema_version": 1, "ecosystems": ecosystems}
+          Path("dependency-license-audit.json").write_text(
+              json.dumps(report, indent=2) + "\n", encoding="utf-8"
+          )
+          PY
       - name: Record resolved dependency versions and digests
         run: |
           python -m pip list --path .sbom-python-packages --format=freeze | sort > python-resolved.txt
@@ -112,6 +168,7 @@ jobs:
               "tool-versions.json",
               "python-resolved.txt",
               "python-licenses.json",
+              "dependency-license-audit.json",
               "npm-dependencies.json",
               "ai-video-studio.cyclonedx.json",
           ]
@@ -156,6 +213,7 @@ jobs:
             tool-versions.json
             python-resolved.txt
             python-licenses.json
+            dependency-license-audit.json
             npm-dependencies.json
             ai-video-studio.cyclonedx.json
             dependency-resolution-manifest.json
