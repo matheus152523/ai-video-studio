@@ -42,7 +42,7 @@ jobs:
       - name: Audit vulnerabilities and report Python licenses
         run: |
           pip-audit --path .sbom-python-packages
-          $env:PYTHONPATH = ".sbom-python-packages"
+          export PYTHONPATH=".sbom-python-packages"
           pip-licenses --format=json --with-urls --output-file=python-licenses.json
       - name: Resolve Rust dependencies
         run: cargo metadata --locked --format-version 1 --manifest-path apps/desktop/src-tauri/Cargo.toml > cargo-metadata.json
