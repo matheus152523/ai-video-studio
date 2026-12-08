@@ -131,7 +131,7 @@ class LocalTranscriptionCancelled(RuntimeError):
 
 def setup_error() -> str | None:
     if importlib.util.find_spec("faster_whisper") is None:
-        return 'Local transcription is optional. Install it with: pip install -e ".[transcription]".'
+        return "Local transcription is optional. From services/api, install the locked runtime with: python -m pip install --require-hashes -r requirements-transcription.lock."
     configured = os.environ.get("AI_VIDEO_STUDIO_WHISPER_MODEL")
     if not configured:
         return "Set AI_VIDEO_STUDIO_WHISPER_MODEL to a local faster-whisper model directory."
