@@ -213,6 +213,17 @@ def test_local_highlight_analysis_requires_a_configured_model(tmp_path, monkeypa
             "height": 180,
             "video_codec": "h264",
             "audio_codec": None,
+            "timeline_alignment": {
+                "contract_version": "media-presentation-v1",
+                "canonical_domain": "player_presentation_seconds",
+                "media_origin_seconds": 0.0,
+                "media_origin_basis": "fixture",
+                "audio_offset_seconds": 0.0,
+                "video_offset_seconds": 0.0,
+                "transcript_offset_seconds": 0.0,
+                "transcript_timestamp_basis": "fixture",
+                "streams": {"audio": None, "video": None},
+            },
         },
     )
     monkeypatch.setattr(
