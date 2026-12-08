@@ -17,6 +17,7 @@ Mudanças relevantes do AI Video Studio.
 - A CSP do Tauri permite o hostname local usado pelas sessões `Secure` nas requisições da API e na reprodução de mídia do WebView.
 
 ### Adicionado
+- Workflow Windows de E2E com WebdriverIO e WebView2 real, cobrindo sessão da API, importação/reprodução audiovisual sintética, timeline, exportação e sincronização de legendas, downloads autenticados e persistência após reabertura. Veja `docs/testing/tauri-webview2-e2e.md`.
 - Extração e persistência local dos offsets temporais de áudio/vídeo/transcrição, com PTS/time base e origem do player medidos na importação. As respostas de mídia, transcrição e análise expõem o domínio dos timestamps; análises locais são normalizadas para o primeiro sample/frame e o ranking textual continua independente.
 - Conversão temporal das sugestões `context-ranker-v1` para segundos do player quando o offset da transcrição foi medido. Geração de metadados de trecho converte o intervalo do player de volta ao relógio local da transcrição; offsets desconhecidos não são assumidos como zero.
 - Contratos HTTP de alinhamento e evidências por modalidade em `docs/api/media-timeline.md`; metadados de timeline são preservados em backups novos, com migração e restauração compatíveis com projetos antigos.
