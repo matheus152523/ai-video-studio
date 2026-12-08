@@ -21,7 +21,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version-file: services/api/.python-version
       - name: Test context generator
         run: python -m unittest discover -s scripts -p test_generate_agent_context.py
       - name: Generate context packs

@@ -1,6 +1,8 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { suggestSpeechCuts } from "./speechGaps.mjs";
-import { isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { buildClipExportPayload, formatBatchRefreshError } from "./batchExportPayload.mjs";
+import { createApiSessionClient } from "./apiSession.mjs";
 import { splitInterval, subtractInterval } from "./timelineCuts.mjs";
 import { appendCaptionPreset, parseCaptionPresets, removeCaptionPreset, type CaptionPreset } from "./captionPresets.mjs";
 import { isPlayerPresentationTimestampBasis, toPlayerPresentationSeconds } from "./mediaTimeline.mjs";
@@ -154,7 +156,19 @@ type LocalHighlights = {
 };
 
 
-const API = import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8765/api/v1";
+const API = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8765/api/v1";
+
+const apiSession = createApiSessionClient({
+  apiBase: API,
+  fetchImpl: (input, init) => window.fetch(input, init),
+  getBootstrapToken: () => invoke<string>("api_auth_token"),
+  enabled: () => isTauri() && !import.meta.env.DEV,
+});
+
+async function apiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  return apiSession.fetch(input, init);
+}
+
 
 async function errorMessage(response: Response, fallback: string) {
   const payload = await response.json().catch(() => ({}));
@@ -312,8 +326,34 @@ export default function App() {
   const [highlightAnalysisMessage, setHighlightAnalysisMessage] = useState("");
   const [highlightAnalysisErrors, setHighlightAnalysisErrors] = useState<Record<string, string>>({});
 
+  useEffect(() => {
+    if (!isTauri() || import.meta.env.DEV) return;
+    const renewSession = () => {
+      void apiSession.ensure().catch((error: unknown) => {
+        setApiError(error instanceof Error ? error.message : "Não foi possível renovar a sessão local.");
+      });
+    };
+    const timer = window.setInterval(renewSession, 60_000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") renewSession();
+    };
+    const revokeSession = () => {
+      void apiSession.revoke().catch((error: unknown) => {
+        setApiError(error instanceof Error ? error.message : "Não foi possível revogar a sessão local.");
+      });
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("pagehide", revokeSession);
+    renewSession();
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", revokeSession);
+    };
+  }, []);
+
   const refreshCollections = useCallback(async () => {
-    const response = await fetch(`${API}/collections`);
+    const response = await apiFetch(`${API}/collections`);
     if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível carregar as coleções."));
     setCollections(await response.json());
   }, []);
@@ -324,7 +364,7 @@ export default function App() {
       const attempts = isTauri() ? 40 : 1;
       for (let attempt = 0; attempt < attempts; attempt += 1) {
         try {
-          response = await fetch(`${API}/projects`);
+          response = await apiFetch(`${API}/projects`);
           break;
         } catch (error) {
           if (attempt + 1 === attempts) throw error;
@@ -352,11 +392,11 @@ export default function App() {
     setSearchError("");
     try {
       if (searchMode === "literal") {
-        const response = await fetch(`${API}/search?q=${encodeURIComponent(searchQuery.trim())}&limit=100`);
+        const response = await apiFetch(`${API}/search?q=${encodeURIComponent(searchQuery.trim())}&limit=100`);
         if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível pesquisar as transcrições."));
         setSearchResults(await response.json());
       } else {
-        const started = await fetch(`${API}/search/semantic`, {
+        const started = await apiFetch(`${API}/search/semantic`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ query: searchQuery.trim(), limit: 100 }),
@@ -376,7 +416,7 @@ export default function App() {
             break;
           }
           await new Promise((resolve) => window.setTimeout(resolve, 700));
-          const status = await fetch(`${API}/search/semantic/${job.id}`);
+          const status = await apiFetch(`${API}/search/semantic/${job.id}`);
           if (!status.ok) throw new Error(await errorMessage(status, "Não foi possível acompanhar a busca semântica."));
           job = await status.json();
           if (attempt === 3599) throw new Error("A busca semântica excedeu o tempo de espera. O cache local pode continuar sendo reutilizado.");
@@ -394,7 +434,7 @@ export default function App() {
   async function cancelSemanticSearch() {
     if (!semanticJobId) return;
     try {
-      const response = await fetch(`${API}/search/semantic/${semanticJobId}/cancel`, { method: "POST" });
+      const response = await apiFetch(`${API}/search/semantic/${semanticJobId}/cancel`, { method: "POST" });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível cancelar a busca local."));
     } catch (error) {
       setSearchError(error instanceof Error ? error.message : "Falha ao cancelar a busca.");
@@ -405,7 +445,7 @@ export default function App() {
     setHardwareLoading(true);
     setHardwareError("");
     try {
-      const response = await fetch(`${API}/hardware`);
+      const response = await apiFetch(`${API}/hardware`);
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível consultar o hardware."));
       setHardware(await response.json());
     } catch (error) {
@@ -416,11 +456,11 @@ export default function App() {
   }, []);
 
   const refreshMedia = useCallback(async (projectId: string) => {
-    const response = await fetch(`${API}/projects/${projectId}/media`);
+    const response = await apiFetch(`${API}/projects/${projectId}/media`);
     if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível carregar a mídia."));
     const loadedMedia: Media[] = await response.json();
     const drafts = await Promise.all(loadedMedia.map(async (item) => {
-      const draftResponse = await fetch(`${API}/media/${item.id}/edit-draft`);
+      const draftResponse = await apiFetch(`${API}/media/${item.id}/edit-draft`);
       if (!draftResponse.ok) throw new Error(await errorMessage(draftResponse, "Não foi possível carregar o rascunho de edição."));
       return await draftResponse.json() as { media_id: string; start_seconds: number; end_seconds: number; aspect_ratio: ClipAspectRatio; fit_mode: ClipFitMode; focal_x: number; focal_y: number; saved: boolean };
     }));
@@ -441,18 +481,18 @@ export default function App() {
   }, []);
 
   const refreshClips = useCallback(async (projectId: string) => {
-    const response = await fetch(`${API}/projects/${projectId}/clips`);
+    const response = await apiFetch(`${API}/projects/${projectId}/clips`);
     if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível carregar os cortes."));
     setClips(await response.json());
   }, []);
 
   const refreshTranscriptions = useCallback(async (projectId: string) => {
-    const response = await fetch(`${API}/projects/${projectId}/transcriptions`);
+    const response = await apiFetch(`${API}/projects/${projectId}/transcriptions`);
     if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível carregar as transcrições."));
     const loaded: Transcript[] = await response.json();
     setTranscripts(loaded);
     const histories = await Promise.all(loaded.map(async (transcript) => {
-      const historyResponse = await fetch(API + "/transcriptions/" + transcript.id + "/edit-history");
+      const historyResponse = await apiFetch(API + "/transcriptions/" + transcript.id + "/edit-history");
       if (!historyResponse.ok) return [transcript.id, {}] as const;
       const rows: TranscriptEditHistory[] = await historyResponse.json();
       return [transcript.id, Object.fromEntries(rows.map((row) => [row.segment_index, row]))] as const;
@@ -461,7 +501,7 @@ export default function App() {
   }, []);
 
   const refreshTasks = useCallback(async (projectId: string): Promise<Task[]> => {
-    const response = await fetch(`${API}/projects/${projectId}/tasks`);
+    const response = await apiFetch(`${API}/projects/${projectId}/tasks`);
     if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível carregar as tarefas."));
     const loadedTasks: Task[] = await response.json();
     setTasks(loadedTasks);
@@ -497,7 +537,7 @@ export default function App() {
     try {
       const payload = new FormData();
       payload.append("file", restoreFile);
-      const response = await fetch(`${API}/projects/restore`, { method: "POST", body: payload });
+      const response = await apiFetch(`${API}/projects/restore`, { method: "POST", body: payload });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível restaurar o backup."));
       const restored = await response.json() as Project;
       setRestoreFile(null);
@@ -517,7 +557,7 @@ export default function App() {
     if (!cleanName || busy) return;
     setBusy(true);
     try {
-      const response = await fetch(`${API}/projects`, {
+      const response = await apiFetch(`${API}/projects`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: cleanName }),
@@ -576,7 +616,7 @@ export default function App() {
         }
       }
       const restored = await Promise.all(Array.from(latestCompleted, async ([mediaId, task]) => {
-        const response = await fetch(`${API}/tasks/${task.id}/audio-analysis`);
+        const response = await apiFetch(`${API}/tasks/${task.id}/audio-analysis`);
         if (!response.ok) return null;
         const payload: { analysis: AudioAnalysis | null } = await response.json();
         return payload.analysis ? [mediaId, payload.analysis] as const : null;
@@ -584,7 +624,7 @@ export default function App() {
       if (activeProjectIdRef.current !== project.id) return;
       setAudioAnalyses((current) => ({ ...current, ...Object.fromEntries(restored.filter((item): item is readonly [string, AudioAnalysis] => item !== null)) }));
       const restoredVisual = await Promise.all(Array.from(latestVisualCompleted, async ([mediaId, task]) => {
-        const response = await fetch(`${API}/tasks/${task.id}/visual-analysis`);
+        const response = await apiFetch(`${API}/tasks/${task.id}/visual-analysis`);
         if (!response.ok) return null;
         const payload: { analysis: VisualAnalysis | null } = await response.json();
         return payload.analysis ? [mediaId, payload.analysis] as const : null;
@@ -610,7 +650,7 @@ export default function App() {
     const nextName = window.prompt("Novo nome do projeto", project.name)?.trim();
     if (!nextName || nextName === project.name) return;
     try {
-      const response = await fetch(`${API}/projects/${project.id}`, {
+      const response = await apiFetch(`${API}/projects/${project.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: nextName }),
@@ -627,7 +667,7 @@ export default function App() {
     const name = window.prompt("Nome da coleção");
     if (name === null || !name.trim()) return;
     try {
-      const response = await fetch(`${API}/collections`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+      const response = await apiFetch(`${API}/collections`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível criar a coleção."));
       const created: Collection = await response.json();
       await refreshCollections();
@@ -641,7 +681,7 @@ export default function App() {
     const name = window.prompt("Novo nome da coleção", collection.name);
     if (name === null || !name.trim()) return;
     try {
-      const response = await fetch(`${API}/collections/${collection.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+      const response = await apiFetch(`${API}/collections/${collection.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível renomear a coleção."));
       await refreshCollections();
     } catch (error) { setApiError(error instanceof Error ? error.message : "Falha ao renomear coleção."); }
@@ -651,7 +691,7 @@ export default function App() {
     const collection = collections.find((item) => item.id === selectedCollectionId);
     if (!collection || !window.confirm(`Excluir a coleção “${collection.name}”? Os projetos e arquivos serão preservados.`)) return;
     try {
-      const response = await fetch(`${API}/collections/${collection.id}`, { method: "DELETE" });
+      const response = await apiFetch(`${API}/collections/${collection.id}`, { method: "DELETE" });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível excluir a coleção."));
       setSelectedCollectionId("");
       await refreshCollections();
@@ -661,7 +701,7 @@ export default function App() {
   async function addProjectToCollection(projectId: string, collectionId: string) {
     if (!collectionId) return;
     try {
-      const response = await fetch(`${API}/collections/${collectionId}/projects/${projectId}`, { method: "POST" });
+      const response = await apiFetch(`${API}/collections/${collectionId}/projects/${projectId}`, { method: "POST" });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível incluir o projeto."));
       await refreshCollections();
     } catch (error) { setApiError(error instanceof Error ? error.message : "Falha ao incluir projeto."); }
@@ -669,14 +709,14 @@ export default function App() {
 
   async function removeProjectFromCollection(projectId: string, collectionId: string) {
     try {
-      const response = await fetch(`${API}/collections/${collectionId}/projects/${projectId}`, { method: "DELETE" });
+      const response = await apiFetch(`${API}/collections/${collectionId}/projects/${projectId}`, { method: "DELETE" });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível remover o projeto da coleção."));
       await refreshCollections();
     } catch (error) { setApiError(error instanceof Error ? error.message : "Falha ao remover projeto da coleção."); }
   }
   async function updateProjectOrganization(project: Project, patch: { is_favorite?: boolean; is_archived?: boolean; tags?: string[] }) {
     try {
-      const response = await fetch(`${API}/projects/${project.id}`, {
+      const response = await apiFetch(`${API}/projects/${project.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(patch),
@@ -697,7 +737,7 @@ export default function App() {
   async function deleteProject(project: Project) {
     if (!window.confirm(`Excluir o projeto “${project.name}” e a mídia importada? Essa ação não pode ser desfeita.`)) return;
     try {
-      const response = await fetch(`${API}/projects/${project.id}`, { method: "DELETE" });
+      const response = await apiFetch(`${API}/projects/${project.id}`, { method: "DELETE" });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível excluir o projeto."));
       if (activeProject?.id === project.id) {
         setActiveProject(null);
@@ -720,7 +760,7 @@ export default function App() {
     try {
       const form = new FormData();
       form.append("file", selectedFile);
-      const response = await fetch(`${API}/projects/${activeProject.id}/media`, {
+      const response = await apiFetch(`${API}/projects/${activeProject.id}/media`, {
         method: "POST",
         body: form,
       });
@@ -764,7 +804,7 @@ export default function App() {
         return;
       }
       try {
-        const response = await fetch(`${API}/media/${mediaId}/edit-draft`, {
+        const response = await apiFetch(`${API}/media/${mediaId}/edit-draft`, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ start_seconds: start, end_seconds: end, aspect_ratio: aspectRatio, fit_mode: framing.fitMode, focal_x: framing.focalX, focal_y: framing.focalY }),
@@ -901,7 +941,7 @@ export default function App() {
     setBatchTotal(1);
     setApiError("");
     try {
-      const response = await fetch(`${API}/projects/${projectId}/media/${mediaId}/montages`, {
+      const response = await apiFetch(`${API}/projects/${projectId}/media/${mediaId}/montages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -936,7 +976,11 @@ export default function App() {
     } catch (error) {
       setApiError(error instanceof Error ? error.message : "Falha ao combinar os intervalos.");
     } finally {
-      try { await refreshClips(projectId); } catch { /* Mantém a fila e os cortes já exportados. */ }
+      try {
+        await refreshClips(projectId);
+      } catch (error) {
+        setApiError((current) => formatBatchRefreshError(current, error));
+      }
       setBatchBusy(false);
     }
   }
@@ -952,10 +996,10 @@ export default function App() {
     let completed = 0;
     try {
       for (const queued of queue) {
-        const response = await fetch(`${API}/projects/${projectId}/media/${queued.mediaId}/clips`, {
+        const response = await apiFetch(`${API}/projects/${projectId}/media/${queued.mediaId}/clips`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ start_seconds: queued.start, end_seconds: queued.end, aspect_ratio: queued.aspectRatio }),
+          body: JSON.stringify(buildClipExportPayload(queued)),
         });
         if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível renderizar um dos cortes."));
         completed += 1;
@@ -967,7 +1011,11 @@ export default function App() {
       const detail = error instanceof Error ? error.message : "Falha ao exportar o lote.";
       setApiError(`Lote interrompido: ${completed} de ${queue.length} corte(s) concluído(s). ${detail}`);
     } finally {
-      try { await refreshClips(projectId); } catch { /* A falha de atualização não apaga os cortes já exportados. */ }
+      try {
+        await refreshClips(projectId);
+      } catch (error) {
+        setApiError((current) => formatBatchRefreshError(current, error));
+      }
       setBatchBusy(false);
     }
   }
@@ -976,7 +1024,7 @@ export default function App() {
     if (!activeProject) return;
     if (!window.confirm("Excluir o MP4 exportado '" + clip.file_name + "'? A mídia original será preservada.")) return;
     try {
-      const response = await fetch(`${API}/clips/${clip.id}`, { method: "DELETE" });
+      const response = await apiFetch(`${API}/clips/${clip.id}`, { method: "DELETE" });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível excluir o corte."));
       await refreshClips(activeProject.id);
     } catch (error) {
@@ -996,7 +1044,7 @@ export default function App() {
     setRenderingId(item.id);
     setApiError("");
     try {
-      const response = await fetch(`${API}/projects/${activeProject.id}/media/${item.id}/clips`, {
+      const response = await apiFetch(`${API}/projects/${activeProject.id}/media/${item.id}/clips`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ start_seconds: start, end_seconds: end, playback_speed: clipPlaybackSpeed[item.id] ?? 1, quality_preset: clipQualityPreset[item.id] ?? "standard", aspect_ratio: clipAspects[item.id] ?? "original", fit_mode: (clipFraming[item.id] ?? DEFAULT_FRAMING).fitMode, focal_x: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalX, focal_y: (clipFraming[item.id] ?? DEFAULT_FRAMING).focalY, burn_captions: clipBurnCaptions[item.id] ?? false, caption_word_highlight: clipHighlightWords[item.id] ?? false, caption_font_size: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).fontSize, caption_position: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).position, caption_color: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).color, caption_highlight_color: (captionStyles[item.id] ?? DEFAULT_CAPTION_STYLE).highlightColor, audio_media_id: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).mediaId || null, audio_start_seconds: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).start, audio_timeline_start_seconds: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).timelineStart, audio_duration_seconds: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).duration, audio_fade_in_seconds: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).fadeIn, audio_fade_out_seconds: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).fadeOut, audio_gain: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).gain, source_audio_gain: (clipAudioMix[item.id] ?? DEFAULT_AUDIO_MIX).sourceGain }),
@@ -1014,19 +1062,19 @@ export default function App() {
     if (highlightAnalysisTaskId) return;
     setHighlightAnalysisTranscriptId(transcriptionId);
     setHighlightAnalysisErrors((current) => ({ ...current, [transcriptionId]: "" }));
-    setHighlightAnalysisMessage("Conectando ao modelo local…");
+    setHighlightAnalysisMessage("Calculando sugestões determinísticas locais…");
     try {
-      const cachedResponse = await fetch(API + "/transcriptions/" + transcriptionId + "/highlights");
+      const cachedResponse = await apiFetch(API + "/transcriptions/" + transcriptionId + "/highlights");
       if (cachedResponse.ok) {
         const cached: LocalHighlights = await cachedResponse.json();
         setLocalHighlights((current) => ({ ...current, [transcriptionId]: cached }));
-        setHighlightAnalysisMessage("Resultado salvo carregado sem consultar o modelo.");
+        setHighlightAnalysisMessage("Sugestões determinísticas carregadas do cache local.");
         return;
       }
       if (cachedResponse.status !== 404) {
         throw new Error(await errorMessage(cachedResponse, "Não foi possível carregar o resultado salvo."));
       }
-      const started = await fetch(API + "/transcriptions/" + transcriptionId + "/highlights", { method: "POST" });
+      const started = await apiFetch(API + "/transcriptions/" + transcriptionId + "/highlights", { method: "POST" });
       if (!started.ok) throw new Error(await errorMessage(started, "Não foi possível iniciar a análise local."));
       const task: Task = await started.json();
       setHighlightAnalysisTaskId(task.id);
@@ -1034,7 +1082,7 @@ export default function App() {
       while (state.status !== "completed" && state.status !== "cancelled" && state.status !== "failed") {
         setHighlightAnalysisMessage(state.message + " · " + Math.round(state.progress) + "%");
         await new Promise((resolve) => window.setTimeout(resolve, 1000));
-        const response = await fetch(API + "/tasks/" + task.id);
+        const response = await apiFetch(API + "/tasks/" + task.id);
         if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível consultar a análise local."));
         state = await response.json() as Task;
         if (activeProject) await refreshTasks(activeProject.id);
@@ -1044,7 +1092,7 @@ export default function App() {
         setHighlightAnalysisMessage("Análise cancelada.");
         return;
       }
-      const resultResponse = await fetch(API + "/transcriptions/" + transcriptionId + "/highlights");
+      const resultResponse = await apiFetch(API + "/transcriptions/" + transcriptionId + "/highlights");
       if (!resultResponse.ok) throw new Error(await errorMessage(resultResponse, "Não foi possível carregar as sugestões locais."));
       const result: LocalHighlights = await resultResponse.json();
       setLocalHighlights((current) => ({ ...current, [transcriptionId]: result }));
@@ -1052,7 +1100,7 @@ export default function App() {
     } catch (error) {
       setHighlightAnalysisErrors((current) => ({
         ...current,
-        [transcriptionId]: error instanceof Error ? error.message : "Falha na análise com modelo local.",
+        [transcriptionId]: error instanceof Error ? error.message : "Falha ao gerar sugestões locais.",
       }));
     } finally {
       setHighlightAnalysisTaskId(null);
@@ -1078,7 +1126,7 @@ export default function App() {
     setMetadataMessage("Verificando propostas salvas…");
     try {
       setMetadataMessage("Conectando ao modelo local…");
-      const started = await fetch(API + "/transcriptions/" + transcriptionId + "/metadata", {
+      const started = await apiFetch(API + "/transcriptions/" + transcriptionId + "/metadata", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ start_seconds: start, end_seconds: end, style }),
@@ -1086,7 +1134,7 @@ export default function App() {
       if (!started.ok) throw new Error(await errorMessage(started, "Não foi possível gerar metadados locais."));
       const task: Task = await started.json();
       if (task.status === "completed") {
-        const cached = await fetch(API + "/transcriptions/" + transcriptionId + "/metadata?" + params);
+        const cached = await apiFetch(API + "/transcriptions/" + transcriptionId + "/metadata?" + params);
         if (!cached.ok) throw new Error(await errorMessage(cached, "Não foi possível carregar os metadados em cache."));
         const cachedMetadata: ClipMetadata = await cached.json();
         setClipMetadata((current) => ({ ...current, [key]: cachedMetadata }));
@@ -1098,7 +1146,7 @@ export default function App() {
       while (state.status !== "completed" && state.status !== "cancelled" && state.status !== "failed") {
         setMetadataMessage(state.message + " · " + Math.round(state.progress) + "%");
         await new Promise((resolve) => window.setTimeout(resolve, 1000));
-        const response = await fetch(API + "/tasks/" + task.id);
+        const response = await apiFetch(API + "/tasks/" + task.id);
         if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível acompanhar a geração de metadados."));
         state = await response.json() as Task;
         if (activeProject) await refreshTasks(activeProject.id);
@@ -1108,7 +1156,7 @@ export default function App() {
         setMetadataMessage("Geração cancelada; nenhuma proposta foi salva.");
         return;
       }
-      const resultResponse = await fetch(API + "/transcriptions/" + transcriptionId + "/metadata?" + params);
+      const resultResponse = await apiFetch(API + "/transcriptions/" + transcriptionId + "/metadata?" + params);
       if (!resultResponse.ok) throw new Error(await errorMessage(resultResponse, "Não foi possível carregar a proposta gerada."));
       const result: ClipMetadata = await resultResponse.json();
       setClipMetadata((current) => ({ ...current, [key]: result }));
@@ -1124,7 +1172,7 @@ export default function App() {
   async function cancelMetadataGeneration() {
     if (!metadataTaskId) return;
     try {
-      const response = await fetch(API + "/tasks/" + metadataTaskId + "/cancel", { method: "POST" });
+      const response = await apiFetch(API + "/tasks/" + metadataTaskId + "/cancel", { method: "POST" });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível cancelar a tarefa."));
       setMetadataMessage("Cancelamento solicitado; a resposta local em andamento será descartada.");
     } catch (error) {
@@ -1135,7 +1183,7 @@ export default function App() {
   async function cancelHighlightAnalysis() {
     if (!highlightAnalysisTaskId) return;
     try {
-      const response = await fetch(API + "/tasks/" + highlightAnalysisTaskId + "/cancel", { method: "POST" });
+      const response = await apiFetch(API + "/tasks/" + highlightAnalysisTaskId + "/cancel", { method: "POST" });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível cancelar a análise."));
       setHighlightAnalysisMessage("Cancelamento solicitado; a tarefa para entre trechos.");
     } catch (error) {
@@ -1153,7 +1201,7 @@ export default function App() {
     const text = transcriptDrafts[key];
     if (text === undefined || !activeProject) return;
     try {
-      const response = await fetch(`${API}/transcriptions/${transcriptId}/segments/${segmentIndex}`, {
+      const response = await apiFetch(`${API}/transcriptions/${transcriptId}/segments/${segmentIndex}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text }),
@@ -1175,7 +1223,7 @@ export default function App() {
   async function moveTranscriptSegmentHistory(transcriptId: string, segmentIndex: number, direction: "undo" | "redo") {
     if (!activeProject) return;
     try {
-      const response = await fetch(API + "/transcriptions/" + transcriptId + "/segments/" + segmentIndex + "/" + direction, { method: "POST" });
+      const response = await apiFetch(API + "/transcriptions/" + transcriptId + "/segments/" + segmentIndex + "/" + direction, { method: "POST" });
       if (!response.ok) throw new Error(await errorMessage(response, direction === "undo" ? "Não foi possível desfazer a correção." : "Não foi possível refazer a correção."));
       const key = transcriptId + ":" + segmentIndex;
       setTranscriptDrafts((current) => { const next = { ...current }; delete next[key]; return next; });
@@ -1195,7 +1243,7 @@ export default function App() {
     setEditCommandLoading((current) => ({ ...current, [mediaId]: true }));
     setEditCommandProposals((current) => ({ ...current, [mediaId]: undefined }));
     try {
-      const response = await fetch(API + "/edit-command/preview", {
+      const response = await apiFetch(API + "/edit-command/preview", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ command }),
@@ -1297,7 +1345,7 @@ export default function App() {
   async function cancelTranscription() {
     if (!transcriptionTaskId) return;
     try {
-      const response = await fetch(`${API}/tasks/${transcriptionTaskId}/cancel`, { method: "POST" });
+      const response = await apiFetch(`${API}/tasks/${transcriptionTaskId}/cancel`, { method: "POST" });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível cancelar a transcrição."));
       setTranscriptionMessage("Cancelamento solicitado…");
       if (activeProject) await refreshTasks(activeProject.id);
@@ -1317,7 +1365,7 @@ export default function App() {
     }
     setAudioAnalysisErrors((current) => ({ ...current, [item.id]: "" }));
     try {
-      const started = await fetch(`${API}/projects/${activeProject.id}/media/${item.id}/audio-analysis`, {
+      const started = await apiFetch(`${API}/projects/${activeProject.id}/media/${item.id}/audio-analysis`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1330,14 +1378,14 @@ export default function App() {
       setAudioAnalysisTasks((current) => ({ ...current, [item.id]: task }));
       while (task.status === "queued" || task.status === "running" || task.status === "cancel_requested") {
         await new Promise((resolve) => window.setTimeout(resolve, 500));
-        const response = await fetch(`${API}/tasks/${task.id}`);
+        const response = await apiFetch(`${API}/tasks/${task.id}`);
         if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível consultar a análise de áudio."));
         task = await response.json();
         setAudioAnalysisTasks((current) => ({ ...current, [item.id]: task }));
         await refreshTasks(activeProject.id);
       }
       if (task.status === "completed") {
-        const response = await fetch(`${API}/tasks/${task.id}/audio-analysis`);
+        const response = await apiFetch(`${API}/tasks/${task.id}/audio-analysis`);
         if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível carregar o resultado de áudio."));
         const payload: { analysis: AudioAnalysis | null } = await response.json();
         if (!payload.analysis) throw new Error("A análise terminou sem resultado disponível.");
@@ -1356,7 +1404,7 @@ export default function App() {
     const task = audioAnalysisTasks[mediaId];
     if (!task || !["queued", "running"].includes(task.status)) return;
     try {
-      const response = await fetch(`${API}/tasks/${task.id}/cancel`, { method: "POST" });
+      const response = await apiFetch(`${API}/tasks/${task.id}/cancel`, { method: "POST" });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível cancelar a análise de áudio."));
       const updated: Task = await response.json();
       setAudioAnalysisTasks((current) => ({ ...current, [mediaId]: updated }));
@@ -1376,7 +1424,7 @@ export default function App() {
     }
     setVisualAnalysisErrors((current) => ({ ...current, [item.id]: "" }));
     try {
-      const started = await fetch(`${API}/projects/${projectId}/media/${item.id}/visual-analysis`, {
+      const started = await apiFetch(`${API}/projects/${projectId}/media/${item.id}/visual-analysis`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1389,7 +1437,7 @@ export default function App() {
       if (activeProjectIdRef.current === projectId) setVisualAnalysisTasks((current) => ({ ...current, [item.id]: task }));
       while (["queued", "running", "cancel_requested"].includes(task.status)) {
         await new Promise((resolve) => window.setTimeout(resolve, 500));
-        const response = await fetch(`${API}/tasks/${task.id}`);
+        const response = await apiFetch(`${API}/tasks/${task.id}`);
         if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível consultar a análise visual."));
         task = await response.json();
         if (activeProjectIdRef.current === projectId) {
@@ -1398,7 +1446,7 @@ export default function App() {
         }
       }
       if (task.status === "completed") {
-        const response = await fetch(`${API}/tasks/${task.id}/visual-analysis`);
+        const response = await apiFetch(`${API}/tasks/${task.id}/visual-analysis`);
         if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível carregar o resultado visual."));
         const payload: { analysis: VisualAnalysis | null } = await response.json();
         if (!payload.analysis) throw new Error("A análise visual terminou sem resultado disponível.");
@@ -1417,7 +1465,7 @@ export default function App() {
     const task = visualAnalysisTasks[mediaId];
     if (!task || !["queued", "running"].includes(task.status)) return;
     try {
-      const response = await fetch(`${API}/tasks/${task.id}/cancel`, { method: "POST" });
+      const response = await apiFetch(`${API}/tasks/${task.id}/cancel`, { method: "POST" });
       if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível cancelar a análise visual."));
       const updated: Task = await response.json();
       setVisualAnalysisTasks((current) => ({ ...current, [mediaId]: updated }));
@@ -1433,7 +1481,7 @@ export default function App() {
     setTranscriptionMessage("Iniciando transcrição local…");
     setApiError("");
     try {
-      const started = await fetch(`${API}/projects/${activeProject.id}/media/${item.id}/transcriptions`, {
+      const started = await apiFetch(`${API}/projects/${activeProject.id}/media/${item.id}/transcriptions`, {
         method: "POST",
       });
       if (!started.ok) throw new Error(await errorMessage(started, "Não foi possível iniciar a transcrição."));
@@ -1442,7 +1490,7 @@ export default function App() {
       await refreshTasks(activeProject.id);
       while (true) {
         await new Promise((resolve) => window.setTimeout(resolve, 1000));
-        const response = await fetch(`${API}/tasks/${task.id}`);
+        const response = await apiFetch(`${API}/tasks/${task.id}`);
         if (!response.ok) throw new Error(await errorMessage(response, "Não foi possível consultar a transcrição."));
         const state: { status: string; progress: number; message: string; error_message: string | null; result_id: string | null } = await response.json();
         setTranscriptionProgress(state.progress);
@@ -1750,7 +1798,7 @@ export default function App() {
                               }}
                               controls
                               preload="metadata"
-                              crossOrigin="anonymous"
+                              crossOrigin="use-credentials"
                               src={`${API}/media/${item.id}/file`}
                               aria-label={`Prévia de ${item.original_name}`} />
                           </div>
@@ -2474,7 +2522,7 @@ export default function App() {
                       <span>{formatDuration(clip.duration_seconds)} · {clip.aspect_ratio} · {formatBytes(clip.size_bytes)}</span>
                       <details className="clip-preview">
                         <summary>Pré-visualizar MP4</summary>
-                        <video controls preload="none" src={`${API}/clips/${clip.id}/preview`} aria-label="Pré-visualização do corte exportado" />
+                        <video controls preload="none" crossOrigin="use-credentials" src={`${API}/clips/${clip.id}/preview`} aria-label="Pré-visualização do corte exportado" />
                       </details>
                       <button className="button quiet" type="button" onClick={() => void deleteClip(clip)}>
                         Excluir MP4

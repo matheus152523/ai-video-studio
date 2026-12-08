@@ -4,10 +4,21 @@ Mudanças relevantes do AI Video Studio.
 
 ## Ainda sem versão publicada — estado atual em desenvolvimento
 
+### Segurança e distribuição
+- Sidecar empacotado falha fechado sem token aleatório hexadecimal de 256 bits; modo direto de desenvolvimento sem token permanece compatível.
+- Artefato MSI do CI recebe classificação `unsigned-internal`, manifesto SHA-256 e metadados do commit/workflow; atestação de proveniência é criada somente em push confiável para `main`.
+- SBOM agora é acompanhado por auditorias de advisories npm, Python e Rust, sem conceder permissão de escrita em conteúdo ao workflow. A auditoria identificou pytest 8.x vulnerável a CVE-2025-71176; a faixa de desenvolvimento foi elevada para pytest 9.0.3 ou superior.
+
+
 ### Corrigido
 - A chave de cache da análise acústica preserva a precisão dos parâmetros, evitando que resoluções próximas compartilhem resultado por arredondamento.
+- A API local protege leituras e mutações com sessões de curta duração, falha fechada sem credenciais, limita o bypass de desenvolvimento a clientes loopback e mantém streaming HTTP Range autenticado.
+- Respostas 401 da API preservam os cabeçalhos CORS do WebView2, permitindo que a shell detecte sessões revogadas e faça novo bootstrap; preflights de origens rejeitadas continuam bloqueados.
+- A exportação em lote informa falhas ao atualizar a lista; cancelamento de transcrição não ressuscita tarefas enfileiradas, e backups verificam integridade de exports sem rejeitar backups antigos.
+- A CSP do Tauri permite o hostname local usado pelas sessões `Secure` nas requisições da API e na reprodução de mídia do WebView.
 
 ### Adicionado
+- Workflow Windows de E2E com WebdriverIO e WebView2 real, dependências isoladas, lockfile dedicado e auditoria própria, cobrindo sessão da API, importação/reprodução audiovisual sintética, timeline, exportação e sincronização de legendas, downloads autenticados e persistência após reabertura. Veja `docs/testing/tauri-webview2-e2e.md`.
 - Extração e persistência local dos offsets temporais de áudio/vídeo/transcrição, com PTS/time base e origem do player medidos na importação. As respostas de mídia, transcrição e análise expõem o domínio dos timestamps; análises locais são normalizadas para o primeiro sample/frame e o ranking textual continua independente.
 - Conversão temporal das sugestões `context-ranker-v1` para segundos do player quando o offset da transcrição foi medido. Geração de metadados de trecho converte o intervalo do player de volta ao relógio local da transcrição; offsets desconhecidos não são assumidos como zero.
 - Contratos HTTP de alinhamento e evidências por modalidade em `docs/api/media-timeline.md`; metadados de timeline são preservados em backups novos, com migração e restauração compatíveis com projetos antigos.

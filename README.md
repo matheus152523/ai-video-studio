@@ -9,6 +9,7 @@ Plataforma open source e local-first para transformar vídeos autorizados em cor
 - Fase 3 — fundação: API local de projetos com SQLite e biblioteca React.
 - Fase 4 — mídia: importação local, pré-visualização, corte manual e exportação MP4.
 - Fase 5 — transcrição: faster-whisper local opcional, timestamps de segmentos e palavras, cancelamento cooperativo.
+- Distribuição Windows: artefatos internos do CI são identificados como não assinados e recebem manifesto SHA-256; isso não equivale a confiança do SmartScreen nem a análise antimalware. Veja [assinatura e distribuição segura](docs/security/windows-signing.md).
 - Fase 6 — edição inicial: cortes diretos, seleção de segmentos da transcrição e montagem ordenável de 2–30 intervalos da mesma fonte em MP4, com divisão do corte na posição atual do player, prévia do reenquadramento no formato final, rascunhos locais e exportação de SRT/VTT alinhado, inclusive para montagens e exclusão local de exports sem apagar as fontes; a prévia do MP4 exportado também fica disponível no app. Ajuste de velocidade de 0,5× a 2× mantém vídeo, áudio mixado e legendas queimadas sincronizados, e registra a duração final recalculada. Perfis H.264 locais priorizam arquivo menor (CRF 27), equilíbrio (CRF 20) ou qualidade alta (CRF 17), sem modificar as fontes. Opcionalmente, legendas da transcrição local revisada podem ser queimadas em cortes e montagens, com tamanho, posição, cor do texto e cor de destaque configuráveis, além do destaque palavra por palavra quando há timestamps disponíveis; a opção falha com mensagem clara se o intervalo não tiver legendas. Cortes e montagens também aceitam uma faixa de áudio adicional do projeto, com início na mídia, posição e duração na timeline do corte, fades de entrada/saída e volumes próprios; mixada localmente ao áudio original. Montagens podem usar corte seco ou dissolvência entre intervalos, com sobreposição sincronizada de imagem, áudio e legendas. Veja [transições da montagem](docs/editor/transitions.md).
 - Biblioteca local: favoritos, tags editáveis, arquivamento reversível e coleções de projetos; projetos podem pertencer a várias coleções, filtrar-se por coleção e preservar associações em backups ZIP.
 - Reenquadramento manual: saída em modo Ajustar (quadro completo com barras) ou Preencher (recorte por ponto focal horizontal/vertical); a posição é salva no rascunho e usada em cortes e montagens. Não há rastreamento automático de pessoas.
@@ -31,6 +32,7 @@ API (Python 3.11+), a partir de `services/api`:
 py -m venv .venv
 .venv\Scripts\Activate.ps1
 python -m pip install -e ".[dev]"
+$env:AI_VIDEO_STUDIO_DEV_AUTH_BYPASS = "1"
 uvicorn app.main:app --host 127.0.0.1 --port 8765
 ```
 
@@ -47,7 +49,7 @@ Importa MP4, MKV, MOV, WebM, M4V e AVI, até 5 GiB por arquivo. No projeto, pré
 
 Verificações automatizadas: `python -m pytest` em `services/api` e `npm run build`/`npm test` em `apps/desktop`. O workflow [Quality](.github/workflows/quality.yml) executa ambos, incluindo renderização audiovisual sintética, detecção de silêncio em áudio sintético, cancelamento/cache de tarefas, montagem, edição/exportação de legendas e histórico.
 
-Guias: [transições da montagem](docs/editor/transitions.md), [perfis de qualidade de exportação](docs/editor/export-quality.md), [velocidade de reprodução](docs/editor/playback-speed.md), [comandos naturais de edição](docs/editor/natural-language-commands.md), [modelos locais de legenda](docs/editor/caption-presets.md), [instalação e dados locais](docs/installation.md), [histórico de versões](CHANGELOG.md), [convivência comunitária](CODE_OF_CONDUCT.md), [contribuição](CONTRIBUTING.md), [segurança](SECURITY.md), [requisitos para integrações oficiais](docs/integrations/README.md) e [checklist de release](docs/release-checklist.md).
+Guias: [transições da montagem](docs/editor/transitions.md), [perfis de qualidade de exportação](docs/editor/export-quality.md), [velocidade de reprodução](docs/editor/playback-speed.md), [comandos naturais de edição](docs/editor/natural-language-commands.md), [modelos locais de legenda](docs/editor/caption-presets.md), [instalação e dados locais](docs/installation.md), [segurança da API local](docs/security/local-api.md), [histórico de versões](CHANGELOG.md), [convivência comunitária](CODE_OF_CONDUCT.md), [contribuição](CONTRIBUTING.md), [segurança](SECURITY.md), [requisitos para integrações oficiais](docs/integrations/README.md) e [checklist de release](docs/release-checklist.md).
 
 ### Transcrição local opcional
 
@@ -61,6 +63,7 @@ Para desenvolvimento, instale o extra desktop a partir de `services/api`, inicie
 
 ```powershell
 python -m pip install -e ".[desktop]"
+$env:AI_VIDEO_STUDIO_DEV_AUTH_BYPASS = "1"
 uvicorn app.main:app --host 127.0.0.1 --port 8765
 ```
 
@@ -73,7 +76,7 @@ npm run tauri:dev
 
 Para criar o instalador da plataforma atual, rode `npm run tauri:build` em `apps/desktop`. O build compila a API como sidecar e inclui o código de execução de faster-whisper, mas não inclui FFmpeg nem pesos de modelo. Em builds de produção, a shell inicia e encerra o sidecar junto com o aplicativo. No modo de desenvolvimento, inicie a API separadamente.
 
-O CI compila a shell e o sidecar em Linux, Windows e macOS; também cria e verifica instaladores Debian, MSI e DMG, incluindo instalação/remoção ou montagem em ambientes descartáveis. Isso não substitui testes da interface gráfica instalada em máquinas reais; suporte e publicação continuam condicionados à revisão do checklist de release.
+O CI compila a shell e o sidecar em Linux, Windows e macOS; também cria e verifica instaladores Debian, MSI e DMG, incluindo instalação/remoção ou montagem em ambientes descartáveis. Um job Windows separado instala o MSI e executa E2E no WebView2 real com mídia sintética; o job usa o lockfile isolado do E2E com `npm ci`. Veja [o guia E2E](docs/testing/tauri-webview2-e2e.md). A CSP da shell permite o hostname `localhost` usado pelas sessões seguras e pela reprodução autenticada. Os checks de CI não substituem a validação em máquinas reais; suporte e publicação continuam condicionados à revisão do checklist de release.
 
 ## Princípios
 

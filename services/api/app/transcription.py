@@ -1,20 +1,124 @@
 from __future__ import annotations
 
+import gc
 import importlib.util
 import json
 import os
 import shutil
 import subprocess
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 from uuid import uuid4
 
 from .database import connect, data_directory
 from .media import INPUT_FORMATS
 
 INFERENCE_LOCK = threading.Lock()
+
+WHISPER_MODEL_IDLE_TTL_SECONDS = 120.0
+_WHISPER_MODEL_CACHE_LOCK = threading.Lock()
+_WHISPER_MODEL_CACHE: Any | None = None
+_WHISPER_MODEL_CACHE_KEY: tuple[object, ...] | None = None
+_WHISPER_MODEL_CACHE_TIMER: threading.Timer | None = None
+_WHISPER_MODEL_CACHE_GENERATION = 0
+
+
+def _model_cache_key(model_path: Path) -> tuple[object, ...]:
+    resolved = model_path.expanduser().resolve()
+    file_state = []
+    for name in ("model.bin", "config.json", "tokenizer.json"):
+        stat = (resolved / name).stat()
+        file_state.append((name, stat.st_size, stat.st_mtime_ns))
+    return (str(resolved), *file_state)
+
+
+def clear_whisper_model_cache() -> None:
+    """Drop the one cached local model and release Python references."""
+    global _WHISPER_MODEL_CACHE, _WHISPER_MODEL_CACHE_KEY
+    global _WHISPER_MODEL_CACHE_TIMER, _WHISPER_MODEL_CACHE_GENERATION
+    with _WHISPER_MODEL_CACHE_LOCK:
+        timer = _WHISPER_MODEL_CACHE_TIMER
+        if timer:
+            timer.cancel()
+        model = _WHISPER_MODEL_CACHE
+        _WHISPER_MODEL_CACHE = None
+        _WHISPER_MODEL_CACHE_KEY = None
+        _WHISPER_MODEL_CACHE_TIMER = None
+        _WHISPER_MODEL_CACHE_GENERATION += 1
+    del model
+    gc.collect()
+
+
+def _expire_whisper_model_cache(generation: int) -> None:
+    global _WHISPER_MODEL_CACHE, _WHISPER_MODEL_CACHE_KEY
+    global _WHISPER_MODEL_CACHE_TIMER, _WHISPER_MODEL_CACHE_GENERATION
+    with _WHISPER_MODEL_CACHE_LOCK:
+        if generation != _WHISPER_MODEL_CACHE_GENERATION:
+            return
+        model = _WHISPER_MODEL_CACHE
+        _WHISPER_MODEL_CACHE = None
+        _WHISPER_MODEL_CACHE_KEY = None
+        _WHISPER_MODEL_CACHE_TIMER = None
+        _WHISPER_MODEL_CACHE_GENERATION += 1
+    del model
+    gc.collect()
+
+
+def _get_cached_whisper_model(model_path: Path, model_factory: Callable[..., Any]) -> Any:
+    global _WHISPER_MODEL_CACHE, _WHISPER_MODEL_CACHE_KEY
+    global _WHISPER_MODEL_CACHE_TIMER, _WHISPER_MODEL_CACHE_GENERATION
+    key = _model_cache_key(model_path)
+    with _WHISPER_MODEL_CACHE_LOCK:
+        if _WHISPER_MODEL_CACHE is not None and _WHISPER_MODEL_CACHE_KEY == key:
+            if _WHISPER_MODEL_CACHE_TIMER:
+                _WHISPER_MODEL_CACHE_TIMER.cancel()
+            _WHISPER_MODEL_CACHE_TIMER = None
+            _WHISPER_MODEL_CACHE_GENERATION += 1
+            return _WHISPER_MODEL_CACHE
+
+        timer = _WHISPER_MODEL_CACHE_TIMER
+        if timer:
+            timer.cancel()
+        old_model = _WHISPER_MODEL_CACHE
+        _WHISPER_MODEL_CACHE = None
+        _WHISPER_MODEL_CACHE_KEY = None
+        _WHISPER_MODEL_CACHE_TIMER = None
+        _WHISPER_MODEL_CACHE_GENERATION += 1
+        del old_model
+        gc.collect()
+
+        model = model_factory(
+            key[0],
+            device="cpu",
+            compute_type="int8",
+            cpu_threads=max(1, min(os.cpu_count() or 1, 8)),
+            num_workers=1,
+            local_files_only=True,
+        )
+        _WHISPER_MODEL_CACHE = model
+        _WHISPER_MODEL_CACHE_KEY = key
+        return model
+
+
+def _schedule_whisper_model_expiry(model: Any) -> None:
+    global _WHISPER_MODEL_CACHE_TIMER, _WHISPER_MODEL_CACHE_GENERATION
+    with _WHISPER_MODEL_CACHE_LOCK:
+        if model is not _WHISPER_MODEL_CACHE:
+            return
+        if _WHISPER_MODEL_CACHE_TIMER:
+            _WHISPER_MODEL_CACHE_TIMER.cancel()
+        _WHISPER_MODEL_CACHE_GENERATION += 1
+        timer = threading.Timer(
+            WHISPER_MODEL_IDLE_TTL_SECONDS,
+            _expire_whisper_model_cache,
+            args=(_WHISPER_MODEL_CACHE_GENERATION,),
+        )
+        timer.daemon = True
+        _WHISPER_MODEL_CACHE_TIMER = timer
+        timer.start()
 
 
 class LocalTranscriptionError(RuntimeError):
@@ -27,7 +131,7 @@ class LocalTranscriptionCancelled(RuntimeError):
 
 def setup_error() -> str | None:
     if importlib.util.find_spec("faster_whisper") is None:
-        return 'Local transcription is optional. Install it with: pip install -e ".[transcription]".'
+        return "Local transcription is optional. From services/api, install the locked runtime with: python -m pip install --require-hashes -r requirements-transcription.lock."
     configured = os.environ.get("AI_VIDEO_STUDIO_WHISPER_MODEL")
     if not configured:
         return "Set AI_VIDEO_STUDIO_WHISPER_MODEL to a local faster-whisper model directory."
@@ -66,87 +170,118 @@ def transcribe_media(
     temp_directory = data_directory() / ".transcription-tmp"
     temp_directory.mkdir(parents=True, exist_ok=True)
     audio_path = temp_directory / f"{uuid4()}.wav"
+    acquired_inference_lock = False
+    model: Any | None = None
 
     try:
-        with INFERENCE_LOCK:
-            extract = subprocess.run(
-                [
-                    ffmpeg,
-                    "-nostdin",
-                    "-hide_banner",
-                    "-loglevel", "error",
-                    "-y",
-                    "-f", input_format,
-                    "-protocol_whitelist", "file,pipe,crypto,data",
-                    "-i", str(source_path),
-                    "-map", "0:a:0",
-                    "-vn",
-                    "-ac", "1",
-                    "-ar", "16000",
-                    "-c:a", "pcm_s16le",
-                    "-af", "asetpts=PTS-STARTPTS",
-                    str(audio_path),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=900,
-                check=False,
-            )
-            if extract.returncode != 0 or not audio_path.is_file() or audio_path.stat().st_size == 0:
-                raise LocalTranscriptionError(
-                    "FFmpeg could not extract an audio track. Check that the source has readable audio."
-                )
+        while not INFERENCE_LOCK.acquire(timeout=0.5):
+            if on_progress and on_progress(0):
+                raise LocalTranscriptionCancelled("Transcription cancellation requested.")
+        acquired_inference_lock = True
+        if on_progress and on_progress(0):
+            raise LocalTranscriptionCancelled("Transcription cancellation requested.")
 
-            from faster_whisper import WhisperModel
-
-            model = WhisperModel(
-                str(model_path),
-                device="cpu",
-                compute_type="int8",
-                cpu_threads=max(1, min(os.cpu_count() or 1, 8)),
-                num_workers=1,
-                local_files_only=True,
-            )
-            segments, info = model.transcribe(
+        process = subprocess.Popen(
+            [
+                ffmpeg,
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel", "error",
+                "-y",
+                "-f", input_format,
+                "-protocol_whitelist", "file,pipe,crypto,data",
+                "-i", str(source_path),
+                "-map", "0:a:0",
+                "-vn",
+                "-ac", "1",
+                "-ar", "16000",
+                "-c:a", "pcm_s16le",
+                "-af", "asetpts=PTS-STARTPTS",
                 str(audio_path),
-                beam_size=5,
-                vad_filter=True,
-                word_timestamps=True,
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        deadline = time.monotonic() + 900
+        try:
+            while process.poll() is None:
+                if on_progress and on_progress(0):
+                    raise LocalTranscriptionCancelled("Transcription cancellation requested.")
+                if time.monotonic() >= deadline:
+                    raise LocalTranscriptionError("Audio extraction exceeded its 15-minute limit.")
+                time.sleep(0.5)
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
+        if on_progress and on_progress(0):
+            raise LocalTranscriptionCancelled("Transcription cancellation requested.")
+        if process.returncode != 0 or not audio_path.is_file() or audio_path.stat().st_size == 0:
+            raise LocalTranscriptionError(
+                "FFmpeg could not extract an audio track. Check that the source has readable audio."
             )
 
-            result_segments: list[dict[str, object]] = []
-            for segment in segments:
-                words = [
-                    {
-                        "start": round(float(word.start), 3),
-                        "end": round(float(word.end), 3),
-                        "text": str(word.word),
-                    }
-                    for word in (segment.words or [])
-                ]
-                result_segments.append(
-                    {
-                        "start": round(float(segment.start), 3),
-                        "end": round(float(segment.end), 3),
-                        "text": str(segment.text).strip(),
-                        "words": words,
-                    }
-                )
-                if on_progress and duration_seconds > 0:
-                    progress = min(95.0, max(1.0, float(segment.end) / duration_seconds * 95.0))
-                    if on_progress(round(progress, 1)):
-                        raise LocalTranscriptionCancelled("Transcription cancellation requested.")
+        from faster_whisper import WhisperModel
 
-            return {
-                "language": getattr(info, "language", None),
-                "language_probability": getattr(info, "language_probability", None),
-                "model_name": model_path.name,
-                "segments": result_segments,
-            }
-    except subprocess.TimeoutExpired as error:
-        raise LocalTranscriptionError("Audio extraction exceeded its 15-minute limit.") from error
+        if on_progress and on_progress(0):
+            raise LocalTranscriptionCancelled("Transcription cancellation requested.")
+        model = _get_cached_whisper_model(model_path, WhisperModel)
+        if on_progress and on_progress(0):
+            raise LocalTranscriptionCancelled("Transcription cancellation requested.")
+        segments, info = model.transcribe(
+            str(audio_path),
+            beam_size=5,
+            vad_filter=True,
+            word_timestamps=True,
+        )
+
+        result_segments: list[dict[str, object]] = []
+        for segment in segments:
+            words = [
+                {
+                    "start": round(float(word.start), 3),
+                    "end": round(float(word.end), 3),
+                    "text": str(word.word),
+                }
+                for word in (segment.words or [])
+            ]
+            result_segments.append(
+                {
+                    "start": round(float(segment.start), 3),
+                    "end": round(float(segment.end), 3),
+                    "text": str(segment.text).strip(),
+                    "words": words,
+                }
+            )
+            if on_progress and duration_seconds > 0:
+                progress = min(95.0, max(1.0, float(segment.end) / duration_seconds * 95.0))
+                if on_progress(round(progress, 1)):
+                    raise LocalTranscriptionCancelled("Transcription cancellation requested.")
+
+        if on_progress and on_progress(0):
+            raise LocalTranscriptionCancelled("Transcription cancellation requested.")
+        return {
+            "language": getattr(info, "language", None),
+            "language_probability": getattr(info, "language_probability", None),
+            "model_name": model_path.name,
+            "segments": result_segments,
+        }
     finally:
-        audio_path.unlink(missing_ok=True)
+        try:
+            audio_path.unlink(missing_ok=True)
+        finally:
+            try:
+                if acquired_inference_lock:
+                    INFERENCE_LOCK.release()
+            finally:
+                if model is not None:
+                    _schedule_whisper_model_expiry(model)
 
 
 def finish_transcription_failure(task_id: str, error_message: str) -> None:
@@ -194,18 +329,25 @@ def run_transcription_task(task_id: str) -> None:
                 """
                 UPDATE tasks SET status = 'failed', message = 'Transcription failed.',
                     error_message = 'The source media could not be found.', updated_at = CURRENT_TIMESTAMP
-                WHERE id = ?
+                WHERE id = ? AND status = 'queued'
                 """,
                 (task_id,),
             )
             return
-        connection.execute(
-            "UPDATE tasks SET status = 'running', progress = 0, message = 'Transcribing on this device.', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        started = connection.execute(
+            "UPDATE tasks SET status = 'running', progress = 0, message = 'Transcribing on this device.', updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'queued'",
             (task_id,),
         )
+        if started.rowcount != 1:
+            return
 
     def update_progress(progress: float) -> bool:
         with connect() as connection:
+            if progress <= 0:
+                row = connection.execute(
+                    "SELECT status FROM tasks WHERE id = ?", (task_id,)
+                ).fetchone()
+                return not row or row["status"] != "running"
             cursor = connection.execute(
                 "UPDATE tasks SET progress = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'running'",
                 (max(0.0, min(95.0, progress)), task_id),

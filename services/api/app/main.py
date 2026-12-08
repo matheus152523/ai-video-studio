@@ -2,13 +2,18 @@ from __future__ import annotations
 
 import json
 import hashlib
+import hmac
+import ipaddress
 import math
 import os
+import secrets
 import stat
 import mimetypes
 import shutil
 import sqlite3
 import tempfile
+import threading
+import time
 import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Literal
@@ -88,6 +93,130 @@ ALLOWED_ORIGINS = {
     "https://tauri.localhost",
     "tauri://localhost",
 }
+API_TOKEN_ENV = "AI_VIDEO_STUDIO_API_TOKEN"
+DEV_AUTH_BYPASS_ENV = "AI_VIDEO_STUDIO_DEV_AUTH_BYPASS"
+API_SESSION_COOKIE = "ai-video-studio-session"
+API_SESSION_TTL_SECONDS = 30 * 60
+MAX_API_SESSIONS = 64
+API_HEALTH_PATH = "/api/v1/health"
+API_SESSION_PATH = "/api/v1/auth/session"
+
+
+class LocalApiSessionStore:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._sessions: dict[bytes, float] = {}
+
+    @staticmethod
+    def _now() -> float:
+        return time.monotonic()
+
+    @staticmethod
+    def _digest(token: str) -> bytes:
+        return hashlib.sha256(token.encode("utf-8")).digest()
+
+    def _purge_expired(self, now: float) -> None:
+        for digest, expires_at in list(self._sessions.items()):
+            if expires_at <= now:
+                self._sessions.pop(digest, None)
+
+    def create(self) -> str:
+        with self._lock:
+            now = self._now()
+            self._purge_expired(now)
+            while len(self._sessions) >= MAX_API_SESSIONS:
+                self._sessions.pop(next(iter(self._sessions)))
+            token = secrets.token_urlsafe(32)
+            self._sessions[self._digest(token)] = now + API_SESSION_TTL_SECONDS
+            return token
+
+    def authenticate(self, token: str | None) -> bytes | None:
+        if not token or len(token) > 128:
+            return None
+        digest = self._digest(token)
+        with self._lock:
+            now = self._now()
+            self._purge_expired(now)
+            return digest if digest in self._sessions else None
+
+    def renew(self, digest: bytes) -> str | None:
+        with self._lock:
+            now = self._now()
+            self._purge_expired(now)
+            if self._sessions.pop(digest, None) is None:
+                return None
+            token = secrets.token_urlsafe(32)
+            self._sessions[self._digest(token)] = now + API_SESSION_TTL_SECONDS
+            return token
+
+    def revoke(self, digest: bytes) -> None:
+        with self._lock:
+            self._sessions.pop(digest, None)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._sessions.clear()
+
+
+API_SESSIONS = LocalApiSessionStore()
+
+
+def _configured_api_token() -> str | None:
+    token = os.environ.get(API_TOKEN_ENV)
+    if (
+        token is None
+        or len(token) != 64
+        or any(character not in "0123456789abcdef" for character in token)
+    ):
+        return None
+    return token
+
+
+def _is_loopback_client(request: Request) -> bool:
+    client = request.client
+    if client is None:
+        return False
+    if client.host == "testclient":
+        return bool(getattr(request.app.state, "test_loopback_auth_bypass", False))
+    try:
+        address = ipaddress.ip_address(client.host)
+    except ValueError:
+        return False
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    return address.is_loopback
+
+
+def _development_auth_bypass(request: Request) -> bool:
+    return os.environ.get(DEV_AUTH_BYPASS_ENV) == "1" and _is_loopback_client(request)
+
+
+def _verify_bootstrap_token(request: Request) -> None:
+    expected = _configured_api_token()
+    if expected is None:
+        raise HTTPException(status_code=503, detail="Local API authentication is not configured")
+    authorization = request.headers.get("authorization", "")
+    scheme, separator, supplied = authorization.partition(" ")
+    if (
+        not separator
+        or scheme.lower() != "bearer"
+        or not supplied
+        or " " in supplied
+        or not hmac.compare_digest(supplied, expected)
+    ):
+        raise HTTPException(status_code=401, detail="Authentication required for this local operation")
+
+
+def _set_api_session_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        API_SESSION_COOKIE,
+        token,
+        max_age=API_SESSION_TTL_SECONDS,
+        path="/api/v1",
+        secure=True,
+        httponly=True,
+        samesite="none",
+    )
 
 
 class UploadSizeGuard:
@@ -147,6 +276,37 @@ class UploadSizeGuard:
         await self.app(scope, limited_receive, guarded_send)
 
 
+class LocalApiAuthMiddleware(BaseHTTPMiddleware):
+    """Protect local API data with short-lived, process-local browser sessions."""
+
+    async def dispatch(self, request: Request, call_next):
+        method = request.method.upper()
+        path = request.url.path
+        if method == "OPTIONS" or (method == "GET" and path == API_HEALTH_PATH):
+            return await call_next(request)
+
+        if method == "POST" and path == API_SESSION_PATH:
+            return await call_next(request)
+
+        configured_token = os.environ.get(API_TOKEN_ENV)
+        if configured_token is None and _development_auth_bypass(request):
+            return await call_next(request)
+        if _configured_api_token() is None:
+            return JSONResponse(status_code=503, content={"detail": "Local API security is misconfigured"})
+
+        session_digest = API_SESSIONS.authenticate(request.cookies.get(API_SESSION_COOKIE))
+        if session_digest is None:
+            return JSONResponse(status_code=401, content={"detail": "Authentication required for this local operation"})
+
+        if method in {"POST", "PUT", "PATCH", "DELETE"}:
+            origin = request.headers.get("origin")
+            if origin not in ALLOWED_ORIGINS:
+                return JSONResponse(status_code=403, content={"detail": "An authorized application origin is required"})
+
+        request.state.api_session_digest = session_digest
+        return await call_next(request)
+
+
 class LocalOriginGuard(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         origin = request.headers.get("origin")
@@ -160,8 +320,12 @@ class LocalOriginGuard(BaseHTTPMiddleware):
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    API_SESSIONS.clear()
     initialize_database()
-    yield
+    try:
+        yield
+    finally:
+        API_SESSIONS.clear()
 
 
 app = FastAPI(
@@ -171,14 +335,15 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_middleware(UploadSizeGuard)
+app.add_middleware(LocalApiAuthMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=sorted(ALLOWED_ORIGINS),
-    allow_credentials=False,
-    allow_methods=["GET", "POST", "PATCH", "DELETE"],
-    allow_headers=["Content-Type"],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Content-Type", "Authorization"],
 )
-app.add_middleware(UploadSizeGuard)
 app.add_middleware(LocalOriginGuard)
 
 
@@ -273,6 +438,49 @@ def health() -> HealthRead:
     with connect() as connection:
         connection.execute("SELECT 1")
     return HealthRead(status="ok", database="connected")
+
+
+@app.post("/api/v1/auth/session", status_code=status.HTTP_201_CREATED)
+def create_api_session(request: Request) -> Response:
+    origin = request.headers.get("origin")
+    if origin not in ALLOWED_ORIGINS:
+        raise HTTPException(status_code=403, detail="An authorized application origin is required")
+    _verify_bootstrap_token(request)
+    token = API_SESSIONS.create()
+    response = Response(
+        content=json.dumps({"expires_in": API_SESSION_TTL_SECONDS}),
+        media_type="application/json",
+        status_code=status.HTTP_201_CREATED,
+    )
+    _set_api_session_cookie(response, token)
+    return response
+
+
+@app.post("/api/v1/auth/session/renew")
+def renew_api_session(request: Request) -> Response:
+    token = API_SESSIONS.renew(request.state.api_session_digest)
+    if token is None:
+        raise HTTPException(status_code=401, detail="Authentication required for this local operation")
+    response = Response(
+        content=json.dumps({"expires_in": API_SESSION_TTL_SECONDS}),
+        media_type="application/json",
+    )
+    _set_api_session_cookie(response, token)
+    return response
+
+
+@app.delete("/api/v1/auth/session", status_code=status.HTTP_204_NO_CONTENT)
+def revoke_api_session(request: Request, response: Response) -> Response:
+    API_SESSIONS.revoke(request.state.api_session_digest)
+    response.delete_cookie(
+        API_SESSION_COOKIE,
+        path="/api/v1",
+        secure=True,
+        httponly=True,
+        samesite="none",
+    )
+    response.status_code = status.HTTP_204_NO_CONTENT
+    return response
 
 
 @app.get("/api/v1/collections", response_model=list[CollectionRead])
@@ -2372,6 +2580,14 @@ def _backup_safe_name(value: object) -> str:
     return name if name not in ("", ".", "..") else "source-video.mp4"
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        while chunk := source.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 @app.post("/api/v1/projects/restore", response_model=ProjectRead, status_code=status.HTTP_201_CREATED)
 def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
     root = data_directory().resolve()
@@ -2561,6 +2777,13 @@ def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
                     raise invalid()
                 if end > media_by_id[media_id]["duration_seconds"]:
                     raise invalid("An exported clip exceeds its source duration.")
+                clip_digest = item.get("sha256")
+                if clip_digest is not None and (
+                    not isinstance(clip_digest, str)
+                    or len(clip_digest) != 64
+                    or any(ch not in "0123456789abcdefABCDEF" for ch in clip_digest)
+                ):
+                    raise invalid("An exported clip checksum is invalid.")
                 segments_json = item.get("segments_json")
                 if segments_json is not None:
                     montage_segments = json.loads(segments_json) if isinstance(segments_json, str) else None
@@ -2587,7 +2810,7 @@ def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
                 staged = staging / f"{new_id}.mp4"
                 target = root / "exports" / project_id / f"{new_id}.mp4"
                 clip_targets[source_id] = target
-                extraction.append((archive_name, staged, target, None, size))
+                extraction.append((archive_name, staged, target, clip_digest, size))
 
             if set(entries) != expected:
                 raise invalid("The backup contains unreferenced archive entries.")
@@ -2791,6 +3014,9 @@ def backup_project(project_id: str) -> FileResponse:
             raise HTTPException(status_code=409, detail="An export is outside the local data directory.")
         if not output_path.is_file():
             raise HTTPException(status_code=409, detail="An exported clip is missing; the project cannot be backed up.")
+        if output_path.stat().st_size != item["size_bytes"]:
+            raise HTTPException(status_code=409, detail="An exported clip changed on disk; the project cannot be backed up.")
+        item["sha256"] = _sha256_file(output_path)
         archive_files.append((f"clips/{item['id']}.mp4", output_path))
         clip_manifest.append(item)
 

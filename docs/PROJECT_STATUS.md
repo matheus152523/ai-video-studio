@@ -1,98 +1,103 @@
 # Estado do projeto
 
-**Atualizado:** 2026-12-07  
-**Repositório:** [matheus152523/ai-video-studio](https://github.com/matheus152523/ai-video-studio)  
+**Atualizado:** 2026-12-08 (America/Sao_Paulo)
+**Repositório:** [matheus152523/ai-video-studio](https://github.com/matheus152523/ai-video-studio)
+**Main:** `5dddea3969ee3111cc99c590bc92fce8f3317b77` — base conhecida após PR #14.
+**PR #23:** integração Creator Alpha, branch base de trabalho; HEAD conhecido `d6d6199464f0d9cfd7ac116f9a38c7d8586322ec`.
+**PR #25:** [Reprodutibilidade e estabilidade Creator Alpha](https://github.com/matheus152523/ai-video-studio/pull/25), branch `codex/creator-alpha-stability-locks`, aberta, sem merge. HEAD verificado: `027c313f8db1db20d51a1a3cafb9ee399ec8fecf`.
 **Estado:** desenvolvimento ativo; sem release público.
 
-## Continuidade — AI Clip Intelligence 2.0 / PR #3
+## Integração atual — PRs #24 e #25
 
-**Branch:** `codex/clip-intelligence-v2`  \
-**Commit funcional revisado:** `a9a02c7e41d0eccd3acce9575803b78fe3a0bb08`  \
-**PR:** [#3 — Start AI Clip Intelligence 2.0 foundations](https://github.com/matheus152523/ai-video-studio/pull/3), aberto e em rascunho. Sem merge ou release.
+Branch independente: `codex/creator-alpha-integrated-validation`, criada a partir do HEAD `d6d6199464f0d9cfd7ac116f9a38c7d8586322ec` do PR #23. Reúne o E2E Tauri/WebView2 do PR #24 (`397b33f442f8401223af26703bb470b9d1b59fae`) e os lockfiles/cache/benchmark do PR #25 (`027c313f8db1db20d51a1a3cafb9ee399ec8fecf`). Nenhuma alteração foi feita em `main`. O [PR #26](https://github.com/matheus152523/ai-video-studio/pull/26) está aberto para revisão contra `codex/creator-alpha-integration`; a CI do HEAD final do PR precisa ser confirmada antes de declarar aprovação.
 
-### Implementado nesta branch
-- Contrato puro `TimelineAlignment` com conversões explícitas e recusa de offsets desconhecidos; ainda não mede nem persiste os offsets.
-- Harness local de avaliação para `context-ranker-v1`, com IoU e Precision/Recall@K. Não há dataset humano autorizado; não há resultado editorial comparativo publicado.
-- Métricas locais de RMS/pico por janela (0,25–5 s), mudança descritiva de 6 dB, timestamps PTS, cache versionado, migração SQLite e limites de saída/log.
-- Chave do cache usa agora a representação exata dos parâmetros; teste cobre janelas 0,5001 s e 0,5004 s para evitar colisões por arredondamento.
-- Teste de silêncio sintético exige RMS abaixo de -70 dBFS e confirma o intervalo detectado. O parser unitário mantém a conversão de `-inf` para piso -120 dBFS.
-- Ranking existente não foi substituído; não há fusão multimodal nem gráfico de energia no editor.
+A integração preserva a correção CORS para respostas de autenticação, o middleware de autenticação local, o teste E2E Windows, os locks Python/npm/Cargo, cache e cancelamento Faster Whisper e o benchmark visual obrigatório. O conflito no SBOM foi resolvido mantendo os pins por arquivo (`.nvmrc`, `.python-version`, `rust-toolchain.toml`), o audit do lock E2E e a instalação Python com hashes. O E2E agora usa os mesmos pins Node/Python/Rust do restante da CI.
 
-### CI
-O [Quality 429](https://github.com/matheus152523/ai-video-studio/actions/runs/47876339392) passou nos 7 jobs no commit funcional acima: API **113 passed, 1 skipped**; testes de análise em Windows **36 passed, 4 skipped** e macOS **39 passed, 1 skipped**; desktop e empacotamentos Debian/MSI/DMG concluídos com sucesso. A suíte API reportou um aviso de depreciação do TestClient/httpx. A atualização documental deste status é um commit posterior; confira os checks do HEAD atual antes de concluir a revisão do PR.
+Validação local no checkout Windows: API **172 passed, 4 skipped**; desktop `npm run build` aprovado e `npm test` **31 passed**; `npm ci` do app e do pacote E2E aprovados; `npm audit` do app e E2E encontrou **0 vulnerabilidades**; os workflows Quality, SBOM e assinatura carregaram como YAML válido. Não foi repetido o E2E real local nesta integração; a execução Windows do PR #24 passou e o novo PR deve repeti-la no SHA integrado.
 
-Na tentativa anterior Quality 427, o job macOS foi cancelado duas vezes após fila sem runner e zero etapas; o Quality 429 adquiriu o runner e passou, sem alteração de código para contornar a infraestrutura.
+CI dos PRs de origem, apenas como contexto: no PR #24, Quality run [48132317078](https://github.com/matheus152523/ai-video-studio/actions/runs/48132317078) passou API, E2E Windows, desktop e empacotamento Windows/Linux; `desktop-shell-macos` e `Visual analysis (macos-15)` foram cancelados. A API de logs respondeu 404 para ambos, sem causa observável; não são classificados como falhas funcionais. No PR #25, SBOM/Agent Context Packs passaram; Quality run [48135437611](https://github.com/matheus152523/ai-video-studio/actions/runs/48135437611) passou builds Windows/macOS/Linux, API e análise visual Windows, mas `Visual analysis (macos-15)` ainda aparecia enfileirado na última consulta. Esses resultados não substituem a CI da nova branch.
 
-### Pendências e riscos conhecidos
-- Offsets de áudio/vídeo/transcrição ainda não são extraídos nem persistidos. Não alinhar nem fundir timestamps de modalidades até validar seus referenciais.
-- `probe_video` salva duração/dimensões/codecs, mas não início/time-base de cada stream; vídeo visual usa primeira faixa e normaliza pelo primeiro frame; Whisper recebe WAV mono reamostrado com origem zero; áudio usa primeira faixa e `-copyts`.
-- Ainda faltam testes ponta a ponta que provem a relação entre PTS dos streams e `HTMLMediaElement.currentTime`, inclusive offset, VFR, múltiplas faixas, rotação e durações distintas.
-- O corte de 6 dB não é calibração editorial; os sinais RMS/pico não identificam fala, emoção ou relevância. O resíduo observado em silêncio digital depende da cadeia de reamostragem.
-- Não há gravações autorizadas anotadas, avaliação humana, curva acústica no editor ou benchmark em máquinas físicas. O benchmark existente é sintético e não representa mídia real.
-- A documentação não declara qualidade editorial nem suporte validado em máquinas reais.
+Após publicar o PR independente, registrar o SHA final e confirmar todos os checks desse mesmo SHA, incluindo análise visual macOS. Não declarar a CI completa enquanto algum job estiver em execução, cancelado ou na fila.
 
-### Próxima tarefa exata
-Verificar todos os checks do HEAD após esta atualização de status. Se todos passarem, revisar o diff final e a descrição do PR, atualizar o PR para revisão humana e mantê-lo sem merge. Após merge autorizado e confirmado, criar a branch de alinhamento temporal indicada no `ROADMAP.md`.
+## Escopo do PR #25
 
-### Comandos locais de retomada
+O PR #25 está empilhado sobre o PR #23 e não altera `main`. Ele fixa runtimes, versiona lockfiles de Python/npm/Cargo, torna a geração do SBOM reproduzível, adiciona auditoria de licenças e vulnerabilidades, ajusta a etapa de assinatura Windows para separar build sem credenciais da assinatura protegida, melhora instruções de instalação e adiciona cache com expiração para o modelo Faster Whisper.
+
+Arquivos centrais incluem `.nvmrc`, `rust-toolchain.toml`, `services/api/.python-version`, `services/api/uv.lock`, exports pip com hashes, `apps/desktop/package-lock.json`, `apps/desktop/src-tauri/Cargo.lock`, workflows de CI/SBOM/assinatura, `services/api/app/transcription.py`, testes de cache e `docs/installation.md`.
+
+## CI e artefatos
+
+No HEAD `8d81fc14c612737c7135ca90c097587bde1efa3d`, estão em fila e ainda sem conclusão:
+
+- Quality run [48112942113](https://github.com/matheus152523/ai-video-studio/actions/runs/48112942113), sete jobs.
+- SBOM run [48112942173](https://github.com/matheus152523/ai-video-studio/actions/runs/48112942173).
+- Agent Context Packs run [48112942444](https://github.com/matheus152523/ai-video-studio/actions/runs/48112942444).
+
+Esses checks são anteriores à atualização documental atual; confirmar novas execuções no HEAD resultante antes de declarar a validação concluída. Execuções anteriores em outros SHAs não representam o HEAD deste PR. Não há resultado CI final registrado nesta atualização. O fluxo de assinatura protegida não foi executado com certificado/segredos reais; nenhum instalador assinado ou release foi produzido por esta tarefa.
+
+O workflow SBOM deve arquivar lockfiles, relatórios de auditoria, SBOM, versões de ferramentas e manifesto com hashes coerentes. O CycloneDX pode conter componentes sem metadados de licença upstream; o relatório suplementar de licenças precisa concluir na CI antes de registrar seus totais finais.
+
+## Transcrição, recursos e Issue #10
+
+O trabalho recebido de DeepSeek não estava disponível para aplicação. Foi implementado um cache local conservador do modelo Faster Whisper: uma instância reutilizada sob o lock de inferência, chaveada pelo diretório/model files e com expiração por inatividade, liberando referência e solicitando coleta de lixo. Foram adicionados testes para reutilização, invalidação por alteração dos pesos e expiração. A inferência segue no modo CPU/int8 existente e com limite de threads existente.
+
+Ainda não há benchmark real no Ryzen 7 5800X/GTX 1660/16 GB. Nenhum ganho de RAM, CPU ou GPU deve ser afirmado. GPU não foi habilitada nem validada; impacto do temporizador/expiração e recuperação sob uso prolongado dependem dos testes CI e validação manual.
+
+## Segurança e distribuição
+
+A compilação do candidato Windows foi separada das etapas que usam o ambiente protegido de assinatura. Isso não torna um binário sem assinatura confiável pelo SmartScreen. Nenhuma proteção do Windows foi desativada, nenhum certificado foi comprado/criado e nenhuma aplicação foi enviada a programas externos. Alternativas gratuitas dependem de elegibilidade ou distribuição por canal oficial, sem aceitação ou reputação garantidas: [opções de assinatura Microsoft](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options) e [SignPath Foundation](https://signpath.org/).
+
+As instruções [installation.md](installation.md) explicam runtimes fixos, instalação via locks e verificação SHA-256 do instalador contra o manifesto. Hash confirma integridade em relação ao manifesto obtido; não prova autoria se o próprio manifesto não vier de canal confiável.
+
+## Creator Alpha e validação pendente
+
+O fluxo existente tem cobertura automatizada sintética para importação, transcrição simulada, ranking determinístico sem Ollama, preview/limites temporais e exportação MP4. Isso não substitui uma sessão manual da interface com Faster Whisper e mídia do usuário. FFmpeg/ffprobe e pesos locais continuam necessários para os recursos de mídia/transcrição.
+
+- Copilot mantém a responsabilidade pelos testes E2E de Tauri/WebView2 conforme Issue #11; este trabalho não duplica essa suíte.
+- Restam validação manual do instalador em Windows limpo, fluxo de ponta a ponta com mídia autorizada, reprodução/GUI e observação de recursos em hardware de referência.
+- Dependências, licenças e vulnerabilidades devem ser reportadas a partir dos checks do SHA final, sem extrapolar relatórios de outros commits.
+- PR #25 permanece aberto para revisão; não foi feito merge nem release.
+
+## Próxima tarefa exata
+
+Aguardar os checks de Quality, SBOM e Agent Context Packs do HEAD final do PR #25. Corrigir falhas reais sem contornar proteções. Confirmar integridade do artefato/manifesto e registrar conclusões finais na Issue #10 e na Issue #11. Manter o PR #25 aberto para revisão humana; qualquer merge/release requer autorização separada.
+
+## Comandos para retomar
+
+API, a partir de `services/api`:
+
 ```powershell
-Set-Location services/api
-python -m pytest
-
-Set-Location ../../apps/desktop
-npm run build
-npm test
+uv sync --locked --extra dev
+uv run --locked pytest
+uv run --locked pytest tests/test_transcription_model_cache.py
 ```
 
-## Arquitetura e capacidades
+Desktop, a partir de `apps/desktop`:
 
-Shell Tauri/Rust, interface React/TypeScript e API local FastAPI/Python. SQLite armazena projetos, mídia, tarefas, transcrições, cache e exports. FFmpeg/ffprobe são instalados separadamente. faster-whisper e Ollama são integrações opcionais locais; não há upload obrigatório nem download silencioso de modelos.
+```powershell
+npm ci
+npm run build
+npm test
+npm run sidecar:build
+npm run tauri:build
+```
 
-O produto já oferece importação local, transcrição e revisão, busca, sugestões de trechos, cortes e montagens, legendas, reenquadramento manual, mixagem de áudio adicional, dissolvência, velocidade/perfis H.264, biblioteca, coleções e backup ZIP. Veja o [README](../README.md) e o [changelog](../CHANGELOG.md).
+Confirme a versão selecionada por `.python-version`, `.nvmrc` e `rust-toolchain.toml`. Para validação de mídia, instale FFmpeg/ffprobe e confirme com `ffmpeg -version` e `ffprobe -version`.
 
-## Auditoria acústica — PR #1
+## Validação local do PR #25 — 2026-12-08
 
-O [PR #1](https://github.com/matheus152523/ai-video-studio/pull/1) foi incorporado por squash à `main` em `174c4bf2e652d9e559c41f853e6ec07236239740`. A revisão encontrou e corrigiu riscos de timestamp, canais, corrida entre tarefa enfileirada e cancelamento, logs/cache sem limites e restauração de resultados.
+A preparação foi executada em checkout Windows isolado. O código da correção da fixture foi testado no commit `52e1385223cc332b9027731e517c5cee1bce6314`; esta atualização documental não altera esse código.
 
-Correções aplicadas:
-- Analisa a primeira faixa de áudio sem downmix e preserva PTS da linha do tempo com `-copyts`; silenciamento exige todos os canais abaixo do limiar.
-- Limita logs temporários a 8 MiB, saída a 20.000 intervalos e timeout a 5–60 minutos; cancela FFmpeg com terminate e escalada para kill.
-- Serializa o início e o cache fast path com `BEGIN IMMEDIATE`, evitando que uma tarefa cancelada volte a executar; preserva o estado cancelado em falhas.
-- Versão do analisador `ffmpeg-silencedetect-v2` invalida o cache antigo; mantém até 10 configurações por mídia.
-- Ao reabrir um projeto, restaura resultados concluídos disponíveis; impede chamadas duplicadas no início da análise.
-- Aumenta a cobertura sintética para silêncio total, intervalos iniciais/intermediários/finais, tom, ruído, estéreo, duração divergente, offset de timestamps, concorrência, cache, restart e cancelamento.
+- Python gerenciado pelo uv: 3.13.17; Node portátil oficial: 24.23.0; uv: 0.13.13; Rust/Cargo já instalados: 1.100.1.
+- API: `uv run --locked --python <python-3.13.17> python -m pytest` — 170 aprovados, 4 ignorados, 0 falhas.
+- Regressão de cancelamento e cache: 4 aprovados.
+- Desktop: `npm test` — 31 aprovados; `npm run build` — aprovado.
+- Segurança Python: `pip-audit` sem vulnerabilidades conhecidas; projeto local não publicado no PyPI foi excluído da auditoria.
+- Segurança Node: `npm audit --audit-level=high` — 0 vulnerabilidades.
+- Empacotamento do sidecar PyInstaller e verificação de disponibilidade do runtime Faster Whisper — aprovados; nenhum peso de modelo foi baixado.
+- Smoke test do sidecar empacotado — health respondeu e mutações sem autenticação ou só com token de bootstrap retornaram HTTP 401.
+- Aplicação Windows Tauri compilada em release. A geração MSI parou nas validações ICE do WiX porque o serviço Windows Installer não estava acessível neste ambiente isolado; nenhum serviço ou política foi alterado.
+- A instalação local de `cargo-audit` foi bloqueada ao compilar a dependência AWS-LC por erros de includes C; portanto não há resultado de auditoria Cargo local. A CI SBOM permanece a fonte para essa verificação.
+- O instalador oficial do Python retornou acesso negado (código Win32 5). O interpretador isolado do uv funcionou diretamente, sem registro global. O Rust fixo foi selecionado sem alterar a instalação local.
 
-## AI Clip Intelligence 2.0 — etapa inicial
-
-Branch `codex/clip-intelligence-v2`, baseada no `main` após merge do PR #2 (`e212be8`). A auditoria confirmou que o ranking `context-ranker-v1` chama Ollama local e usa as pontuações editoriais do modelo; a análise acústica anterior retornava RMS/pico globais; o vídeo normaliza ao primeiro frame; e a extração para Whisper cria WAV sem preservar PTS, usando origem zero.
-
-Esta branch adiciona `TimelineAlignment`, um harness local para a baseline com IoU e Precision/Recall@K e métricas RMS/pico por janelas de 0,25–5 s (padrão 1 s). A diferença de RMS entre janelas é descritiva; o limiar de 6 dB não foi calibrado editorialmente. A saída é cacheada por versão/resolução, com migração SQLite e limites de log/resultado. Os testes incluem parser, fixtures de sinal sintéticas, cache e migração; CI passou a incluir os testes de áudio também nos jobs Windows/macOS.
-
-Ainda não existe conjunto humano anotado e autorizado no repositório; portanto, nenhuma métrica editorial ou comparação entre algoritmos é publicada. Os offsets reais não são medidos nem persistidos, então fusão temporal automática não está implementada. Precisamos validar a linha do tempo com arquivos-container deslocados/multifaixas e avaliar desempenho em gravações de 30 minutos, 1 hora e hardware físico.
-
-## Verificação
-
-O [Quality, run 414](https://github.com/matheus152523/ai-video-studio/actions/runs/47760325074) passou em API, desktop e verificações de pacote Linux, macOS e Windows. Após o squash, a [Quality 415](https://github.com/matheus152523/ai-video-studio/actions/runs/47764602068) da `main` e o SBOM 300 também passaram.
-
-Nenhum pacote Python ou npm foi adicionado. Não foram medidos benchmarks de desempenho nem testada qualidade editorial em gravações reais ou em computadores físicos. Esses resultados automatizados não substituem tais avaliações.
-
-## Limitações e riscos restantes
-
-- Silêncio acústico não prova ausência de fala; voz baixa pode ficar abaixo do limiar e música/ruído podem impedir a detecção.
-- RMS/pico globais e métricas por janela estão disponíveis; ainda não classificam fala ou eventos nem demonstram qualidade editorial.
-- Só a primeira faixa de áudio é analisada; faixas posteriores não participam.
-- O cache mantém 10 variantes por mídia; tarefas mais antigas cujos resultados foram removidos respondem que o resultado expirou, e podem ser recalculadas.
-- Tarefas ativas são marcadas como interrompidas se a API reiniciar; resultados completos permanecem reutilizáveis.
-- Qualidade editorial em mídia real, consumo em computadores de referência, acessibilidade em runtime, revisão humana de SBOM/licenças, assinatura e atualização de instaladores seguem pendentes.
-
-## Análise visual — experimental
-
-A branch `codex/visual-scene-analysis` adiciona detecção local de mudanças de cena com o filtro `scdet` já disponível no FFmpeg. O worker analisa o primeiro stream de vídeo, reduz a imagem para no máximo 640×360, preserva ordem/timestamps de apresentação com normalização do primeiro frame, limita logs a 8 MiB, resultado a 20.000 eventos, concorrência via scheduler, cache a 10 variantes por mídia e timeout entre 5 e 60 minutos. Tarefas mostram progresso de decodificação e podem ser canceladas. A interface oferece sensibilidade, intervalo mínimo e navegação dos eventos no player; resultados podem ser comparados com silêncios medidos e segmentos da transcrição.
-
-O [Quality run 422](https://github.com/matheus152523/ai-video-studio/actions/runs/47773294483) passou em API (98 testes aprovados, 1 skip), testes visuais em Windows e macOS (20 aprovados, 1 skip por plataforma), Node (15 testes) e build desktop. Os instaladores Debian, DMG e MSI também foram gerados e verificados pela CI. O runner Ubuntu 26.04.1 executou o benchmark sintético com Python 3.11.18 e FFmpeg 8.0.1; padrões H.264/libx264 de 15/60 s, 30 FPS e 720p/1080p levaram 0,466–2,304 s (21,4×–43,4× tempo real). O modelo da CPU não foi informado e não foi medida memória. Consulte as [duas tabelas e limitações](ai/visual-scene-analysis.md#baseline-ci-histórica--run-419); esses resultados não representam máquina física ou mídia real.
-
-Um fixture anotado sintético vermelho→azul→verde, com cortes aos 1 e 2 s, mediu 0 falsos positivos e 0 falsos negativos com tolerância de 0,15 s no run 422. Em explorações anteriores, a mudança vermelho→verde num fixture mais curto ficou sem detecção (1 falso negativo, 0 falsos positivos) tanto com a sensibilidade 0,6 como 0,9. O primeiro resultado não estima precisão geral; o segundo registra uma limitação observada. Rotação, VFR, offsets, múltiplos streams, mídia sem vídeo e métricas anotadas são verificações sintéticas; qualidade em gravações reais e máquinas físicas segue pendente. Mudanças de iluminação e movimento podem gerar falsos positivos; transições graduais não são consideradas validadas.
-
-## Próxima tarefa recomendada
-
-Revisar o PR rascunho, aguardar a CI e executar o benchmark em computadores de referência. Depois, avaliar precisão/falsos positivos com amostras sintéticas anotadas e gravações autorizadas antes de considerar suporte validado ou estudar transições graduais.
+No commit testado `52e1385`, Agent Context Packs concluiu com sucesso; Quality e SBOM ainda estavam em execução na última consulta. A atualização documental cria um novo HEAD, então a aprovação final depende dos checks desse novo HEAD. Resultados locais não substituem CI nem validação E2E Tauri/WebView2, que segue atribuída ao Copilot.

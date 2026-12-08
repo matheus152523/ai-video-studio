@@ -1,7 +1,11 @@
-from fastapi.testclient import TestClient
+import hashlib
+import threading
 import time
+from pathlib import Path
 
-from app import database
+from fastapi.testclient import TestClient
+
+from app import database, transcription
 from app.main import app
 
 
@@ -244,6 +248,85 @@ def test_project_restore_rejects_unsafe_zip_entries(tmp_path, monkeypatch):
         assert not (tmp_path.parent / "escape.txt").exists()
 
 
+def test_project_backup_checks_export_integrity_and_accepts_legacy_backups(tmp_path, monkeypatch):
+    import io
+    import json
+    import zipfile
+
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 4.0, "width": 640, "height": 360,
+            "video_codec": "h264", "audio_codec": "aac",
+        },
+    )
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Integrity test"}).json()
+        media = client.post(
+            f"/api/v1/projects/{project['id']}/media",
+            files={"file": ("source.mp4", b"synthetic source bytes", "video/mp4")},
+        ).json()
+        clip_bytes = b"synthetic export bytes"
+        clip_path = tmp_path / "exports" / project["id"] / "clip.mp4"
+        clip_path.parent.mkdir(parents=True, exist_ok=True)
+        clip_path.write_bytes(clip_bytes)
+        with database.connect() as connection:
+            connection.execute(
+                """INSERT INTO clips (
+                    id, project_id, media_id, start_seconds, end_seconds,
+                    output_path, size_bytes, created_at
+                ) VALUES (?, ?, ?, 0, 1, ?, ?, '2026-12-08T00:00:00+00:00')""",
+                ("integrity-clip", project["id"], media["id"], str(clip_path), len(clip_bytes)),
+            )
+
+        backup = client.get(f"/api/v1/projects/{project['id']}/backup")
+        assert backup.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(backup.content)) as archive:
+            manifest = json.loads(archive.read("manifest.json"))
+            assert manifest["clips"][0]["sha256"] == hashlib.sha256(clip_bytes).hexdigest()
+            names = archive.namelist()
+            corrupted_clip = bytearray(archive.read("clips/integrity-clip.mp4"))
+            corrupted_clip[0] ^= 1
+            corrupted = io.BytesIO()
+            with zipfile.ZipFile(corrupted, "w", compression=zipfile.ZIP_STORED) as target:
+                for name in names:
+                    target.writestr(
+                        name,
+                        bytes(corrupted_clip) if name == "clips/integrity-clip.mp4" else archive.read(name),
+                    )
+
+        rejected = client.post(
+            "/api/v1/projects/restore",
+            files={"file": ("corrupted.zip", corrupted.getvalue(), "application/zip")},
+        )
+        assert rejected.status_code == 422
+        assert "checksum" in rejected.json()["detail"].lower()
+        with database.connect() as connection:
+            assert connection.execute("SELECT COUNT(*) FROM projects").fetchone()[0] == 1
+            assert connection.execute("SELECT COUNT(*) FROM clips").fetchone()[0] == 1
+        assert not list((tmp_path / "backups").glob("restore-*"))
+
+        with zipfile.ZipFile(io.BytesIO(backup.content)) as archive:
+            legacy_manifest = json.loads(archive.read("manifest.json"))
+            legacy_manifest["clips"][0].pop("sha256")
+            legacy = io.BytesIO()
+            with zipfile.ZipFile(legacy, "w", compression=zipfile.ZIP_STORED) as target:
+                for name in archive.namelist():
+                    payload = (
+                        json.dumps(legacy_manifest).encode("utf-8")
+                        if name == "manifest.json"
+                        else archive.read(name)
+                    )
+                    target.writestr(name, payload)
+
+        legacy_restored = client.post(
+            "/api/v1/projects/restore",
+            files={"file": ("legacy.zip", legacy.getvalue(), "application/zip")},
+        )
+        assert legacy_restored.status_code == 201, legacy_restored.text
+
+
 def test_blank_project_name_is_rejected(tmp_path, monkeypatch):
     monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
     with TestClient(app) as client:
@@ -349,6 +432,7 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
         check=True,
         capture_output=True,
     )
+    selected_source_digest = hashlib.sha256(source.read_bytes()).digest()
 
     with TestClient(app) as client:
         project = client.post("/api/v1/projects", json={"name": "Render test"}).json()
@@ -358,6 +442,11 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
         )
         assert imported.status_code == 201
         media = imported.json()
+        with database.connect() as connection:
+            stored_source_path = Path(connection.execute(
+                "SELECT stored_path FROM media WHERE id = ?", (media["id"],)
+            ).fetchone()["stored_path"])
+        stored_source_digest = hashlib.sha256(stored_source_path.read_bytes()).digest()
 
         captions_without_transcript = client.post(
             f"/api/v1/projects/{project['id']}/media/{media['id']}/clips",
@@ -391,7 +480,6 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
             vertical_row = connection.execute(
                 "SELECT output_path FROM clips WHERE id = ?", (vertical.json()["id"],)
             ).fetchone()
-        from pathlib import Path
         from app.media import probe_video
         vertical_meta = probe_video(Path(vertical_row["output_path"]))
         assert (vertical_meta["width"], vertical_meta["height"]) == (720, 1280)
@@ -569,6 +657,8 @@ def test_preview_and_render_clip_from_synthetic_video(tmp_path, monkeypatch):
         assert not clip_path.exists()
         assert client.get(f"/api/v1/clips/{clip['id']}/file").status_code == 404
         assert client.get(f"/api/v1/media/{media['id']}/file").status_code == 200
+        assert hashlib.sha256(source.read_bytes()).digest() == selected_source_digest
+        assert hashlib.sha256(stored_source_path.read_bytes()).digest() == stored_source_digest
 
 
 def test_local_transcription_task_and_saved_transcript(tmp_path, monkeypatch):
@@ -694,12 +784,14 @@ def test_running_transcription_stops_at_next_segment_boundary(tmp_path, monkeypa
 
     model_directory = tmp_path / "model"
     model_directory.mkdir()
+    (model_directory / "model.bin").write_bytes(b"synthetic model fixture")
     (model_directory / "config.json").write_text("{}", encoding="utf-8")
     (model_directory / "tokenizer.json").write_text("{}", encoding="utf-8")
     source = tmp_path / "source.mp4"
     source.write_bytes(b"synthetic")
     monkeypatch.setenv("AI_VIDEO_STUDIO_WHISPER_MODEL", str(model_directory))
     monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("AI_VIDEO_STUDIO_FFMPEG", sys.executable)
     monkeypatch.setattr("app.transcription.setup_error", lambda: None)
 
     class FakeModel:
@@ -713,17 +805,21 @@ def test_running_transcription_stops_at_next_segment_boundary(tmp_path, monkeypa
 
     monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=FakeModel))
 
+    class FinishedProcess:
+        returncode = 0
+
+        def poll(self):
+            return self.returncode
+
     def fake_ffmpeg(arguments, **kwargs):
         Path(arguments[-1]).write_bytes(b"wav")
-        return SimpleNamespace(returncode=0)
+        return FinishedProcess()
 
-    from pathlib import Path
-
-    monkeypatch.setattr("app.transcription.subprocess.run", fake_ffmpeg)
+    monkeypatch.setattr("app.transcription.subprocess.Popen", fake_ffmpeg)
     from app.transcription import LocalTranscriptionCancelled, transcribe_media
 
     with pytest.raises(LocalTranscriptionCancelled):
-        transcribe_media(source, 2.0, lambda progress: True)
+        transcribe_media(source, 2.0, lambda progress: progress > 0)
 
 
 def test_transcription_requires_a_configured_local_model(tmp_path, monkeypatch):
@@ -827,6 +923,184 @@ def test_queued_transcription_can_be_cancelled_without_starting(tmp_path, monkey
         assert pending_cancel.status_code == 200
         assert pending_cancel.json()["status"] == "cancel_requested"
         assert "waiting" in pending_cancel.json()["message"].lower()
+
+
+def test_transcription_worker_does_not_resurrect_a_task_cancelled_before_start(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    from uuid import uuid4
+
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 2.0,
+            "width": 160,
+            "height": 90,
+            "video_codec": "h264",
+            "audio_codec": "aac",
+        },
+    )
+    task_selected = threading.Event()
+    continue_worker = threading.Event()
+    transcribed = []
+    worker_errors = []
+    original_connect = transcription.connect
+
+    class CursorProxy:
+        def __init__(self, cursor, query):
+            self.cursor = cursor
+            self.query = query
+
+        def fetchone(self):
+            row = self.cursor.fetchone()
+            if (
+                "SELECT id, project_id, media_id, status FROM tasks" in self.query
+                and threading.current_thread().name == "transcription-worker"
+            ):
+                task_selected.set()
+                if not continue_worker.wait(timeout=5):
+                    raise TimeoutError("Test did not release transcription worker.")
+            return row
+
+        def __getattr__(self, name):
+            return getattr(self.cursor, name)
+
+    class ConnectionProxy:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def __enter__(self):
+            self.connection.__enter__()
+            return self
+
+        def __exit__(self, *args):
+            return self.connection.__exit__(*args)
+
+        def execute(self, query, *args, **kwargs):
+            cursor = self.connection.execute(query, *args, **kwargs)
+            if (
+                "SELECT id, project_id, media_id, status FROM tasks" in query
+                and threading.current_thread().name == "transcription-worker"
+            ):
+                return CursorProxy(cursor, query)
+            return cursor
+
+        def __getattr__(self, name):
+            return getattr(self.connection, name)
+
+    def delayed_connect():
+        return ConnectionProxy(original_connect())
+
+    def fake_transcribe(path, duration, on_progress):
+        transcribed.append(True)
+        return {
+            "language": "en",
+            "language_probability": 1.0,
+            "model_name": "synthetic",
+            "segments": [{"start": 0.0, "end": 1.0, "text": "synthetic", "words": []}],
+        }
+
+    monkeypatch.setattr(transcription, "connect", delayed_connect)
+    monkeypatch.setattr(transcription, "transcribe_media", fake_transcribe)
+
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Cancel race"}).json()
+        media = client.post(
+            f"/api/v1/projects/{project['id']}/media",
+            files={"file": ("source.mp4", b"synthetic source", "video/mp4")},
+        ).json()
+        task_id = str(uuid4())
+        timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with database.connect() as connection:
+            connection.execute(
+                """INSERT INTO tasks (
+                    id, kind, project_id, media_id, status, progress, message, created_at, updated_at
+                ) VALUES (?, 'transcription', ?, ?, 'queued', 0, 'Waiting', ?, ?)""",
+                (task_id, project["id"], media["id"], timestamp, timestamp),
+            )
+
+        def run_worker():
+            try:
+                transcription.run_transcription_task(task_id)
+            except Exception as error:
+                worker_errors.append(error)
+
+        worker = threading.Thread(target=run_worker, name="transcription-worker")
+        worker.start()
+        try:
+            assert task_selected.wait(timeout=3)
+            cancelled = client.post(f"/api/v1/tasks/{task_id}/cancel")
+            assert cancelled.status_code == 200
+            assert cancelled.json()["status"] == "cancelled"
+        finally:
+            continue_worker.set()
+            worker.join(timeout=5)
+
+        assert not worker.is_alive()
+        assert worker_errors == []
+        assert transcribed == []
+        with database.connect() as connection:
+            task = connection.execute(
+                "SELECT status FROM tasks WHERE id = ?", (task_id,)
+            ).fetchone()
+            transcript_count = connection.execute(
+                "SELECT COUNT(*) FROM transcriptions WHERE media_id = ?", (media["id"],)
+            ).fetchone()[0]
+        assert task["status"] == "cancelled"
+        assert transcript_count == 0
+
+
+def test_transcription_cancels_audio_extraction_subprocess(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+
+    data_directory = tmp_path / "data"
+    data_directory.mkdir()
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(data_directory))
+    monkeypatch.setenv("AI_VIDEO_STUDIO_WHISPER_MODEL", str(tmp_path))
+    monkeypatch.setenv("AI_VIDEO_STUDIO_FFMPEG", sys.executable)
+    monkeypatch.setattr(transcription, "setup_error", lambda: None)
+    source = tmp_path / "synthetic.mp4"
+    source.write_bytes(b"synthetic source")
+    child_started = threading.Event()
+    cancel = threading.Event()
+    children = []
+    outcome = []
+    worker_errors = []
+    real_popen = subprocess.Popen
+
+    def hold_process(command, **kwargs):
+        process = real_popen([sys.executable, "-c", "import time; time.sleep(30)"], **kwargs)
+        children.append(process)
+        child_started.set()
+        return process
+
+    monkeypatch.setattr(transcription.subprocess, "Popen", hold_process)
+
+    def run_transcription():
+        try:
+            transcription.transcribe_media(source, 2.0, lambda progress: cancel.is_set())
+        except transcription.LocalTranscriptionCancelled:
+            outcome.append("cancelled")
+        except Exception as error:
+            worker_errors.append(error)
+
+    worker = threading.Thread(target=run_transcription, name="transcription-process-test")
+    worker.start()
+    try:
+        assert child_started.wait(timeout=3)
+        cancel.set()
+    finally:
+        cancel.set()
+        worker.join(timeout=5)
+
+    assert not worker.is_alive()
+    assert outcome == ["cancelled"]
+    assert worker_errors == []
+    assert children and children[0].poll() is not None
+    assert list((data_directory / ".transcription-tmp").iterdir()) == []
+    assert transcription.INFERENCE_LOCK.acquire(blocking=False)
+    transcription.INFERENCE_LOCK.release()
 
 
 def test_local_transcription_model_requires_weights(tmp_path, monkeypatch):
