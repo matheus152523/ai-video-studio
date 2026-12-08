@@ -11,3 +11,4 @@ tauri-build = { version = "2" }
 [dependencies]
 tauri = { version = "2" }
 tauri-plugin-shell = "2"
+getrandom = "0.2"
