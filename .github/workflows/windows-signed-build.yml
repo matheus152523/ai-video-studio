@@ -54,6 +54,9 @@ jobs:
           python -m pip install -e "services/api[desktop]"
           npm --prefix apps/desktop run sidecar:build
           $pfx = Join-Path $env:RUNNER_TEMP "windows-signing.pfx"
+          $existingThumbprints = @(Get-ChildItem Cert:\CurrentUser\My | ForEach-Object Thumbprint)
+          "WINDOWS_SIGNING_PREIMPORT_THUMBPRINTS=$($existingThumbprints -join ',')" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "WINDOWS_SIGNING_CERT_SNAPSHOT_READY=true" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_SIGNING_CERTIFICATE_BASE64))
           $password = ConvertTo-SecureString $env:WINDOWS_SIGNING_CERTIFICATE_PASSWORD -AsPlainText -Force
           $certificates = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
@@ -75,6 +78,7 @@ jobs:
           $sidecar = "apps/desktop/src-tauri/binaries/ai-video-studio-api-x86_64-pc-windows-msvc.exe"
           & $signtool.FullName sign /sha1 $certificate.Thumbprint /fd SHA256 /tr $env:WINDOWS_SIGNING_TIMESTAMP_URL /td SHA256 /v $sidecar
           if ($LASTEXITCODE -ne 0) { throw "Sidecar Authenticode signing failed." }
+          & "scripts/verify_windows_signature.ps1" -Mode signed -ExpectedPublisher $env:WINDOWS_SIGNING_PUBLISHER -Path @($sidecar)
       - name: Build MSI with Tauri Authenticode signing and timestamp
         shell: pwsh
         env:
@@ -119,8 +123,11 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          if (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGNING_THUMBPRINT)) {
-            Remove-Item -LiteralPath "Cert:\CurrentUser\My\$env:WINDOWS_SIGNING_THUMBPRINT" -Force -ErrorAction SilentlyContinue
+          if ($env:WINDOWS_SIGNING_CERT_SNAPSHOT_READY -eq "true") {
+            $prior = @($env:WINDOWS_SIGNING_PREIMPORT_THUMBPRINTS -split "," | Where-Object { $_ })
+            Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Thumbprint -notin $prior } | ForEach-Object {
+              Remove-Item -LiteralPath $_.PSPath -Force -ErrorAction SilentlyContinue
+            }
           }
           Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "windows-signing.pfx") -Force -ErrorAction SilentlyContinue
       - name: Upload signed candidate for internal review; no release
