@@ -84,8 +84,9 @@ jobs:
               for name, command in commands.items()
           }
           Path("tool-versions.json").write_text(
-              json.dumps(versions, indent=2) + "\\n", encoding="utf-8"
+              json.dumps(versions, indent=2) + "\n", encoding="utf-8"
           )
+          json.loads(Path("tool-versions.json").read_text(encoding="utf-8"))
           PY
       - name: Record resolved dependency versions and digests
         run: |
