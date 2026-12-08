@@ -50,9 +50,34 @@ Para fazer backup, feche o aplicativo e o serviço local, copie a pasta de dados
 
 Excluir um projeto pela interface também apaga sua mídia e exportações locais e não tem desfazer. Faça um backup antes se precisar preservar esses arquivos.
 
-## Transcrição
+## Configuração simples no Windows
 
-Instale o extra `transcription` e configure `AI_VIDEO_STUDIO_WHISPER_MODEL` para um modelo faster-whisper já existente no computador. Registre e confira a licença e a origem dos pesos antes de usá-los. Veja [o guia de transcrição](ai/transcription.md).
+1. Instale o FFmpeg Essentials pelo WinGet:
+
+   ```powershell
+   winget install "FFmpeg (Essentials Build)"
+   ```
+
+   Feche e reabra o terminal. Confirme que os dois comandos respondem:
+
+   ```powershell
+   ffmpeg -version
+   ffprobe -version
+   ```
+
+   Se o WinGet não estiver disponível, use o pacote Essentials da [página de builds Windows do Gyan](https://www.gyan.dev/ffmpeg/builds/). O aplicativo exige FFmpeg/ffprobe no PATH e não os instala nem os inclui.
+
+2. Obtenha manualmente um modelo faster-whisper no formato CTranslate2 e confira sua licença. Não há download automático pelo AI Video Studio. A pasta deve conter pelo menos `model.bin`, `config.json` e `tokenizer.json`.
+
+3. Configure o caminho da pasta para novos processos do usuário:
+
+   ```powershell
+   [Environment]::SetEnvironmentVariable("AI_VIDEO_STUDIO_WHISPER_MODEL", "C:\Models\faster-whisper-small", "User")
+   ```
+
+   Feche e reabra o AI Video Studio para ele herdar a variável. Para testar numa sessão de desenvolvimento iniciada pelo terminal, use `$env:AI_VIDEO_STUDIO_WHISPER_MODEL = "C:\Models\faster-whisper-small"`.
+
+O runtime faster-whisper é empacotado no sidecar desktop, mas os pesos permanecem fora do instalador. Para desenvolvimento a partir de `services/api`, instale a dependência opcional com `python -m pip install -e ".[transcription]"`. Veja também [o guia de transcrição](ai/transcription.md) e a documentação de [instalação do faster-whisper](https://github.com/SYSTRAN/faster-whisper#model-conversion).
 
 ## Verificação
 
