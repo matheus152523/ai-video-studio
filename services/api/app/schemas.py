@@ -472,6 +472,7 @@ class LocalHighlight(BaseModel):
 class LocalHighlightsRead(BaseModel):
     transcription_id: str
     model_name: str
+    ranker: Literal["deterministic", "legacy"] = "deterministic"
     transcript_fingerprint: str
     generated_at: str
     cached: bool = False
