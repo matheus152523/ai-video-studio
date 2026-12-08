@@ -88,6 +88,17 @@ Cada execução do workflow Quality testa API, build web, runtime do sidecar e a
 
 ## Assinatura e integridade do Windows
 
-Os artefatos internos do CI podem estar sem assinatura e não devem ser apresentados como confiáveis. Verifique o manifesto SHA-256 que acompanha o artefato antes de usar. A verificação do hash confirma que o arquivo corresponde ao manifesto; não substitui uma assinatura de publisher nem remove avisos do SmartScreen.
+Os artefatos internos do CI podem estar sem assinatura e não devem ser apresentados como confiáveis. Verifique o manifesto SHA-256 que acompanha o artefato antes de usar. A verificação do hash confirma que o arquivo corresponde ao manifesto; não substitui uma assinatura de publisher nem remove avisos do SmartScreen. No PowerShell, compare o MSI com o registro correspondente do manifesto:
+
+```powershell
+$manifest = Get-Content .\artifact-manifest.json -Raw | ConvertFrom-Json
+$installer = Get-ChildItem -File -Filter *.msi | Select-Object -First 1
+if (-not $installer) { throw "MSI não encontrado no artefato." }
+$record = $manifest.files | Where-Object { $_.path -eq $installer.Name }
+if (-not $record) { throw "MSI não está listado no manifesto." }
+$actual = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($actual -ne $record.sha256) { throw "SHA-256 não confere; não use este arquivo." }
+```
+
 
 Não existe um certificado autoassinado que torne a distribuição pública confiável no Windows. O certificado local é útil apenas em máquinas de teste onde o usuário decidiu confiar nele; não deve ser distribuído como identidade pública. A [Microsoft documenta](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options) duas opções que podem custar zero ao projeto: publicar MSIX pela Microsoft Store, que assina o pacote após a certificação, ou solicitar elegibilidade ao [SignPath Foundation](https://signpath.org/), que oferece assinatura gratuita para projetos open source aceitos. Ambas dependem de aprovação e configuração pelo proprietário; nenhuma foi solicitada nem habilitada por esta alteração. Uma assinatura válida também não garante que SmartScreen já tenha reputação suficiente para deixar de mostrar alertas.
