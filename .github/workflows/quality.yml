@@ -19,11 +19,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version-file: services/api/.python-version
           cache: pip
           cache-dependency-path: services/api/pyproject.toml
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - run: python -m pip install -e ".[dev]"
+      - run: python -m pip install --require-hashes -r requirements-dev.lock
       - run: python -m pytest tests/test_clip_intelligence_deterministic.py
       - run: python -m pytest tests/test_local_ai.py
       - run: python -m pytest
@@ -39,11 +39,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version-file: .nvmrc
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-      - run: npm install
+          python-version-file: services/api/.python-version
+      - run: npm ci
       - run: npm run build
       - run: npm test
       - name: Test artifact manifest integrity checks
@@ -54,15 +54,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version-file: .nvmrc
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version-file: services/api/.python-version
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
       - run: npm install
         working-directory: apps/desktop
-      - run: python -m pip install -e "services/api[desktop]"
+      - run: python -m pip install --require-hashes -r services/api/requirements-desktop.lock
       - run: npm run sidecar:build
         working-directory: apps/desktop
       - name: Verify bundled transcription runtime
@@ -114,14 +116,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version-file: .nvmrc
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version-file: services/api/.python-version
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
       - run: npm install
         working-directory: apps/desktop
-      - run: python -m pip install -e "services/api[desktop]"
+      - run: python -m pip install --require-hashes -r services/api/requirements-desktop.lock
       - run: npm run sidecar:build
         working-directory: apps/desktop
       - name: Verify bundled transcription runtime
@@ -231,11 +235,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "24"
+          node-version-file: .nvmrc
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version-file: services/api/.python-version
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
       - name: Install FFmpeg for synthetic media
         run: choco install ffmpeg --yes --no-progress
       - name: Install the official Tauri WebDriver bridge
@@ -327,14 +333,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version-file: .nvmrc
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version-file: services/api/.python-version
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.1
       - run: npm install
         working-directory: apps/desktop
-      - run: python -m pip install -e "services/api[desktop]"
+      - run: python -m pip install --require-hashes -r services/api/requirements-desktop.lock
       - run: npm run sidecar:build
         working-directory: apps/desktop
       - name: Verify bundled transcription runtime
@@ -397,14 +405,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version-file: services/api/.python-version
       - name: Install FFmpeg on Windows
         if: runner.os == 'Windows'
         run: choco install ffmpeg --yes --no-progress
       - name: Install FFmpeg on macOS
         if: runner.os == 'macOS'
         run: brew install ffmpeg
-      - run: python -m pip install -e ".[dev]"
+      - run: python -m pip install --require-hashes -r requirements-dev.lock
       - run: python -m pytest tests/test_visual_scene_analysis.py tests/test_audio_analysis.py
 
 
@@ -426,3 +434,4 @@ jobs:
         uses: actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d # v4.2.1
         with:
           subject-path: unsigned-windows/*.msi,unsigned-windows/artifact-manifest.json
+

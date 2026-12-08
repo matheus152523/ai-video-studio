@@ -784,6 +784,7 @@ def test_running_transcription_stops_at_next_segment_boundary(tmp_path, monkeypa
 
     model_directory = tmp_path / "model"
     model_directory.mkdir()
+    (model_directory / "model.bin").write_bytes(b"synthetic model fixture")
     (model_directory / "config.json").write_text("{}", encoding="utf-8")
     (model_directory / "tokenizer.json").write_text("{}", encoding="utf-8")
     source = tmp_path / "source.mp4"

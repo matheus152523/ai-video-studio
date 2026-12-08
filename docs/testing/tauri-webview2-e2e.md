@@ -18,7 +18,7 @@ Uma frase sintética é inserida no SQLite local de teste para exercitar as lege
 
 ## Execução local no Windows
 
-Pré-requisitos: Node.js 24, Python 3.11, Rust estável/Cargo, FFmpeg com `ffprobe` e o runtime WebView2. Instale o `tauri-driver` oficial e o resolvedor de EdgeDriver recomendado pelo Tauri. O resolvedor detecta a versão do runtime WebView2 e baixa da Microsoft o EdgeDriver correspondente. Gere ou instale um build Tauri e configure os caminhos e o diretório de dados de teste antes de executar:
+Pré-requisitos: Node.js 24.23.0, Python 3.13.17, Rust/Cargo 1.100.1, FFmpeg com `ffprobe` e o runtime WebView2. Instale o `tauri-driver` oficial e o resolvedor de EdgeDriver recomendado pelo Tauri. O resolvedor detecta a versão do runtime WebView2 e baixa da Microsoft o EdgeDriver correspondente. Gere ou instale um build Tauri e configure os caminhos e o diretório de dados de teste antes de executar:
 
 ```powershell
 $env:AI_VIDEO_STUDIO_E2E_APP = "C:\caminho\para\ai-video-studio.exe"
@@ -42,3 +42,4 @@ O caminho de `AI_VIDEO_STUDIO_E2E_APP` deve apontar para o executável instalado
 ## Limites e dependências
 
 As dependências WebdriverIO ficam isoladas em `apps/desktop/e2e` e são auditadas separadamente; não entram no build do aplicativo. O job instala o `tauri-driver` oficial e o resolvedor de EdgeDriver recomendado pelo Tauri, que detecta o runtime WebView2 do runner e obtém o driver correspondente da Microsoft. FFmpeg/ffprobe são instalados no runner para gerar e validar mídia sintética. Nenhuma fixture de usuário, modelo de IA ou serviço pago é usado. Os resultados sintéticos exercitam o fluxo e não constituem validação editorial nem cobertura de hardware de áudio físico.
+

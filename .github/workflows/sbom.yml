@@ -16,33 +16,48 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version-file: services/api/.python-version
       - uses: actions/setup-node@v4
         with:
-          node-version: "24"
+          node-version-file: .nvmrc
       - uses: dtolnay/rust-toolchain@stable
-      - name: Resolve third-party Python dependencies into an isolated directory
+        with:
+          toolchain: 1.100.1
+      - name: Install the pinned uv lockfile tool
+        run: python -m pip install uv==0.13.13
+      - name: Verify versioned universal Python locks
         run: |
-          python -c "import pathlib,tomllib; project=tomllib.loads(pathlib.Path('services/api/pyproject.toml').read_text())['project']; dependencies=project['dependencies']+project['optional-dependencies']['dev']+project['optional-dependencies']['desktop']; pathlib.Path('.sbom-python-requirements.txt').write_text(chr(10).join(dependencies)+chr(10))"
-          python -m pip install --target .sbom-python-packages -r .sbom-python-requirements.txt
+          uv lock --project services/api --check
+          uv export --project services/api --locked --extra dev --no-emit-project --format requirements.txt --output-file services/api/requirements-dev.lock
+          uv export --project services/api --locked --extra desktop --no-emit-project --format requirements.txt --output-file services/api/requirements-desktop.lock
+          uv export --project services/api --locked --extra transcription --no-emit-project --format requirements.txt --output-file services/api/requirements-transcription.lock
+          uv export --project services/api --locked --group audit --no-emit-project --format requirements.txt --output-file services/api/requirements-audit.lock
+          git diff --exit-code -- services/api/uv.lock services/api/requirements-dev.lock services/api/requirements-desktop.lock services/api/requirements-transcription.lock services/api/requirements-audit.lock
+          uv export --project services/api --locked --all-extras --no-emit-project --format requirements.txt --output-file .sbom-python-requirements.txt
+          python -m pip install --target .sbom-python-packages --require-hashes -r .sbom-python-requirements.txt
       - name: Resolve desktop dependencies
-        run: npm install --prefix apps/desktop
+        run: npm ci --prefix apps/desktop
       - name: Audit resolved npm dependencies
         run: npm audit --prefix apps/desktop --audit-level=high
       - name: Resolve isolated E2E dependencies
         run: npm ci --prefix apps/desktop/e2e
       - name: Audit resolved E2E dependencies
         run: npm audit --prefix apps/desktop/e2e --audit-level=high
-      - name: Audit resolved Python dependencies
+      - name: Install locked Python audit tools
+        run: python -m pip install --require-hashes -r services/api/requirements-audit.lock
+      - name: Audit vulnerabilities and report Python licenses
         run: |
-          python -m pip install pip-audit
           pip-audit --path .sbom-python-packages
+          export PYTHONPATH=".sbom-python-packages"
+          pip-licenses --format=json --with-urls --output-file=python-licenses.json
       - name: Resolve Rust dependencies
-        run: cargo generate-lockfile --manifest-path apps/desktop/src-tauri/Cargo.toml
-      - name: Audit resolved Rust dependencies
+        run: cargo metadata --locked --format-version 1 --manifest-path apps/desktop/src-tauri/Cargo.toml > cargo-metadata.json
+      - name: Audit resolved Rust vulnerabilities and license policy
         run: |
-          cargo install cargo-audit --locked
+          cargo install cargo-audit --version 0.23.0 --locked
           cargo audit --file apps/desktop/src-tauri/Cargo.lock
+          cargo install cargo-deny --version 0.22.3 --locked
+          cargo deny --manifest-path apps/desktop/src-tauri/Cargo.toml check licenses
       - name: Generate CycloneDX SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610
         with:
@@ -52,9 +67,91 @@ jobs:
           artifact-name: ai-video-studio-sbom
           upload-artifact-retention: 14
           upload-release-assets: false
+      - name: Record pinned audit tool versions
+        run: |
+          python - <<'PY'
+          import json
+          import subprocess
+          from pathlib import Path
+
+          commands = {
+              "python": ["python", "--version"],
+              "node": ["node", "--version"],
+              "npm": ["npm", "--version"],
+              "rustc": ["rustc", "--version"],
+              "cargo": ["cargo", "--version"],
+              "uv": ["uv", "--version"],
+              "cargo-audit": ["cargo", "audit", "--version"],
+              "cargo-deny": ["cargo", "deny", "--version"],
+          }
+          versions = {
+              name: subprocess.check_output(command, text=True).strip()
+              for name, command in commands.items()
+          }
+          Path("tool-versions.json").write_text(
+              json.dumps(versions, indent=2) + "\n", encoding="utf-8"
+          )
+          json.loads(Path("tool-versions.json").read_text(encoding="utf-8"))
+          PY
+      - name: Validate and report licenses from all locked ecosystems
+        run: |
+          python - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+
+          def sha256(path: str) -> str:
+              return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+          python_packages = json.loads(Path("python-licenses.json").read_text(encoding="utf-8"))
+          npm_lock = json.loads(Path("apps/desktop/package-lock.json").read_text(encoding="utf-8"))
+          npm_packages = [
+              {"name": name, "version": value.get("version"), "license": value.get("license")}
+              for name, value in npm_lock.get("packages", {}).items()
+              if name
+          ]
+          rust_metadata = json.loads(Path("cargo-metadata.json").read_text(encoding="utf-8"))
+          rust_packages = [
+              {"name": item["name"], "version": item["version"], "license": item.get("license")}
+              for item in rust_metadata.get("packages", [])
+          ]
+
+          ecosystems = {
+              "pypi": {
+                  "packages": python_packages,
+                  "missing_license_count": sum(
+                      1 for item in python_packages
+                      if not item.get("License") or item["License"].strip().upper() in ("UNKNOWN", "UNKNOWN LICENSE")
+                  ),
+                  "sources": ["services/api/uv.lock", "services/api/requirements-desktop.lock", "services/api/requirements-transcription.lock"],
+              },
+              "npm": {
+                  "packages": npm_packages,
+                  "missing_license_count": sum(1 for item in npm_packages if not item.get("license")),
+                  "sources": ["apps/desktop/package-lock.json"],
+              },
+              "cargo": {
+                  "packages": rust_packages,
+                  "missing_license_count": sum(1 for item in rust_packages if not item.get("license")),
+                  "sources": ["apps/desktop/src-tauri/Cargo.lock", "apps/desktop/src-tauri/Cargo.toml"],
+              },
+          }
+          for ecosystem, result in ecosystems.items():
+              if result["missing_license_count"]:
+                  raise SystemExit(
+                      f"{ecosystem} lock inventory has {result['missing_license_count']} packages without license metadata"
+                  )
+              result["package_count"] = len(result["packages"])
+              result["source_sha256"] = {source: sha256(source) for source in result["sources"]}
+
+          report = {"schema_version": 1, "ecosystems": ecosystems}
+          Path("dependency-license-audit.json").write_text(
+              json.dumps(report, indent=2) + "\n", encoding="utf-8"
+          )
+          PY
       - name: Record resolved dependency versions and digests
         run: |
-          python -m pip list --path .sbom-python-packages --format=freeze | sort > .sbom-python-resolved.txt
+          python -m pip list --path .sbom-python-packages --format=freeze | sort > python-resolved.txt
           npm --prefix apps/desktop ls --all --json > npm-dependencies.json
           npm --prefix apps/desktop/e2e ls --all --json > e2e-npm-dependencies.json
           python - <<'PY'
@@ -64,10 +161,21 @@ jobs:
           from pathlib import Path
 
           files = [
+              ".nvmrc",
+              "services/api/.python-version",
+              "rust-toolchain.toml",
+              "services/api/uv.lock",
+              "services/api/requirements-dev.lock",
+              "services/api/requirements-desktop.lock",
+              "services/api/requirements-transcription.lock",
+              "services/api/requirements-audit.lock",
               "apps/desktop/package-lock.json",
               "apps/desktop/e2e/package-lock.json",
               "apps/desktop/src-tauri/Cargo.lock",
-              ".sbom-python-resolved.txt",
+              "tool-versions.json",
+              "python-resolved.txt",
+              "python-licenses.json",
+              "dependency-license-audit.json",
               "npm-dependencies.json",
               "e2e-npm-dependencies.json",
               "ai-video-studio.cyclonedx.json",
@@ -100,15 +208,28 @@ jobs:
         with:
           name: dependency-resolution-${{ github.run_id }}
           path: |
+            .nvmrc
+            services/api/.python-version
+            rust-toolchain.toml
+            services/api/uv.lock
+            services/api/requirements-dev.lock
+            services/api/requirements-desktop.lock
+            services/api/requirements-transcription.lock
+            services/api/requirements-audit.lock
             apps/desktop/package-lock.json
             apps/desktop/e2e/package-lock.json
             apps/desktop/src-tauri/Cargo.lock
-            .sbom-python-resolved.txt
+            tool-versions.json
+            python-resolved.txt
+            python-licenses.json
+            dependency-license-audit.json
             npm-dependencies.json
             e2e-npm-dependencies.json
             ai-video-studio.cyclonedx.json
             dependency-resolution-manifest.json
           if-no-files-found: error
           retention-days: 14
+          include-hidden-files: true
       - name: Require a non-empty dependency inventory
         run: jq -e '(.components | length) > 1' ai-video-studio.cyclonedx.json
+

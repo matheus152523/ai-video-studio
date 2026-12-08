@@ -2,64 +2,103 @@
 
 **Atualizado:** 2026-12-08 (America/Sao_Paulo)
 **Repositório:** [matheus152523/ai-video-studio](https://github.com/matheus152523/ai-video-studio)
-**Main:** `5dddea3969ee3111cc99c590bc92fce8f3317b77` — PR #14 integrado.
+**Main:** `5dddea3969ee3111cc99c590bc92fce8f3317b77` — base conhecida após PR #14.
+**PR #23:** integração Creator Alpha, branch base de trabalho; HEAD conhecido `d6d6199464f0d9cfd7ac116f9a38c7d8586322ec`.
+**PR #25:** [Reprodutibilidade e estabilidade Creator Alpha](https://github.com/matheus152523/ai-video-studio/pull/25), branch `codex/creator-alpha-stability-locks`, aberta, sem merge. HEAD verificado antes desta atualização: `8d81fc14c612737c7135ca90c097587bde1efa3d`.
 **Estado:** desenvolvimento ativo; sem release público.
-**Branch candidata interna:** `codex/creator-alpha-internal-candidate`, reunindo patches dos PRs #15–18 para executar CI integrada e produzir um MSI de avaliação. Branch não mesclada.
 
-## Creator Alpha — estado de integração
+## Integração atual — PRs #24 e #25
 
-A CI pós-merge da main foi verificada: Quality run [#473](https://github.com/matheus152523/ai-video-studio/actions/runs/47971638997) passou nos 7 jobs; SBOM run [#306](https://github.com/matheus152523/ai-video-studio/actions/runs/47971639038) e Agent Context Packs run [#24](https://github.com/matheus152523/ai-video-studio/actions/runs/47971639204) também passaram.
+Branch independente: `codex/creator-alpha-integrated-validation`, criada a partir do HEAD `d6d6199464f0d9cfd7ac116f9a38c7d8586322ec` do PR #23. Reúne o E2E Tauri/WebView2 do PR #24 (`397b33f442f8401223af26703bb470b9d1b59fae`) e os lockfiles/cache/benchmark do PR #25 (`027c313f8db1db20d51a1a3cafb9ee399ec8fecf`). Nenhuma alteração foi feita em `main`; o PR de integração e a CI do seu SHA final ainda serão publicados.
 
-Correções em análise, todas em branches fora de main:
+A integração preserva a correção CORS para respostas de autenticação, o middleware de autenticação local, o teste E2E Windows, os locks Python/npm/Cargo, cache e cancelamento Faster Whisper e o benchmark visual obrigatório. O conflito no SBOM foi resolvido mantendo os pins por arquivo (`.nvmrc`, `.python-version`, `rust-toolchain.toml`), o audit do lock E2E e a instalação Python com hashes. O E2E agora usa os mesmos pins Node/Python/Rust do restante da CI.
 
-- PR [#15 — Segurança da API local](https://github.com/matheus152523/ai-video-studio/pull/15), branch `codex/local-api-security-alpha`, HEAD `aed230fec8bee3c14670e77954ec3bbf61d7c5da`: token aleatório por execução, autenticação Bearer nas mutações empacotadas, PUT no CORS e testes de regressão. Quality run 47974154470 passou 7/7 neste HEAD; API 142 passed/1 skipped e Node 20/20.
-- PR [#16 — Exportação em lote e sugestões sem Ollama](https://github.com/matheus152523/ai-video-studio/pull/16), branch `codex/creator-alpha-batch-export`, HEAD `c328717b8e4883957dcc16509ddbf469126f0c1f`: preserva as configurações da fila no payload de exportação, cobre o payload com testes Node e informa que o ranking determinístico padrão não requer Ollama. Quality run 47973782434 passou 7/7; API 138 passed/1 skipped; Node 22 passed; builds desktop e verificações de instaladores passaram.
-- PR [#17 — Guia Windows](https://github.com/matheus152523/ai-video-studio/pull/17), branch `codex/creator-alpha-install-guide`: orienta instalação/verificação do FFmpeg e configuração de pesos locais do faster-whisper. Quality run 47975096832 passou 7/7 neste HEAD.
-- PR [#18 — Preservar mídia original](https://github.com/matheus152523/ai-video-studio/pull/18), branch `codex/creator-alpha-source-preservation`, HEAD `d8e14b21c7abc55b3d4453ecca2d6301db3c6d42`: adiciona verificação SHA-256 da fonte ao teste integrado importação → transcrição simulada → ranking determinístico real → exportação MP4. Quality run 47974431868 passou 7/7 neste HEAD; API 138 passed/1 skipped e Node 20/20.
+Validação local no checkout Windows: API **172 passed, 4 skipped**; desktop `npm run build` aprovado e `npm test` **31 passed**; `npm ci` do app e do pacote E2E aprovados; `npm audit` do app e E2E encontrou **0 vulnerabilidades**; os workflows Quality, SBOM e assinatura carregaram como YAML válido. Não foi repetido o E2E real local nesta integração; a execução Windows do PR #24 passou e o novo PR deve repeti-la no SHA integrado.
 
-Os PRs #15–18 permanecem sem merge; nenhuma alteração foi aplicada diretamente à main. A branch candidata acima combina os arquivos revisados para testar o conjunto e gerar um instalador único. O PR #19 foi aberto como rascunho para validar o conjunto e gerar o MSI; não substitui a revisão dos PRs originais. Quality run 47976002745 passou 7/7 para o SHA `82350e44574b860498393e915f8528056eabe702`, com API 142 passed/1 skipped, Node 22/22 e instalação/remoção do MSI Windows. Esta atualização do status cria um HEAD novo; confirmar os checks do HEAD atualizado antes de usar o artefato. Nenhum release foi publicado.
+CI dos PRs de origem, apenas como contexto: no PR #24, Quality run [48132317078](https://github.com/matheus152523/ai-video-studio/actions/runs/48132317078) passou API, E2E Windows, desktop e empacotamento Windows/Linux; `desktop-shell-macos` e `Visual analysis (macos-15)` foram cancelados. A API de logs respondeu 404 para ambos, sem causa observável; não são classificados como falhas funcionais. No PR #25, SBOM/Agent Context Packs passaram; Quality run [48135437611](https://github.com/matheus152523/ai-video-studio/actions/runs/48135437611) passou builds Windows/macOS/Linux, API e análise visual Windows, mas `Visual analysis (macos-15)` ainda aparecia enfileirado na última consulta. Esses resultados não substituem a CI da nova branch.
 
-## Fluxo e testes existentes
+Após publicar o PR independente, registrar o SHA final e confirmar todos os checks desse mesmo SHA, incluindo análise visual macOS. Não declarar a CI completa enquanto algum job estiver em execução, cancelado ou na fila.
 
-O teste `test_offline_ranker_import_transcription_to_mp4_export` cria mídia sintética via FFmpeg, importa pela API, simula a transcrição local, executa o ranking determinístico real sem resolver Ollama, valida `player_presentation_seconds` e os limites da duração da mídia, exporta MP4 e confere a duração efetiva. O PR #18 acrescenta hash e existência da fonte após exportar.
+## Escopo do PR #25
 
-Há testes de restauração/backup de projetos e de importação/exportação na suíte da API. Os workflows usam FFmpeg em Linux/Windows/macOS; o workflow desktop constrói e instala/remove MSI em runner descartável. Isso não comprova desempenho real do faster-whisper nem teste manual da GUI em hardware de usuário.
+O PR #25 está empilhado sobre o PR #23 e não altera `main`. Ele fixa runtimes, versiona lockfiles de Python/npm/Cargo, torna a geração do SBOM reproduzível, adiciona auditoria de licenças e vulnerabilidades, ajusta a etapa de assinatura Windows para separar build sem credenciais da assinatura protegida, melhora instruções de instalação e adiciona cache com expiração para o modelo Faster Whisper.
 
-## Artefatos e configuração
+Arquivos centrais incluem `.nvmrc`, `rust-toolchain.toml`, `services/api/.python-version`, `services/api/uv.lock`, exports pip com hashes, `apps/desktop/package-lock.json`, `apps/desktop/src-tauri/Cargo.lock`, workflows de CI/SBOM/assinatura, `services/api/app/transcription.py`, testes de cache e `docs/installation.md`.
 
-O workflow da main publicou MSI para o SHA `5dddea3969ee3111cc99c590bc92fce8f3317b77` (base após PR #14). O PR #16 publicou MSI para `c328717b8e4883957dcc16509ddbf469126f0c1f` (lote, sem segurança do PR #15). O candidato integrado #19 publicou MSI de avaliação para `82350e44574b860498393e915f8528056eabe702`, artefato `ai-video-studio-windows-x86_64` ID `16129483993`, SHA-256 `41937c4e7ac74d62348037c24e2619d915424fa2826ae5568129c43ba062b2a8`, expirando em 2026-12-22. Esse MSI passou instalação/remoção em runner Windows. O commit documental desta atualização inicia novos checks e gera outro artefato se passar. Todos são ZIPs de artefatos temporários, sem assinatura de release; não confundir os SHAs.
+## CI e artefatos
 
-FFmpeg/ffprobe e pesos do modelo não são incluídos. Veja [instalação local](installation.md) e [transcrição](ai/transcription.md). O ranking determinístico não precisa de Ollama. A transcrição exige faster-whisper e pesos locais configurados; o CI não baixa modelos.
+No HEAD `8d81fc14c612737c7135ca90c097587bde1efa3d`, estão em fila e ainda sem conclusão:
 
-## Limitações e riscos
+- Quality run [48112942113](https://github.com/matheus152523/ai-video-studio/actions/runs/48112942113), sete jobs.
+- SBOM run [48112942173](https://github.com/matheus152523/ai-video-studio/actions/runs/48112942173).
+- Agent Context Packs run [48112942444](https://github.com/matheus152523/ai-video-studio/actions/runs/48112942444).
 
-- Segurança do PR #15: as mutações do sidecar empacotado exigem token; leituras permanecem abertas ao cliente local por compatibilidade com o player. O token não isola a API de outros processos do mesmo usuário. Modo direto de desenvolvimento sem token deve permanecer em loopback.
-- O ranking determinístico e os testes de mídia são verificados com fixtures sintéticas; a qualidade editorial em gravações reais e o desempenho em hardware de referência continuam sem medição.
-- O patch esperado para otimizações de transcrição (#10) não estava disponível. Nenhuma otimização de cache/transcrição foi feita sem benchmark real e validação de cancelamento/integridade.
-- Instalação em máquina pessoal, configuração de FFmpeg/modelo e fluxo completo com mídia autorizada ainda precisam de validação manual na máquina alvo.
+Esses checks são anteriores à atualização documental atual; confirmar novas execuções no HEAD resultante antes de declarar a validação concluída. Execuções anteriores em outros SHAs não representam o HEAD deste PR. Não há resultado CI final registrado nesta atualização. O fluxo de assinatura protegida não foi executado com certificado/segredos reais; nenhum instalador assinado ou release foi produzido por esta tarefa.
+
+O workflow SBOM deve arquivar lockfiles, relatórios de auditoria, SBOM, versões de ferramentas e manifesto com hashes coerentes. O CycloneDX pode conter componentes sem metadados de licença upstream; o relatório suplementar de licenças precisa concluir na CI antes de registrar seus totais finais.
+
+## Transcrição, recursos e Issue #10
+
+O trabalho recebido de DeepSeek não estava disponível para aplicação. Foi implementado um cache local conservador do modelo Faster Whisper: uma instância reutilizada sob o lock de inferência, chaveada pelo diretório/model files e com expiração por inatividade, liberando referência e solicitando coleta de lixo. Foram adicionados testes para reutilização, invalidação por alteração dos pesos e expiração. A inferência segue no modo CPU/int8 existente e com limite de threads existente.
+
+Ainda não há benchmark real no Ryzen 7 5800X/GTX 1660/16 GB. Nenhum ganho de RAM, CPU ou GPU deve ser afirmado. GPU não foi habilitada nem validada; impacto do temporizador/expiração e recuperação sob uso prolongado dependem dos testes CI e validação manual.
+
+## Segurança e distribuição
+
+A compilação do candidato Windows foi separada das etapas que usam o ambiente protegido de assinatura. Isso não torna um binário sem assinatura confiável pelo SmartScreen. Nenhuma proteção do Windows foi desativada, nenhum certificado foi comprado/criado e nenhuma aplicação foi enviada a programas externos. Alternativas gratuitas dependem de elegibilidade ou distribuição por canal oficial, sem aceitação ou reputação garantidas: [opções de assinatura Microsoft](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options) e [SignPath Foundation](https://signpath.org/).
+
+As instruções [installation.md](installation.md) explicam runtimes fixos, instalação via locks e verificação SHA-256 do instalador contra o manifesto. Hash confirma integridade em relação ao manifesto obtido; não prova autoria se o próprio manifesto não vier de canal confiável.
+
+## Creator Alpha e validação pendente
+
+O fluxo existente tem cobertura automatizada sintética para importação, transcrição simulada, ranking determinístico sem Ollama, preview/limites temporais e exportação MP4. Isso não substitui uma sessão manual da interface com Faster Whisper e mídia do usuário. FFmpeg/ffprobe e pesos locais continuam necessários para os recursos de mídia/transcrição.
+
+- Copilot mantém a responsabilidade pelos testes E2E de Tauri/WebView2 conforme Issue #11; este trabalho não duplica essa suíte.
+- Restam validação manual do instalador em Windows limpo, fluxo de ponta a ponta com mídia autorizada, reprodução/GUI e observação de recursos em hardware de referência.
+- Dependências, licenças e vulnerabilidades devem ser reportadas a partir dos checks do SHA final, sem extrapolar relatórios de outros commits.
+- PR #25 permanece aberto para revisão; não foi feito merge nem release.
 
 ## Próxima tarefa exata
 
-Aguardar a CI completa para o HEAD documental atualizado da branch `codex/creator-alpha-internal-candidate`. Confirmar 7/7 jobs, obter o MSI ligado exatamente ao SHA aprovado pela CI, registrar SHA/artifact na Issue #11 e encaminhar o PR #19 à revisão humana. Não mesclar nem publicar sem autorização explícita.
+Aguardar os checks de Quality, SBOM e Agent Context Packs do HEAD final do PR #25. Corrigir falhas reais sem contornar proteções. Confirmar integridade do artefato/manifesto e registrar conclusões finais na Issue #10 e na Issue #11. Manter o PR #25 aberto para revisão humana; qualquer merge/release requer autorização separada.
 
 ## Comandos para retomar
 
 API, a partir de `services/api`:
 
 ```powershell
-python -m pip install -e ".[dev]"
-python -m pytest
-python -m pytest tests/test_local_ai.py -k offline_ranker_import_transcription_to_mp4_export
+uv sync --locked --extra dev
+uv run --locked pytest
+uv run --locked pytest tests/test_transcription_model_cache.py
 ```
 
 Desktop, a partir de `apps/desktop`:
 
 ```powershell
-npm install
+npm ci
 npm run build
 npm test
 npm run sidecar:build
 npm run tauri:build
 ```
 
-FFmpeg/ffprobe são necessários para os testes de mídia e para importação/preview/exportação local. Verifique a disponibilidade com `ffmpeg -version` e `ffprobe -version`.
+Confirme a versão selecionada por `.python-version`, `.nvmrc` e `rust-toolchain.toml`. Para validação de mídia, instale FFmpeg/ffprobe e confirme com `ffmpeg -version` e `ffprobe -version`.
+
+## Validação local do PR #25 — 2026-12-08
+
+A preparação foi executada em checkout Windows isolado. O código da correção da fixture foi testado no commit `52e1385223cc332b9027731e517c5cee1bce6314`; esta atualização documental não altera esse código.
+
+- Python gerenciado pelo uv: 3.13.17; Node portátil oficial: 24.23.0; uv: 0.13.13; Rust/Cargo já instalados: 1.100.1.
+- API: `uv run --locked --python <python-3.13.17> python -m pytest` — 170 aprovados, 4 ignorados, 0 falhas.
+- Regressão de cancelamento e cache: 4 aprovados.
+- Desktop: `npm test` — 31 aprovados; `npm run build` — aprovado.
+- Segurança Python: `pip-audit` sem vulnerabilidades conhecidas; projeto local não publicado no PyPI foi excluído da auditoria.
+- Segurança Node: `npm audit --audit-level=high` — 0 vulnerabilidades.
+- Empacotamento do sidecar PyInstaller e verificação de disponibilidade do runtime Faster Whisper — aprovados; nenhum peso de modelo foi baixado.
+- Smoke test do sidecar empacotado — health respondeu e mutações sem autenticação ou só com token de bootstrap retornaram HTTP 401.
+- Aplicação Windows Tauri compilada em release. A geração MSI parou nas validações ICE do WiX porque o serviço Windows Installer não estava acessível neste ambiente isolado; nenhum serviço ou política foi alterado.
+- A instalação local de `cargo-audit` foi bloqueada ao compilar a dependência AWS-LC por erros de includes C; portanto não há resultado de auditoria Cargo local. A CI SBOM permanece a fonte para essa verificação.
+- O instalador oficial do Python retornou acesso negado (código Win32 5). O interpretador isolado do uv funcionou diretamente, sem registro global. O Rust fixo foi selecionado sem alterar a instalação local.
+
+No commit testado `52e1385`, Agent Context Packs concluiu com sucesso; Quality e SBOM ainda estavam em execução na última consulta. A atualização documental cria um novo HEAD, então a aprovação final depende dos checks desse novo HEAD. Resultados locais não substituem CI nem validação E2E Tauri/WebView2, que segue atribuída ao Copilot.
+
