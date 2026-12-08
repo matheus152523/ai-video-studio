@@ -121,6 +121,17 @@ def test_local_highlights_run_as_task_cache_and_invalidate_after_transcript_edit
             "height": 720,
             "video_codec": "h264",
             "audio_codec": "aac",
+            "timeline_alignment": {
+                "contract_version": "media-presentation-v1",
+                "canonical_domain": "player_presentation_seconds",
+                "media_origin_seconds": 0.0,
+                "media_origin_basis": "fixture",
+                "audio_offset_seconds": 0.0,
+                "video_offset_seconds": 0.0,
+                "transcript_offset_seconds": 0.0,
+                "transcript_timestamp_basis": "fixture",
+                "streams": {"audio": None, "video": None},
+            },
         },
     )
     monkeypatch.setattr(local_ai, "resolve_model", lambda: local_ai.LocalModel("editor:latest", "digest-1"))
@@ -146,7 +157,7 @@ def test_local_highlights_run_as_task_cache_and_invalidate_after_transcript_edit
     monkeypatch.setattr(local_ai, "suggest_highlights", fake_suggest)
     with TestClient(app) as client:
         transcription_id = _test_transcript(client)
-        started = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        started = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights?ranker=legacy")
         assert started.status_code == 202, started.text
         task = started.json()
         for _ in range(100):
@@ -157,13 +168,13 @@ def test_local_highlights_run_as_task_cache_and_invalidate_after_transcript_edit
             time.sleep(0.02)
         assert state.json()["status"] == "completed", state.text
 
-        results = client.get(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        results = client.get(f"/api/v1/transcriptions/{transcription_id}/highlights?ranker=legacy")
         assert results.status_code == 200
         assert results.json()["cached"] is True
         assert results.json()["highlights"][0]["category"] == "story"
         assert len(generated) == 1
 
-        cached_task = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        cached_task = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights?ranker=legacy")
         assert cached_task.status_code == 202
         assert cached_task.json()["status"] == "completed"
         assert len(generated) == 1
@@ -173,9 +184,9 @@ def test_local_highlights_run_as_task_cache_and_invalidate_after_transcript_edit
             json={"text": "The ending changes after the reveal."},
         )
         assert edited.status_code == 200
-        assert client.get(f"/api/v1/transcriptions/{transcription_id}/highlights").status_code == 404
+        assert client.get(f"/api/v1/transcriptions/{transcription_id}/highlights?ranker=legacy").status_code == 404
 
-        rerun = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        rerun = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights?ranker=legacy")
         assert rerun.status_code == 202
         rerun_task = rerun.json()
         assert rerun_task["status"] in {"queued", "running", "completed"}
@@ -211,8 +222,74 @@ def test_local_highlight_analysis_requires_a_configured_model(tmp_path, monkeypa
     )
     with TestClient(app) as client:
         transcription_id = _test_transcript(client)
-        response = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        response = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights?ranker=legacy")
         assert response.status_code == 503
+
+
+def test_deterministic_highlights_run_without_ollama_and_stay_within_media_duration(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 30.0,
+            "width": 1280,
+            "height": 720,
+            "video_codec": "h264",
+            "audio_codec": "aac",
+            "timeline_alignment": {
+                "contract_version": "media-presentation-v1",
+                "canonical_domain": "player_presentation_seconds",
+                "media_origin_seconds": 0.0,
+                "media_origin_basis": "fixture",
+                "audio_offset_seconds": 0.5,
+                "video_offset_seconds": 0.0,
+                "transcript_offset_seconds": 0.5,
+                "transcript_timestamp_basis": "fixture",
+                "streams": {"audio": None, "video": None},
+            },
+        },
+    )
+    monkeypatch.setattr(
+        local_ai,
+        "resolve_model",
+        lambda: (_ for _ in ()).throw(AssertionError("default ranker must not require Ollama")),
+    )
+
+    def fake_deterministic(segments, *, config=None, alignment=None, on_progress=None, **kwargs):
+        if on_progress:
+            on_progress(50.0)
+        return [{
+            "start_index": 0,
+            "end_index": 0,
+            "start_seconds": 28.0,
+            "end_seconds": 36.0,
+            "text": "A complete moment reaches the end.",
+            "category": "story",
+            "score": 82,
+            "rationale": "A clear ending completes the story.",
+        }]
+
+    monkeypatch.setattr("app.ai_tasks.suggest_deterministic_highlights", fake_deterministic)
+    with TestClient(app) as client:
+        transcription_id = _test_transcript(client)
+        started = client.post(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        assert started.status_code == 202, started.text
+        task = started.json()
+        assert task["status"] in {"queued", "running", "completed"}
+        for _ in range(100):
+            state = client.get(f"/api/v1/tasks/{task['id']}")
+            if state.json()["status"] in {"completed", "failed", "cancelled"}:
+                break
+            time.sleep(0.02)
+        assert state.json()["status"] == "completed", state.text
+
+        result = client.get(f"/api/v1/transcriptions/{transcription_id}/highlights")
+        assert result.status_code == 200, result.text
+        payload = result.json()
+        assert payload["model_name"] == "deterministic-ranker-v1"
+        assert payload["timestamp_basis"] == "player_presentation_seconds"
+        assert payload["highlights"][0]["start_seconds"] == 28.5
+        assert payload["highlights"][0]["end_seconds"] == 30.0
 
 
 def test_queued_local_highlight_task_can_be_cancelled(tmp_path, monkeypatch):
