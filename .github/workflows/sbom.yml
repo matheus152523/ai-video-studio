@@ -3,6 +3,7 @@ name: SBOM
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -11,8 +12,6 @@ permissions:
 jobs:
   sbom:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -22,12 +21,24 @@ jobs:
         with:
           node-version: "20"
       - uses: dtolnay/rust-toolchain@stable
-      - name: Resolve Python dependencies into an isolated directory
-        run: python -m pip install --target .sbom-python-packages "services/api[dev,desktop]"
+      - name: Resolve third-party Python dependencies into an isolated directory
+        run: |
+          python -c "import pathlib,tomllib; project=tomllib.loads(pathlib.Path('services/api/pyproject.toml').read_text())['project']; dependencies=project['dependencies']+project['optional-dependencies']['dev']+project['optional-dependencies']['desktop']; pathlib.Path('.sbom-python-requirements.txt').write_text(chr(10).join(dependencies)+chr(10))"
+          python -m pip install --target .sbom-python-packages -r .sbom-python-requirements.txt
       - name: Resolve desktop dependencies
         run: npm install --prefix apps/desktop
+      - name: Audit resolved npm dependencies
+        run: npm audit --prefix apps/desktop --audit-level=high
+      - name: Audit resolved Python dependencies
+        run: |
+          python -m pip install pip-audit
+          pip-audit --path .sbom-python-packages
       - name: Resolve Rust dependencies
         run: cargo generate-lockfile --manifest-path apps/desktop/src-tauri/Cargo.toml
+      - name: Audit resolved Rust dependencies
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit --file apps/desktop/src-tauri/Cargo.lock
       - name: Generate CycloneDX SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610
         with:
@@ -37,5 +48,58 @@ jobs:
           artifact-name: ai-video-studio-sbom
           upload-artifact-retention: 14
           upload-release-assets: false
+      - name: Record resolved dependency versions and digests
+        run: |
+          python -m pip list --path .sbom-python-packages --format=freeze | sort > .sbom-python-resolved.txt
+          npm --prefix apps/desktop ls --all --json > npm-dependencies.json
+          python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          files = [
+              "apps/desktop/package-lock.json",
+              "apps/desktop/src-tauri/Cargo.lock",
+              ".sbom-python-resolved.txt",
+              "npm-dependencies.json",
+              "ai-video-studio.cyclonedx.json",
+          ]
+          entries = {}
+          for name in files:
+              path = Path(name)
+              if not path.is_file():
+                  raise SystemExit(f"Missing dependency evidence file: {name}")
+              data = path.read_bytes()
+              entries[name] = {
+                  "size_bytes": len(data),
+                  "sha256": hashlib.sha256(data).hexdigest(),
+              }
+          manifest = {
+              "repository": os.environ["GITHUB_REPOSITORY"],
+              "commit": os.environ["GITHUB_SHA"],
+              "ref": os.environ["GITHUB_REF"],
+              "workflow": os.environ["GITHUB_WORKFLOW"],
+              "run_id": os.environ["GITHUB_RUN_ID"],
+              "run_attempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "files": entries,
+          }
+          Path("dependency-resolution-manifest.json").write_text(
+              json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+          )
+          PY
+      - name: Upload resolved dependency evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-resolution-${{ github.run_id }}
+          path: |
+            apps/desktop/package-lock.json
+            apps/desktop/src-tauri/Cargo.lock
+            .sbom-python-resolved.txt
+            npm-dependencies.json
+            ai-video-studio.cyclonedx.json
+            dependency-resolution-manifest.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Require a non-empty dependency inventory
         run: jq -e '(.components | length) > 1' ai-video-studio.cyclonedx.json

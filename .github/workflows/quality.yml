@@ -40,10 +40,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
       - run: npm install
       - run: npm run build
       - run: npm test
-
+      - name: Test artifact manifest integrity checks
+        run: python -m unittest discover -s ../../scripts/tests
   desktop-shell-linux:
     runs-on: ubuntu-24.04
     steps:
@@ -67,6 +71,7 @@ jobs:
         shell: bash
         run: |
           export AI_VIDEO_STUDIO_DATA_DIR="${RUNNER_TEMP}/ai-video-studio-sidecar"
+          export AI_VIDEO_STUDIO_API_TOKEN="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           binary="apps/desktop/src-tauri/binaries/ai-video-studio-api-x86_64-unknown-linux-gnu"
           "$binary" &
           api_pid=$!
@@ -121,43 +126,100 @@ jobs:
         working-directory: apps/desktop
       - name: Verify bundled transcription runtime
         run: apps/desktop/src-tauri/binaries/ai-video-studio-api-x86_64-pc-windows-msvc.exe --verify-transcription-runtime
-      - name: Smoke-test the packaged API sidecar
+      - name: Smoke-test packaged sidecar authentication
         shell: pwsh
         run: |
           $env:AI_VIDEO_STUDIO_DATA_DIR = "$env:RUNNER_TEMP\ai-video-studio-sidecar"
+          $env:AI_VIDEO_STUDIO_API_TOKEN = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           $binary = "apps\desktop\src-tauri\binaries\ai-video-studio-api-x86_64-pc-windows-msvc.exe"
           $process = Start-Process -FilePath $binary -WindowStyle Hidden -PassThru
           try {
+            $healthy = $false
             for ($attempt = 0; $attempt -lt 60; $attempt++) {
               if ($process.HasExited) { throw "Packaged API sidecar exited during startup." }
               try {
                 $health = Invoke-RestMethod -Uri "http://127.0.0.1:8765/api/v1/health" -TimeoutSec 2
-                if ($health.status -eq "ok") { return }
-              } catch {
-                Start-Sleep -Milliseconds 500
-              }
+                if ($health.status -eq "ok") { $healthy = $true; break }
+              } catch { Start-Sleep -Milliseconds 500 }
             }
-            throw "Packaged API sidecar did not become healthy."
+            if (-not $healthy) { throw "Packaged API sidecar did not become healthy." }
+            try {
+              $null = Invoke-WebRequest -Uri "http://127.0.0.1:8765/api/v1/projects/restore" -Method Post -ContentType "application/json" -Body "{}" -TimeoutSec 5
+              throw "Unauthenticated packaged API mutation unexpectedly succeeded."
+            } catch { if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw } }
+            try {
+              $null = Invoke-WebRequest -Uri "http://127.0.0.1:8765/api/v1/projects/restore" -Method Post -Headers @{ Authorization = "Bearer $env:AI_VIDEO_STUDIO_API_TOKEN" } -ContentType "application/json" -Body "{}" -TimeoutSec 5
+              throw "Authorized malformed mutation unexpectedly passed validation."
+            } catch { if ($_.Exception.Response.StatusCode.value__ -ne 422) { throw } }
           } finally {
-            if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
+            & taskkill.exe /PID $process.Id /T /F | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Could not stop the packaged sidecar process tree." }
           }
       - name: Build Windows MSI installer
         run: npm run tauri:build -- --bundles msi
         working-directory: apps/desktop
-      - name: Install and remove generated Windows MSI
+      - name: Install, launch, verify, and remove the unsigned Windows MSI
         shell: pwsh
         run: |
           $installer = Get-ChildItem "apps/desktop/src-tauri/target/release/bundle/msi" -Filter "*.msi" | Select-Object -First 1
           if (-not $installer) { throw "Tauri did not generate an MSI installer." }
           $install = Start-Process -FilePath "msiexec.exe" -ArgumentList "/i `"$($installer.FullName)`" /qn /norestart" -Wait -PassThru
           if ($install.ExitCode -notin @(0, 3010)) { throw "MSI installation failed with exit code $($install.ExitCode)." }
-          $remove = Start-Process -FilePath "msiexec.exe" -ArgumentList "/x `"$($installer.FullName)`" /qn /norestart" -Wait -PassThru
-          if ($remove.ExitCode -notin @(0, 3010)) { throw "MSI removal failed with exit code $($remove.ExitCode)." }
-      - name: Upload Windows MSI for review
+          $desktopProcess = $null
+          try {
+            $installRoots = @("$env:ProgramFiles\AI Video Studio", "$env:LOCALAPPDATA\Programs\AI Video Studio", "${env:ProgramFiles(x86)}\AI Video Studio") | Where-Object { Test-Path -LiteralPath $_ }
+            $installedFiles = foreach ($root in $installRoots) { Get-ChildItem -LiteralPath $root -Filter "*.exe" -File -Recurse -ErrorAction SilentlyContinue }
+            $desktopExe = $installedFiles | Where-Object { $_.Name -notlike "ai-video-studio-api*.exe" } | Select-Object -First 1
+            $sidecarExe = $installedFiles | Where-Object { $_.Name -like "ai-video-studio-api*.exe" } | Select-Object -First 1
+            if (-not $desktopExe -or -not $sidecarExe) { throw "Installed desktop executable or API sidecar was not found." }
+            & "scripts/verify_windows_signature.ps1" -Mode unsigned-internal -Path @($installer.FullName, $desktopExe.FullName, $sidecarExe.FullName)
+            $desktopProcess = Start-Process -FilePath $desktopExe.FullName -PassThru
+            $healthy = $false
+            for ($attempt = 0; $attempt -lt 90; $attempt++) {
+              $desktopProcess.Refresh()
+              if ($desktopProcess.HasExited) { throw "Installed desktop application exited during launch." }
+              try {
+                $health = Invoke-RestMethod -Uri "http://127.0.0.1:8765/api/v1/health" -TimeoutSec 2
+                if ($health.status -eq "ok") { $healthy = $true; break }
+              } catch { Start-Sleep -Milliseconds 500 }
+            }
+            if (-not $healthy) { throw "Installed desktop sidecar did not become healthy." }
+            try {
+              $null = Invoke-WebRequest -Uri "http://127.0.0.1:8765/api/v1/projects/restore" -Method Post -ContentType "application/json" -Body "{}" -TimeoutSec 5
+              throw "Installed app sidecar accepted an unauthenticated mutation."
+            } catch { if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw } }
+            if (-not $desktopProcess.CloseMainWindow() -or -not $desktopProcess.WaitForExit(15000)) { throw "Installed desktop application did not close gracefully." }
+            $sidecarStopped = $false
+            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+              try {
+                $null = Invoke-RestMethod -Uri "http://127.0.0.1:8765/api/v1/health" -TimeoutSec 1
+                Start-Sleep -Milliseconds 500
+              } catch { $sidecarStopped = $true; break }
+            }
+            if (-not $sidecarStopped) { throw "API sidecar remained active after desktop shutdown." }
+          } finally {
+            if ($desktopProcess) {
+              $desktopProcess.Refresh()
+              if (-not $desktopProcess.HasExited) { Stop-Process -Id $desktopProcess.Id -Force }
+            }
+            $remove = Start-Process -FilePath "msiexec.exe" -ArgumentList "/x `"$($installer.FullName)`" /qn /norestart" -Wait -PassThru
+            if ($remove.ExitCode -notin @(0, 3010)) { throw "MSI removal failed with exit code $($remove.ExitCode)." }
+          }
+      - name: Create and verify unsigned internal artifact manifest
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem "apps/desktop/src-tauri/target/release/bundle/msi" -Filter "*.msi" | Select-Object -First 1
+          $staging = Join-Path $env:RUNNER_TEMP "ai-video-studio-windows-unsigned-internal"
+          New-Item -ItemType Directory -Path $staging -Force | Out-Null
+          Copy-Item -LiteralPath $installer.FullName -Destination $staging
+          python scripts/artifact_manifest.py create --directory "$staging" --files "$($installer.Name)" --repository "$env:GITHUB_REPOSITORY" --commit "$env:GITHUB_SHA" --ref "$env:GITHUB_REF" --workflow "$env:GITHUB_WORKFLOW" --run-id "$env:GITHUB_RUN_ID" --run-attempt "$env:GITHUB_RUN_ATTEMPT"
+          python scripts/artifact_manifest.py verify --directory "$staging"
+          & "scripts/verify_windows_signature.ps1" -Mode unsigned-internal -Path @((Join-Path $staging $installer.Name))
+      - name: Upload explicitly unsigned Windows artifact for internal review
         uses: actions/upload-artifact@v4
         with:
-          name: ai-video-studio-windows-x86_64
-          path: apps/desktop/src-tauri/target/release/bundle/msi/*.msi
+          name: ai-video-studio-windows-x86_64-unsigned-internal
+          path: ${{ runner.temp }}/ai-video-studio-windows-unsigned-internal/*
           if-no-files-found: error
           retention-days: 14
 
@@ -183,6 +245,7 @@ jobs:
         shell: bash
         run: |
           export AI_VIDEO_STUDIO_DATA_DIR="${RUNNER_TEMP}/ai-video-studio-sidecar"
+          export AI_VIDEO_STUDIO_API_TOKEN="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           binary="apps/desktop/src-tauri/binaries/ai-video-studio-api-aarch64-apple-darwin"
           "$binary" &
           api_pid=$!
@@ -246,3 +309,22 @@ jobs:
       - run: python -m pip install -e ".[dev]"
       - run: python -m pytest tests/test_visual_scene_analysis.py tests/test_audio_analysis.py
 
+
+  artifact-provenance:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: desktop-shell-windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ai-video-studio-windows-x86_64-unsigned-internal
+          path: unsigned-windows
+      - name: Attest unsigned internal artifact provenance
+        uses: actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d # v4.2.1
+        with:
+          subject-path: unsigned-windows/*.msi,unsigned-windows/artifact-manifest.json

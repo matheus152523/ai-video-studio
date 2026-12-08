@@ -1,0 +1,45 @@
+# Assinatura e distribuição segura no Windows
+
+## Estado atual
+
+Os artefatos Windows do workflow Quality são somente para avaliação interna. A CI verifica que o MSI, o executável desktop instalado e o sidecar não têm assinatura Authenticode e publica o arquivo com o rótulo `unsigned-internal`. O manifesto SHA-256 registra tamanho, hash e commit/workflow; a verificação rejeita arquivo alterado, ausente, extra ou caminho inseguro.
+
+O manifesto e o nome do artefato não são prova criptográfica por si só. O hash detecta alteração apenas quando comparado a um manifesto obtido por um canal confiável; não prova que o programa é seguro ou livre de malware. A atestação GitHub, quando gerada em push confiável à `main`, liga hash e proveniência do build ao repositório e workflow. Ela não assina Authenticode, não cria reputação SmartScreen e não é um antivírus.
+
+A CI exige `NotSigned` para MSI, executável e sidecar internos. Não tente instalar certificados próprios no Windows do usuário nem alterar SmartScreen, Defender, Smart App Control ou políticas do sistema.
+
+## Auditoria de dependências
+
+O scan inicial do PR encontrou pytest 8.4.2 afetado por CVE-2025-71176 (GHSA-6w46-j5rx-g56g), vulnerabilidade local de tratamento de diretório temporário em Unix. O intervalo de teste foi atualizado para exigir pytest 9.0.3, primeira versão corrigida indicada pela base de advisories. A análise agora resolve as dependências de terceiros diretamente do pyproject.toml, sem tentar procurar o pacote local da API no PyPI. O resultado completo, incluindo npm e Rust, depende da execução final da CI.
+
+## Opções gratuitas consideradas
+
+- **GitHub Artifact Attestations:** disponível sem custo em repositórios públicos nos planos atuais. Fornece proveniência verificável do build; não é assinatura de código Windows. A permissão OIDC é concedida apenas ao job de atestação em push para `main`, nunca a builds de pull request. Veja [GitHub Docs](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations).
+- **Microsoft Store com MSIX:** a conta individual do Partner Center é gratuita e a Microsoft assina o MSIX após certificação. Requer cadastro externo, preparação de pacote e envio/revisão do aplicativo. Nada disso foi feito nesta issue. Um MSI/EXE enviado à Store ainda precisa de assinatura Authenticode válida do publicador. Veja [opções de assinatura](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options).
+- **SignPath Foundation:** oferece assinatura gratuita para alguns projetos open source aprovados, sujeita a critérios, revisão e disponibilidade. A política consultada exige, entre outras condições, projeto elegível e já lançado; o AI Video Studio ainda não tem release público. Nenhuma candidatura foi enviada. Veja [critérios](https://signpath.org/terms).
+- **Certificado autoassinado:** gratuito apenas para desenvolvimento/teste em máquinas que confiam explicitamente nele. Não estabelece confiança pública e não deve ser usado para apresentar o instalador como confiável.
+- **Assinatura Authenticode direta:** não há certificado público gratuito configurado para este projeto. O Artifact Signing da Microsoft e certificados de autoridades públicas têm custo ou requisitos de elegibilidade. Não houve compra.
+
+## Pipeline de candidata assinada
+
+`.github/workflows/windows-signed-build.yml` é manual, limitado à `main`, exige confirmação explícita e usa o ambiente `windows-release-signing`. Antes de compilar, falha se faltarem certificado PFX, senha, publisher esperado ou URL RFC 3161. O mantenedor ainda precisa cadastrar essas credenciais como segredos do ambiente e configurar revisores obrigatórios/proteção nas configurações do GitHub; o nome do ambiente no YAML sozinho não cria aprovação.
+
+O pipeline importa temporariamente um certificado de assinatura de código válido, verifica EKU, validade e cadeia, assina o sidecar, configura a assinatura Tauri para SHA-256 e timestamp, constrói MSI e exige assinaturas válidas, publisher esperado e timestamp em MSI, executável e sidecar. Gera manifesto `signed-candidate`, atesta a proveniência e guarda artefato temporário de Actions. Não cria tag, GitHub Release, publicação na Store nem release pública. A configuração não pode ser considerada validada até ser executada com certificado real aprovado e ambiente protegido.
+
+Qualquer erro de segredo, certificado, cadeia, timestamp ou verificação Authenticode interrompe o pipeline. Segredos só existem no ambiente protegido e não são expostos a pull requests. O certificado e a senha não são escritos em arquivos do repositório nem registrados em logs.
+
+## SmartScreen e distribuição
+
+A assinatura válida identifica o publicador e preserva integridade desde a assinatura, mas não garante que SmartScreen deixe de mostrar aviso. Arquivos e certificados novos podem não ter reputação; a Store é a alternativa gratuita que assina MSIX após certificação. Um aviso do Windows não é resolvido por checksum ou atestação de build.
+
+Fontes: [SmartScreen e reputação](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation), [opções de assinatura Windows](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options), [assinatura MSIX](https://learn.microsoft.com/en-us/windows/msix/package/signing-package-overview), [guia de assinatura Tauri](https://v2.tauri.app/distribute/sign/windows/).
+
+
+## Revisão dos parâmetros de assinatura
+
+A ação de atestação está fixada em `actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d` (v4.2.1); seu parâmetro `subject-path` aceita uma lista de arquivos, permitindo atestar o MSI e o manifesto juntos. O workflow usa os campos Tauri v2 `certificateThumbprint`, `digestAlgorithm` e `timestampUrl`. O sidecar é verificado imediatamente depois da assinatura, antes do empacotamento. A limpeza do runner remove certificados importados durante a execução mesmo se a importação do PFX falhar parcialmente. A assinatura com certificado real permanece sem validação até haver credenciais legítimas e ambiente protegido aprovado.
+
+
+## Reprodutibilidade do inventário
+
+Cada execução do workflow SBOM publica um artefato de evidências com versões resolvidas de Python/npm/Rust, os lockfiles usados naquela execução, o CycloneDX e um manifesto SHA-256 vinculado ao commit/run. Como os lockfiles de npm e Cargo ainda são gerados durante o workflow e não fixados no repositório, isso dá rastreabilidade por execução, mas não garante resolução idêntica entre execuções futuras. Fixar lockfiles versionados segue necessário antes de uma distribuição pública.
