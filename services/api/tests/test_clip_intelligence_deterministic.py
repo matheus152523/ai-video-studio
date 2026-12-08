@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from app.clip_evaluation import temporal_iou
+from app.media_timeline import TimelineAlignment
 from app.clip_intelligence_deterministic import (
     ENGINE_VERSION,
     DeterministicClipCancelled,
@@ -202,12 +203,34 @@ class TestClipIntelligenceDeterministic(unittest.TestCase):
         self.assertTrue(all(c.boundary_flags["unverified_timeline_offset"] for c in candidates))
 
         verified_align = TemporalAlignmentContext(
-            timeline_basis="media_timeline_v1",
+            timeline_basis="transcript_local_seconds",
             transcript_offset_seconds=1.5,
             audio_offset_seconds=2.0,
             offsets_verified=True,
         )
-        self.assertAlmostEqual(verified_align.align_external_timestamp(10.0, "audio") or 0.0, 10.5)
+        canonical = TimelineAlignment(
+            transcript_offset_seconds=1.5,
+            audio_offset_seconds=2.0,
+        )
+        player_time = canonical.to_media_time(10.0, "audio")
+        self.assertAlmostEqual(
+            verified_align.align_external_timestamp(10.0, "audio") or 0.0,
+            canonical.from_media_time(player_time, "transcript"),
+        )
+        self.assertAlmostEqual(
+            verified_align.align_external_timestamp(10.0, "audio") or 0.0,
+            10.5,
+        )
+
+        negative_align = TemporalAlignmentContext(
+            transcript_offset_seconds=1.5,
+            video_offset_seconds=-0.25,
+            offsets_verified=True,
+        )
+        self.assertAlmostEqual(
+            negative_align.align_external_timestamp(10.0, "video") or 0.0,
+            8.25,
+        )
 
     def test_strict_determinism_and_cancellation(self) -> None:
         segments = _make_sample_podcast_segments()
