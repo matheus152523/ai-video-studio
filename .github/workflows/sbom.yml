@@ -3,6 +3,7 @@ name: SBOM
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -11,8 +12,6 @@ permissions:
 jobs:
   sbom:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -26,8 +25,18 @@ jobs:
         run: python -m pip install --target .sbom-python-packages "services/api[dev,desktop]"
       - name: Resolve desktop dependencies
         run: npm install --prefix apps/desktop
+      - name: Audit resolved npm dependencies
+        run: npm audit --prefix apps/desktop --audit-level=high
+      - name: Audit resolved Python dependencies
+        run: |
+          python -m pip install pip-audit
+          pip-audit --path .sbom-python-packages
       - name: Resolve Rust dependencies
         run: cargo generate-lockfile --manifest-path apps/desktop/src-tauri/Cargo.toml
+      - name: Audit resolved Rust dependencies
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit --file apps/desktop/src-tauri/Cargo.lock
       - name: Generate CycloneDX SBOM
         uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610
         with:

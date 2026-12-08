@@ -4,6 +4,11 @@ Mudanças relevantes do AI Video Studio.
 
 ## Ainda sem versão publicada — estado atual em desenvolvimento
 
+### Segurança e distribuição
+- Sidecar empacotado falha fechado sem token aleatório hexadecimal de 256 bits; modo direto de desenvolvimento sem token permanece compatível.
+- Artefato MSI do CI recebe classificação `unsigned-internal`, manifesto SHA-256 e metadados do commit/workflow; atestação de proveniência é criada somente em push confiável para `main`.
+- SBOM agora é acompanhado por auditorias de advisories npm, Python e Rust, sem conceder permissão de escrita em conteúdo ao workflow.
+
 ### Corrigido
 - A chave de cache da análise acústica preserva a precisão dos parâmetros, evitando que resoluções próximas compartilhem resultado por arredondamento.
 

@@ -12,6 +12,13 @@ Este checklist registra itens que precisam estar resolvidos antes de publicar um
 
 ## Dependências e cadeia de distribuição
 
+- [ ] Revisar os resultados da auditoria de advisories Python/npm/Rust e o SBOM após mudanças de dependências. Os workflows resolvem versões no momento da execução; os lockfiles ainda não são versionados, então resultados podem variar.
+- [ ] Até existir certificado público de assinatura aprovado e ambiente protegido configurado, usar somente artefatos `unsigned-internal` para avaliação; a CI confirma MSI, executável e sidecar como não assinados.
+- [ ] Para uma candidata assinada, exigir Authenticode válido para MSI, executável e sidecar, publisher esperado, cadeia válida e timestamp confiável. O pipeline manual não cria tag ou GitHub Release.
+- [ ] Comparar o manifesto SHA-256 com o artefato e, quando disponível, verificar a atestação GitHub de proveniência. Hash não é uma avaliação de malware; atestação não é assinatura Authenticode.
+- [ ] Considerar MSIX via Microsoft Store somente após autorização do proprietário, cadastro gratuito no Partner Center, pacote compatível e certificação. Não foi feito cadastro nem envio nesta tarefa.
+
+
 - [ ] Revisar o SBOM CycloneDX produzido pelo workflow [SBOM](../.github/workflows/sbom.yml), incluindo dependências diretas/transitivas, versões, origem e licença.
 - [ ] Fixar e documentar os builds de FFmpeg/ffprobe; revisar configuração, codecs e obrigações de distribuição.
 - [ ] Para cada modelo, registrar origem, checksum, licença, tamanho e restrições. Não incluir pesos sem autorização.
