@@ -1015,13 +1015,13 @@ export default function App() {
     if (highlightAnalysisTaskId) return;
     setHighlightAnalysisTranscriptId(transcriptionId);
     setHighlightAnalysisErrors((current) => ({ ...current, [transcriptionId]: "" }));
-    setHighlightAnalysisMessage("Conectando ao modelo local…");
+    setHighlightAnalysisMessage("Calculando sugestões determinísticas locais…");
     try {
       const cachedResponse = await fetch(API + "/transcriptions/" + transcriptionId + "/highlights");
       if (cachedResponse.ok) {
         const cached: LocalHighlights = await cachedResponse.json();
         setLocalHighlights((current) => ({ ...current, [transcriptionId]: cached }));
-        setHighlightAnalysisMessage("Resultado salvo carregado sem consultar o modelo.");
+        setHighlightAnalysisMessage("Sugestões determinísticas carregadas do cache local.");
         return;
       }
       if (cachedResponse.status !== 404) {
@@ -1053,7 +1053,7 @@ export default function App() {
     } catch (error) {
       setHighlightAnalysisErrors((current) => ({
         ...current,
-        [transcriptionId]: error instanceof Error ? error.message : "Falha na análise com modelo local.",
+        [transcriptionId]: error instanceof Error ? error.message : "Falha ao gerar sugestões locais.",
       }));
     } finally {
       setHighlightAnalysisTaskId(null);
