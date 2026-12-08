@@ -1,6 +1,6 @@
 # Estado do projeto
 
-**Atualizado:** 2026-12-07 23:xx (America/Sao_Paulo)
+**Atualizado:** 2026-12-07 (America/Sao_Paulo)
 **Repositório:** [matheus152523/ai-video-studio](https://github.com/matheus152523/ai-video-studio)
 **Main:** `5dddea3969ee3111cc99c590bc92fce8f3317b77` — PR #14 integrado.
 **Estado:** desenvolvimento ativo; sem release público.
