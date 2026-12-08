@@ -581,6 +581,17 @@ def test_local_transcription_task_and_saved_transcript(tmp_path, monkeypatch):
             "height": 90,
             "video_codec": "h264",
             "audio_codec": "aac",
+            "timeline_alignment": {
+                "contract_version": "media-presentation-v1",
+                "canonical_domain": "player_presentation_seconds",
+                "media_origin_seconds": 0.0,
+                "media_origin_basis": "test fixture",
+                "audio_offset_seconds": 0.0,
+                "video_offset_seconds": 0.0,
+                "transcript_offset_seconds": 0.0,
+                "transcript_timestamp_basis": "test fixture",
+                "streams": {"audio": None, "video": None},
+            },
         },
     )
     monkeypatch.setattr("app.main.transcription_setup_error", lambda: None)

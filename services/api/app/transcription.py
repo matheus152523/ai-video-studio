@@ -84,6 +84,7 @@ def transcribe_media(
                     "-ac", "1",
                     "-ar", "16000",
                     "-c:a", "pcm_s16le",
+                    "-af", "asetpts=PTS-STARTPTS",
                     str(audio_path),
                 ],
                 capture_output=True,

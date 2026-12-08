@@ -220,7 +220,18 @@ def test_queued_local_highlight_task_can_be_cancelled(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "app.media.probe_video",
         lambda path: {"duration_seconds": 30.0, "width": 1280, "height": 720,
-                "video_codec": "h264", "audio_codec": "aac"},
+                "video_codec": "h264", "audio_codec": "aac",
+                "timeline_alignment": {
+                    "contract_version": "media-presentation-v1",
+                    "canonical_domain": "player_presentation_seconds",
+                    "media_origin_seconds": 0.0,
+                    "media_origin_basis": "test fixture",
+                    "audio_offset_seconds": 0.0,
+                    "video_offset_seconds": 0.0,
+                    "transcript_offset_seconds": 0.0,
+                    "transcript_timestamp_basis": "test fixture",
+                    "streams": {"audio": None, "video": None},
+                }},
     )
     with TestClient(app) as client:
         transcription_id = _test_transcript(client)
@@ -250,7 +261,18 @@ def test_clip_subtitles_are_clipped_and_rebased_to_export_time(tmp_path, monkeyp
     monkeypatch.setattr(
         "app.media.probe_video",
         lambda path: {"duration_seconds": 30.0, "width": 1280, "height": 720,
-                "video_codec": "h264", "audio_codec": "aac"},
+                "video_codec": "h264", "audio_codec": "aac",
+                "timeline_alignment": {
+                    "contract_version": "media-presentation-v1",
+                    "canonical_domain": "player_presentation_seconds",
+                    "media_origin_seconds": 0.0,
+                    "media_origin_basis": "test fixture",
+                    "audio_offset_seconds": 0.0,
+                    "video_offset_seconds": 0.0,
+                    "transcript_offset_seconds": 0.0,
+                    "transcript_timestamp_basis": "test fixture",
+                    "streams": {"audio": None, "video": None},
+                }},
     )
     with TestClient(app) as client:
         transcription_id = _test_transcript(client)
@@ -349,7 +371,18 @@ def test_local_clip_metadata_is_validated_cached_and_retrievable(tmp_path, monke
     monkeypatch.setattr(
         "app.media.probe_video",
         lambda path: {"duration_seconds": 30.0, "width": 1280, "height": 720,
-                      "video_codec": "h264", "audio_codec": "aac"},
+                      "video_codec": "h264", "audio_codec": "aac",
+                      "timeline_alignment": {
+                          "contract_version": "media-presentation-v1",
+                          "canonical_domain": "player_presentation_seconds",
+                          "media_origin_seconds": 0.0,
+                          "media_origin_basis": "fixture",
+                          "audio_offset_seconds": 0.5,
+                          "video_offset_seconds": 0.25,
+                          "transcript_offset_seconds": 0.5,
+                          "transcript_timestamp_basis": "fixture",
+                          "streams": {"audio": None, "video": None},
+                      }},
     )
     model = local_ai.LocalModel("editor:latest", "metadata-digest")
     monkeypatch.setattr(local_ai, "resolve_model", lambda: model)
@@ -371,7 +404,7 @@ def test_local_clip_metadata_is_validated_cached_and_retrievable(tmp_path, monke
         transcription_id = _test_transcript(client)
         started = client.post(
             f"/api/v1/transcriptions/{transcription_id}/metadata",
-            json={"start_seconds": 2.5, "end_seconds": 5.5, "style": "curiosity"},
+            json={"start_seconds": 2.5, "end_seconds": 6.5, "style": "curiosity"},
         )
         assert started.status_code == 202, started.text
         task_id = started.json()["id"]
@@ -390,7 +423,7 @@ def test_local_clip_metadata_is_validated_cached_and_retrievable(tmp_path, monke
         assert received[0][1] == model
         assert received[0][2] == "curiosity"
 
-        params = {"start_seconds": 2.5, "end_seconds": 5.5, "style": "curiosity"}
+        params = {"start_seconds": 2.5, "end_seconds": 6.5, "style": "curiosity"}
         saved = client.get(f"/api/v1/transcriptions/{transcription_id}/metadata", params=params)
         assert saved.status_code == 200, saved.text
         assert saved.json()["cached"] is True
