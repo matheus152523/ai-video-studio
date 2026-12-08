@@ -28,3 +28,20 @@ def test_mutations_remain_available_for_direct_loopback_development(monkeypatch)
     monkeypatch.delenv("AI_VIDEO_STUDIO_API_TOKEN", raising=False)
     response = TestClient(app).post("/api/v1/projects/restore")
     assert response.status_code == 422
+
+
+
+def test_cors_preflight_allows_authenticated_draft_saves(monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_API_TOKEN", "c" * 64)
+    response = TestClient(app).options(
+        "/api/v1/media/example/edit-draft",
+        headers={
+            "Origin": "tauri://localhost",
+            "Access-Control-Request-Method": "PUT",
+            "Access-Control-Request-Headers": "authorization,content-type",
+        },
+    )
+
+    assert response.status_code == 200
+    assert "PUT" in response.headers["access-control-allow-methods"]
+    assert "authorization" in response.headers["access-control-allow-headers"].lower()
