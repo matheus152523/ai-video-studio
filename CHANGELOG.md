@@ -7,7 +7,7 @@ Mudanças relevantes do AI Video Studio.
 ### Segurança e distribuição
 - Sidecar empacotado falha fechado sem token aleatório hexadecimal de 256 bits; modo direto de desenvolvimento sem token permanece compatível.
 - Artefato MSI do CI recebe classificação `unsigned-internal`, manifesto SHA-256 e metadados do commit/workflow; atestação de proveniência é criada somente em push confiável para `main`.
-- SBOM agora é acompanhado por auditorias de advisories npm, Python e Rust, sem conceder permissão de escrita em conteúdo ao workflow.
+- SBOM agora é acompanhado por auditorias de advisories npm, Python e Rust, sem conceder permissão de escrita em conteúdo ao workflow. A auditoria identificou pytest 8.x vulnerável a CVE-2025-71176; a faixa de desenvolvimento foi elevada para pytest 9.0.3 ou superior.
 
 ### Corrigido
 - A chave de cache da análise acústica preserva a precisão dos parâmetros, evitando que resoluções próximas compartilhem resultado por arredondamento.

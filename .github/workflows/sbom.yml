@@ -21,8 +21,10 @@ jobs:
         with:
           node-version: "20"
       - uses: dtolnay/rust-toolchain@stable
-      - name: Resolve Python dependencies into an isolated directory
-        run: python -m pip install --target .sbom-python-packages "services/api[dev,desktop]"
+      - name: Resolve third-party Python dependencies into an isolated directory
+        run: |
+          python -c "import pathlib,tomllib; project=tomllib.loads(pathlib.Path('services/api/pyproject.toml').read_text())['project']; dependencies=project['dependencies']+project['optional-dependencies']['dev']+project['optional-dependencies']['desktop']; pathlib.Path('.sbom-python-requirements.txt').write_text(chr(10).join(dependencies)+chr(10))"
+          python -m pip install --target .sbom-python-packages -r .sbom-python-requirements.txt
       - name: Resolve desktop dependencies
         run: npm install --prefix apps/desktop
       - name: Audit resolved npm dependencies

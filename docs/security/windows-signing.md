@@ -8,6 +8,10 @@ O manifesto e o nome do artefato não são prova criptográfica por si só. O ha
 
 A CI exige `NotSigned` para MSI, executável e sidecar internos. Não tente instalar certificados próprios no Windows do usuário nem alterar SmartScreen, Defender, Smart App Control ou políticas do sistema.
 
+## Auditoria de dependências
+
+O scan inicial do PR encontrou pytest 8.4.2 afetado por CVE-2025-71176 (GHSA-6w46-j5rx-g56g), vulnerabilidade local de tratamento de diretório temporário em Unix. O intervalo de teste foi atualizado para exigir pytest 9.0.3, primeira versão corrigida indicada pela base de advisories. A análise agora resolve as dependências de terceiros diretamente do pyproject.toml, sem tentar procurar o pacote local da API no PyPI. O resultado completo, incluindo npm e Rust, depende da execução final da CI.
+
 ## Opções gratuitas consideradas
 
 - **GitHub Artifact Attestations:** disponível sem custo em repositórios públicos nos planos atuais. Fornece proveniência verificável do build; não é assinatura de código Windows. A permissão OIDC é concedida apenas ao job de atestação em push para `main`, nunca a builds de pull request. Veja [GitHub Docs](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations).
