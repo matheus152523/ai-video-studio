@@ -24,3 +24,6 @@ testpaths = ["tests"]
 
 [tool.uv]
 required-version = "==0.13.13"
+
+[dependency-groups]
+audit = ["pip-audit==2.10.1", "pip-licenses==6.0.1"]
