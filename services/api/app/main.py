@@ -1178,6 +1178,35 @@ def start_local_highlight_analysis(
     if ranker == "deterministic":
         model = local_ai.LocalModel(DETERMINISTIC_RANKER_VERSION, DETERMINISTIC_RANKER_VERSION)
     else:
+        # Validate stored timing metadata before contacting the optional model
+        # service; corrupt project metadata must produce a stable 409, not a
+        # model-dependent response or an uncaught conversion error.
+        with connect() as connection:
+            preflight = connection.execute(
+                """SELECT t.media_id, m.duration_seconds, m.timeline_alignment_json
+                   FROM transcriptions AS t JOIN media AS m ON m.id=t.media_id
+                   WHERE t.id=?""",
+                (transcription_id,),
+            ).fetchone()
+            if not preflight:
+                raise HTTPException(status_code=404, detail="Transcription not found")
+            preflight_alignment = _validated_timeline_alignment(preflight["timeline_alignment_json"])
+            if preflight_alignment is None:
+                preflight_alignment = _ensure_media_timeline_alignment(
+                    connection, preflight["media_id"]
+                )
+            if preflight_alignment is None or preflight_alignment.transcript_offset_seconds is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Transcript-to-player alignment is unknown. Reinspect or reimport this media before generating clips.",
+                )
+            _validated_media_duration(preflight["duration_seconds"])
+            try:
+                preflight_offset = float(preflight_alignment.transcript_offset_seconds)
+            except (TypeError, ValueError, OverflowError) as error:
+                raise HTTPException(status_code=409, detail="Transcript-to-player alignment is invalid.") from error
+            if not math.isfinite(preflight_offset):
+                raise HTTPException(status_code=409, detail="Transcript-to-player alignment is invalid.")
         try:
             model = local_ai.resolve_model()
         except local_ai.LocalAIError as error:
