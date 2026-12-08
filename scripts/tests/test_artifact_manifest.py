@@ -66,5 +66,27 @@ class ArtifactManifestTests(unittest.TestCase):
             verify_manifest(self.root, "artifact-manifest.json")
 
 
+    def test_create_rejects_noncanonical_path_spellings(self):
+        for relative in ("nested//candidate.msi", "nested/./candidate.msi"):
+            with self.subTest(relative=relative), self.assertRaises(ManifestError):
+                create_manifest(self.root, "artifact-manifest.json", [relative], self.provenance)
+
+    def test_create_rejects_equivalent_path_aliases(self):
+        with self.assertRaises(ManifestError):
+            create_manifest(self.root, "artifact-manifest.json", ["candidate.msi", "./candidate.msi"], self.provenance)
+
+    def test_create_rejects_noncanonical_manifest_output(self):
+        with self.assertRaises(ManifestError):
+            create_manifest(self.root, "./artifact-manifest.json", ["candidate.msi"], self.provenance)
+
+    def test_verifier_rejects_noncanonical_path_spelling(self):
+        self.create()
+        path = self.root / "artifact-manifest.json"
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document["files"][0]["path"] = "./candidate.msi"
+        path.write_text(json.dumps(document), encoding="utf-8")
+        with self.assertRaises(ManifestError):
+            verify_manifest(self.root, "artifact-manifest.json")
+
 if __name__ == "__main__":
     unittest.main()
