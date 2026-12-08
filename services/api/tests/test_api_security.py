@@ -173,6 +173,7 @@ def test_sessions_are_revoked_when_the_api_lifespan_restarts(tmp_path, monkeypat
     with TestClient(app, base_url="https://testserver") as restarted:
         restarted.cookies.set(API_SESSION_COOKIE, stale_token)
         assert restarted.get("/api/v1/projects").status_code == 401
+        restarted.cookies.clear()
         assert _create_session(restarted).status_code == 201
         assert restarted.get("/api/v1/projects").status_code == 200
 

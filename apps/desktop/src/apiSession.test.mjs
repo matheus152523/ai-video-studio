@@ -91,7 +91,10 @@ test("revokes a session and bootstraps a new one on the next request", async () 
   assert.equal(calls[1].init.keepalive, true);
 
   await client.ensure();
-  assert.equal(calls.filter(({ input }) => input.endsWith("/auth/session")).length, 2);
+  assert.equal(
+    calls.filter(({ input, init }) => input.endsWith("/auth/session") && init.method !== "DELETE").length,
+    2,
+  );
 });
 
 test("clears local session state when revocation fails", async () => {
