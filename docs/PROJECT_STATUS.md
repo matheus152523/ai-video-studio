@@ -12,12 +12,12 @@ A CI pós-merge da main foi verificada: Quality run [#473](https://github.com/ma
 
 Correções em análise, todas em branches fora de main:
 
-- PR [#15 — Segurança da API local](https://github.com/matheus152523/ai-video-studio/pull/15), branch `codex/local-api-security-alpha`, HEAD `aed230fec8bee3c14670e77954ec3bbf61d7c5da`: token aleatório por execução, autenticação Bearer nas mutações empacotadas, PUT no CORS e testes de regressão. CI para este HEAD está em execução. O HEAD anterior `d47627490ce173a538edd481c8e37c79c7e76e9c` passou 7/7, mas não valida o HEAD atual.
+- PR [#15 — Segurança da API local](https://github.com/matheus152523/ai-video-studio/pull/15), branch `codex/local-api-security-alpha`, HEAD `aed230fec8bee3c14670e77954ec3bbf61d7c5da`: token aleatório por execução, autenticação Bearer nas mutações empacotadas, PUT no CORS e testes de regressão. Quality run 47974154470 passou 7/7 neste HEAD; API 142 passed/1 skipped e Node 20/20.
 - PR [#16 — Exportação em lote e sugestões sem Ollama](https://github.com/matheus152523/ai-video-studio/pull/16), branch `codex/creator-alpha-batch-export`, HEAD `c328717b8e4883957dcc16509ddbf469126f0c1f`: preserva as configurações da fila no payload de exportação, cobre o payload com testes Node e informa que o ranking determinístico padrão não requer Ollama. Quality run 47973782434 passou 7/7; API 138 passed/1 skipped; Node 22 passed; builds desktop e verificações de instaladores passaram.
-- PR [#17 — Guia Windows](https://github.com/matheus152523/ai-video-studio/pull/17), branch `codex/creator-alpha-install-guide`: orienta instalação/verificação do FFmpeg e configuração de pesos locais do faster-whisper. Os checks do HEAD anterior `7e9e2d15c790e81420ba6e5525d35bb0c75d7b39` passaram 7/7. Esta atualização do status altera o HEAD; aguardar a nova CI.
-- PR [#18 — Preservar mídia original](https://github.com/matheus152523/ai-video-studio/pull/18), branch `codex/creator-alpha-source-preservation`, HEAD `d8e14b21c7abc55b3d4453ecca2d6301db3c6d42`: adiciona verificação SHA-256 da fonte ao teste integrado importação → transcrição simulada → ranking determinístico real → exportação MP4. CI está em execução.
+- PR [#17 — Guia Windows](https://github.com/matheus152523/ai-video-studio/pull/17), branch `codex/creator-alpha-install-guide`: orienta instalação/verificação do FFmpeg e configuração de pesos locais do faster-whisper. Quality run 47975096832 passou 7/7 neste HEAD.
+- PR [#18 — Preservar mídia original](https://github.com/matheus152523/ai-video-studio/pull/18), branch `codex/creator-alpha-source-preservation`, HEAD `d8e14b21c7abc55b3d4453ecca2d6301db3c6d42`: adiciona verificação SHA-256 da fonte ao teste integrado importação → transcrição simulada → ranking determinístico real → exportação MP4. Quality run 47974431868 passou 7/7 neste HEAD; API 138 passed/1 skipped e Node 20/20.
 
-Os PRs #15–18 permanecem sem merge; nenhuma alteração foi aplicada diretamente à main. A branch candidata acima combina os arquivos revisados para testar o conjunto e gerar um instalador único. O PR da candidata será aberto como rascunho; ele não substitui a revisão dos PRs originais. Nenhum release foi publicado.
+Os PRs #15–18 permanecem sem merge; nenhuma alteração foi aplicada diretamente à main. A branch candidata acima combina os arquivos revisados para testar o conjunto e gerar um instalador único. O PR #19 foi aberto como rascunho para validar o conjunto e gerar o MSI; não substitui a revisão dos PRs originais. Quality run 47976002745 passou 7/7 para o SHA `82350e44574b860498393e915f8528056eabe702`, com API 142 passed/1 skipped, Node 22/22 e instalação/remoção do MSI Windows. Esta atualização do status cria um HEAD novo; confirmar os checks do HEAD atualizado antes de usar o artefato. Nenhum release foi publicado.
 
 ## Fluxo e testes existentes
 
@@ -27,7 +27,7 @@ Há testes de restauração/backup de projetos e de importação/exportação na
 
 ## Artefatos e configuração
 
-O workflow da main publicou o artefato `ai-video-studio-windows-x86_64` para o SHA `5dddea3969ee3111cc99c590bc92fce8f3317b77`; ele corresponde ao código integrado após PR #14. O PR #16 também publicou MSI de revisão para o SHA `c328717b8e4883957dcc16509ddbf469126f0c1f`, que contém sua correção de lote, mas não a alteração de segurança do PR #15. Os artefatos são temporários (14 dias), sem assinatura de release; não misturar os SHAs.
+O workflow da main publicou MSI para o SHA `5dddea3969ee3111cc99c590bc92fce8f3317b77` (base após PR #14). O PR #16 publicou MSI para `c328717b8e4883957dcc16509ddbf469126f0c1f` (lote, sem segurança do PR #15). O candidato integrado #19 publicou MSI de avaliação para `82350e44574b860498393e915f8528056eabe702`, artefato `ai-video-studio-windows-x86_64` ID `16129483993`, SHA-256 `41937c4e7ac74d62348037c24e2619d915424fa2826ae5568129c43ba062b2a8`, expirando em 2026-12-22. Esse MSI passou instalação/remoção em runner Windows. O commit documental desta atualização inicia novos checks e gera outro artefato se passar. Todos são ZIPs de artefatos temporários, sem assinatura de release; não confundir os SHAs.
 
 FFmpeg/ffprobe e pesos do modelo não são incluídos. Veja [instalação local](installation.md) e [transcrição](ai/transcription.md). O ranking determinístico não precisa de Ollama. A transcrição exige faster-whisper e pesos locais configurados; o CI não baixa modelos.
 
@@ -40,7 +40,7 @@ FFmpeg/ffprobe e pesos do modelo não são incluídos. Veja [instalação local]
 
 ## Próxima tarefa exata
 
-Aguardar o Quality completo do PR rascunho da branch `codex/creator-alpha-internal-candidate`, confirmar os sete jobs no SHA mais recente e verificar o artefato MSI gerado. Se houver falha real, corrigir e repetir. Registrar SHA, estado do artefato e limitações na Issue #11. Não mesclar nem publicar sem autorização explícita.
+Aguardar a CI completa para o HEAD documental atualizado da branch `codex/creator-alpha-internal-candidate`. Confirmar 7/7 jobs, obter o MSI ligado exatamente ao SHA aprovado pela CI, registrar SHA/artifact na Issue #11 e encaminhar o PR #19 à revisão humana. Não mesclar nem publicar sem autorização explícita.
 
 ## Comandos para retomar
 
