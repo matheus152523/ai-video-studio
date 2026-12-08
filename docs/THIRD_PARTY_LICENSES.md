@@ -10,7 +10,7 @@ Este documento registra dependências diretas declaradas nos manifests atuais. �
 | TypeScript | Compilação | Apache-2.0 | Preservar avisos. |
 | Vite / @vitejs/plugin-react | Build da interface | MIT | Conferir dependências transitivas no SBOM. |
 | @types/react / @types/react-dom | Tipos de desenvolvimento | MIT | Ferramentas de build. |
-| @wdio/cli, @wdio/local-runner, @wdio/mocha-framework, @wdio/spec-reporter, @wdio/tauri-service | Testes E2E de desenvolvimento | MIT | Não são incluídos no aplicativo distribuído. |
+| @wdio/cli, @wdio/local-runner, @wdio/mocha-framework, @wdio/spec-reporter | Testes E2E de desenvolvimento | MIT | Dependências isoladas e auditadas em `apps/desktop/e2e`; não são incluídas no aplicativo distribuído. |
 | tauri-driver | Ponte WebDriver instalada pelo Cargo para E2E | Apache-2.0 OR MIT | Ferramenta de teste; não é incluída no aplicativo distribuído. |
 | FastAPI | API local | MIT | Starlette e Pydantic têm licenças próprias e entram no SBOM. |
 | Uvicorn | Servidor local | BSD-3-Clause | Conferir extras e dependências da plataforma. |
@@ -27,7 +27,7 @@ Este documento registra dependências diretas declaradas nos manifests atuais. �
 ## Componentes não empacotados
 
 - FFmpeg e ffprobe são dependências do sistema. Os termos dependem da configuração compilada, dos codecs e das bibliotecas da instalação do usuário.
-- O EdgeDriver é obtido pelo serviço WebdriverIO para testes Windows e não é empacotado no aplicativo; consulte os termos upstream antes de redistribuí-lo.
+- O EdgeDriver é obtido diretamente da Microsoft para testes Windows e não é empacotado no aplicativo; consulte os termos upstream antes de redistribuí-lo.
 - Os pesos de Whisper não vêm no repositório nem no aplicativo. Cada modelo requer análise própria de licença, origem, checksum, tamanho e restrições.
 - Fontes, ícones, vídeos de teste, drivers e codecs devem entrar no inventário antes de serem incluídos ou redistribuídos.
 

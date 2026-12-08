@@ -19,7 +19,7 @@ jobs:
           python-version: "3.11"
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
       - uses: dtolnay/rust-toolchain@stable
       - name: Resolve third-party Python dependencies into an isolated directory
         run: |
@@ -29,6 +29,10 @@ jobs:
         run: npm install --prefix apps/desktop
       - name: Audit resolved npm dependencies
         run: npm audit --prefix apps/desktop --audit-level=high
+      - name: Resolve isolated E2E dependencies
+        run: npm install --prefix apps/desktop/e2e
+      - name: Audit resolved E2E dependencies
+        run: npm audit --prefix apps/desktop/e2e --audit-level=high
       - name: Audit resolved Python dependencies
         run: |
           python -m pip install pip-audit
@@ -52,6 +56,7 @@ jobs:
         run: |
           python -m pip list --path .sbom-python-packages --format=freeze | sort > .sbom-python-resolved.txt
           npm --prefix apps/desktop ls --all --json > npm-dependencies.json
+          npm --prefix apps/desktop/e2e ls --all --json > e2e-npm-dependencies.json
           python - <<'PY'
           import hashlib
           import json
@@ -60,9 +65,11 @@ jobs:
 
           files = [
               "apps/desktop/package-lock.json",
+              "apps/desktop/e2e/package-lock.json",
               "apps/desktop/src-tauri/Cargo.lock",
               ".sbom-python-resolved.txt",
               "npm-dependencies.json",
+              "e2e-npm-dependencies.json",
               "ai-video-studio.cyclonedx.json",
           ]
           entries = {}
@@ -94,9 +101,11 @@ jobs:
           name: dependency-resolution-${{ github.run_id }}
           path: |
             apps/desktop/package-lock.json
+            apps/desktop/e2e/package-lock.json
             apps/desktop/src-tauri/Cargo.lock
             .sbom-python-resolved.txt
             npm-dependencies.json
+            e2e-npm-dependencies.json
             ai-video-studio.cyclonedx.json
             dependency-resolution-manifest.json
           if-no-files-found: error

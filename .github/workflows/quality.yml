@@ -231,13 +231,39 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - uses: dtolnay/rust-toolchain@stable
       - name: Install FFmpeg for synthetic media
         run: choco install ffmpeg --yes --no-progress
+      - name: Install the official Tauri WebDriver bridge
+        run: cargo install tauri-driver --locked
+      - name: Download the matching Microsoft EdgeDriver
+        shell: pwsh
+        run: |
+          $edgePaths = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe")
+          $edgePath = $edgePaths | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $edgePath) { throw "Microsoft Edge was not found on the runner." }
+          $edgeVersion = (Get-Item -LiteralPath $edgePath).VersionInfo.ProductVersion
+          $driverArchive = Join-Path $env:RUNNER_TEMP "msedgedriver.zip"
+          $driverDirectory = Join-Path $env:RUNNER_TEMP "msedgedriver"
+          Invoke-WebRequest -Uri "https://msedgedriver.microsoft.com/$edgeVersion/edgedriver_win64.zip" -OutFile $driverArchive
+          Expand-Archive -LiteralPath $driverArchive -DestinationPath $driverDirectory -Force
+          $edgeDriver = Get-ChildItem -LiteralPath $driverDirectory -Filter "msedgedriver.exe" -File -Recurse | Select-Object -First 1
+          if (-not $edgeDriver) { throw "Microsoft EdgeDriver was not present in the downloaded archive." }
+          $expectedVersion = ($edgeVersion.Split(".")[0..2] -join ".")
+          $driverVersion = & $edgeDriver.FullName --version
+          if ($LASTEXITCODE -ne 0 -or $driverVersion -notmatch [regex]::Escape($expectedVersion)) {
+            throw "Downloaded EdgeDriver does not match the installed Microsoft Edge version."
+          }
+          $tauriDriver = Join-Path $env:USERPROFILE ".cargo\bin\tauri-driver.exe"
+          if (-not (Test-Path -LiteralPath $tauriDriver)) { throw "The Tauri WebDriver bridge was not installed." }
+          Add-Content -Path $env:GITHUB_ENV -Value "AI_VIDEO_STUDIO_EDGE_DRIVER=$($edgeDriver.FullName)"
+          Add-Content -Path $env:GITHUB_ENV -Value "AI_VIDEO_STUDIO_TAURI_DRIVER=$tauriDriver"
+      - name: Install isolated E2E dependencies
+        run: npm install --prefix apps/desktop/e2e
       - uses: actions/download-artifact@v4
         with:
           name: ai-video-studio-windows-x86_64-unsigned-internal
@@ -266,10 +292,8 @@ jobs:
             $env:AI_VIDEO_STUDIO_API_TOKEN = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             New-Item -ItemType Directory -Path $env:AI_VIDEO_STUDIO_DATA_DIR -Force | Out-Null
 
-            Push-Location "apps\desktop"
+            Push-Location "apps\desktop\e2e"
             try {
-              npm install
-              if ($LASTEXITCODE -ne 0) { throw "Could not install desktop and E2E dependencies." }
               npm run test:e2e
               if ($LASTEXITCODE -ne 0) { throw "The Tauri/WebView2 E2E suite failed." }
             } finally {
