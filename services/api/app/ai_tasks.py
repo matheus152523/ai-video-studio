@@ -6,6 +6,14 @@ from datetime import datetime, timezone
 
 from . import local_ai
 from .database import connect
+from .clip_intelligence_deterministic import (
+    DeterministicClipCancelled,
+    DeterministicClipError,
+    ENGINE_VERSION as DETERMINISTIC_RANKER_VERSION,
+    TemporalAlignmentContext,
+    suggest_deterministic_highlights,
+)
+from .media_timeline import TimelineAlignment
 
 
 def _now() -> str:
@@ -24,14 +32,53 @@ def _finish_cancelled(task_id: str) -> None:
         )
 
 
+def _bound_highlights_to_media(
+    highlights: list[dict],
+    duration_seconds: float,
+    alignment_data: dict,
+) -> list[dict]:
+    """Clip transcript-local proposals to the physical player timeline."""
+    offset = alignment_data.get("transcript_offset_seconds")
+    if isinstance(offset, bool) or not isinstance(offset, (int, float)):
+        raise ValueError("Transcript-to-player alignment is unknown.")
+    if duration_seconds <= 0:
+        raise ValueError("Physical media duration must be positive.")
+    timeline = TimelineAlignment(
+        audio_offset_seconds=alignment_data.get("audio_offset_seconds"),
+        video_offset_seconds=alignment_data.get("video_offset_seconds"),
+        transcript_offset_seconds=float(offset),
+    )
+    bounded: list[dict] = []
+    for original in highlights:
+        item = dict(original)
+        source_start = float(item["start_seconds"])
+        source_end = float(item["end_seconds"])
+        media_start = max(0.0, timeline.to_media_time(source_start, "transcript"))
+        media_end = min(duration_seconds, timeline.to_media_time(source_end, "transcript"))
+        if media_end <= media_start:
+            continue
+        item["start_seconds"] = timeline.from_media_time(media_start, "transcript")
+        item["end_seconds"] = timeline.from_media_time(media_end, "transcript")
+        duplicate = item.get("duplicate_of_start_seconds")
+        if duplicate is not None:
+            duplicate_media_time = timeline.to_media_time(float(duplicate), "transcript")
+            duplicate_media_time = min(duration_seconds, max(0.0, duplicate_media_time))
+            item["duplicate_of_start_seconds"] = timeline.from_media_time(
+                duplicate_media_time, "transcript"
+            )
+        bounded.append(item)
+    return bounded
+
+
 def run_local_highlight_task(task_id: str) -> None:
     with connect() as connection:
         task = connection.execute(
             """
             SELECT t.id, t.status, j.transcription_id, j.transcript_fingerprint,
-                   j.model_name, j.model_digest
+                   j.model_name, j.model_digest, m.duration_seconds, m.timeline_alignment_json
             FROM tasks AS t
             JOIN local_highlight_jobs AS j ON j.task_id=t.id
+            JOIN media AS m ON m.id=t.media_id
             WHERE t.id=? AND t.kind='highlight_analysis'
             """,
             (task_id,),
@@ -49,7 +96,7 @@ def run_local_highlight_task(task_id: str) -> None:
             )
             return
         connection.execute(
-            "UPDATE tasks SET status='running', progress=0, message='Analisando com modelo local.', updated_at=? WHERE id=?",
+            "UPDATE tasks SET status='running', progress=0, message='Analisando localmente.', updated_at=? WHERE id=?",
             (_now(), task_id),
         )
 
@@ -65,21 +112,49 @@ def run_local_highlight_task(task_id: str) -> None:
             return cursor.rowcount == 0
 
     try:
-        current_model = local_ai.resolve_model()
-        if current_model.name != task["model_name"] or current_model.digest != task["model_digest"]:
-            raise local_ai.LocalAIUnavailable(
-                "O modelo Ollama mudou enquanto a análise aguardava. Inicie novamente."
-            )
         fingerprint = hashlib.sha256(transcript["segments_json"].encode("utf-8")).hexdigest()
         if fingerprint != task["transcript_fingerprint"]:
             raise local_ai.LocalAIInputError(
                 "A transcrição mudou enquanto a análise aguardava. Inicie novamente."
             )
-        suggestions = local_ai.suggest_highlights(
-            json.loads(transcript["segments_json"]),
-            current_model,
-            update_progress,
+        segments = json.loads(transcript["segments_json"])
+        alignment_data = (
+            json.loads(task["timeline_alignment_json"]) if task["timeline_alignment_json"] else None
         )
+        if not alignment_data or alignment_data.get("transcript_offset_seconds") is None:
+            raise ValueError("Transcript-to-player alignment is unknown.")
+        engine_version = local_ai.ENGINE_VERSION
+        if task["model_name"] == DETERMINISTIC_RANKER_VERSION:
+            temporal_alignment = TemporalAlignmentContext(
+                timeline_basis="transcript_local_seconds",
+                transcript_offset_seconds=alignment_data.get("transcript_offset_seconds"),
+                audio_offset_seconds=alignment_data.get("audio_offset_seconds"),
+                video_offset_seconds=alignment_data.get("video_offset_seconds"),
+                offsets_verified=True,
+            )
+            suggestions = suggest_deterministic_highlights(
+                segments,
+                alignment=temporal_alignment,
+                on_progress=update_progress,
+            )
+            suggestions = _bound_highlights_to_media(
+                suggestions, float(task["duration_seconds"]), alignment_data
+            )
+            engine_version = DETERMINISTIC_RANKER_VERSION
+        else:
+            current_model = local_ai.resolve_model()
+            if current_model.name != task["model_name"] or current_model.digest != task["model_digest"]:
+                raise local_ai.LocalAIUnavailable(
+                    "O modelo Ollama mudou enquanto a análise aguardava. Inicie novamente."
+                )
+            suggestions = local_ai.suggest_highlights(
+                segments,
+                current_model,
+                update_progress,
+            )
+            suggestions = _bound_highlights_to_media(
+                suggestions, float(task["duration_seconds"]), alignment_data
+            )
         with connect() as connection:
             current = connection.execute(
                 "SELECT status FROM tasks WHERE id=?", (task_id,)
@@ -117,7 +192,7 @@ def run_local_highlight_task(task_id: str) -> None:
                     fingerprint,
                     task["model_digest"],
                     task["model_name"],
-                    local_ai.ENGINE_VERSION,
+                    engine_version,
                     json.dumps(suggestions, ensure_ascii=False, separators=(",", ":")),
                     _now(),
                 ),
@@ -132,8 +207,19 @@ def run_local_highlight_task(task_id: str) -> None:
             )
     except local_ai.LocalAICancelled:
         _finish_cancelled(task_id)
+    except DeterministicClipCancelled:
+        _finish_cancelled(task_id)
+    except DeterministicClipError as error:
+        with connect() as connection:
+            connection.execute(
+                """
+                UPDATE tasks SET status='failed', message='Análise determinística falhou.',
+                    error_message=?, updated_at=? WHERE id=?
+                """,
+                (str(error)[:500], _now(), task_id),
+            )
     except local_ai.LocalAIError as error:
-        message = str(error).strip() or "A análise com o modelo local falhou."
+        message = str(error).strip() or "A análise local falhou."
         with connect() as connection:
             connection.execute(
                 """
