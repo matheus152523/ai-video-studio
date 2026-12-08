@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import shutil
 import subprocess
 from pathlib import Path, PurePosixPath
+from fractions import Fraction
 from uuid import uuid4
 
 from fastapi import HTTPException, UploadFile
@@ -25,6 +27,103 @@ INPUT_FORMATS = {
 }
 
 
+def _fraction_seconds(value: object) -> float | None:
+    if value is None or str(value).casefold() in {"", "n/a", "nan", "inf", "+inf", "-inf"}:
+        return None
+    try:
+        result = float(Fraction(str(value)))
+    except (ValueError, ZeroDivisionError, OverflowError):
+        try:
+            result = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+    return result if math.isfinite(result) else None
+
+
+def _frame_presentation_time(
+    executable: str,
+    path: Path,
+    input_format: str,
+    stream_index: int,
+) -> tuple[float | None, int | None, str]:
+    """Read presentation timestamps from the first decoded frames of a stream."""
+    try:
+        result = subprocess.run(
+            [
+                executable, "-v", "error", "-f", input_format,
+                "-protocol_whitelist", "file,pipe,crypto,data",
+                "-select_streams", str(stream_index),
+                "-read_intervals", "%+#64", "-show_frames",
+                "-show_entries", "frame=best_effort_timestamp,best_effort_timestamp_time,pts,pts_time",
+                "-of", "json", str(path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        if result.returncode == 0:
+            frames = json.loads(result.stdout).get("frames", [])
+            candidates: list[tuple[float, int | None]] = []
+            for frame in frames:
+                pts = frame.get("best_effort_timestamp", frame.get("pts"))
+                pts_int = int(pts) if pts is not None and str(pts).casefold() != "n/a" else None
+                seconds = _fraction_seconds(
+                    frame.get("best_effort_timestamp_time", frame.get("pts_time"))
+                )
+                if seconds is not None:
+                    candidates.append((seconds, pts_int))
+            if candidates:
+                # ffprobe emits decoded frames in presentation order, but taking
+                # the minimum also handles reordered B-frames in the probe window.
+                seconds, pts = min(candidates, key=lambda item: item[0])
+                return seconds, pts, "first_decoded_presentation_timestamp"
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError, TypeError, ValueError):
+        pass
+    return None, None, "unavailable"
+
+
+def _stream_timeline(
+    executable: str,
+    path: Path,
+    input_format: str,
+    stream: dict[str, object],
+    media_origin_seconds: float | None,
+) -> dict[str, object]:
+    index = int(stream["index"])
+    first_seconds, first_pts, basis = _frame_presentation_time(
+        executable, path, input_format, index
+    )
+    time_base = str(stream.get("time_base")) if stream.get("time_base") else None
+    if first_seconds is None:
+        time_base_seconds = _fraction_seconds(time_base)
+        start_pts = stream.get("start_pts")
+        try:
+            first_pts = int(start_pts) if start_pts is not None and str(start_pts).casefold() != "n/a" else None
+        except (TypeError, ValueError, OverflowError):
+            first_pts = None
+        if first_pts is not None and time_base_seconds is not None:
+            first_seconds = first_pts * time_base_seconds
+            basis = "ffprobe_stream_start_pts"
+        else:
+            first_seconds = _fraction_seconds(stream.get("start_time"))
+            basis = "ffprobe_stream_start_time" if first_seconds is not None else "unavailable"
+    offset = (
+        round(first_seconds - media_origin_seconds, 9)
+        if first_seconds is not None and media_origin_seconds is not None
+        else None
+    )
+    return {
+        "stream_index": index,
+        "time_base": time_base,
+        "start_pts": stream.get("start_pts") if isinstance(stream.get("start_pts"), int) else None,
+        "first_presentation_pts": first_pts,
+        "first_presentation_seconds": round(first_seconds, 9) if first_seconds is not None else None,
+        "offset_seconds": offset,
+        "timestamp_basis": basis,
+    }
+
+
 def probe_video(path: Path) -> dict[str, object]:
     configured = os.environ.get("AI_VIDEO_STUDIO_FFPROBE", "ffprobe")
     executable = shutil.which(configured)
@@ -42,7 +141,7 @@ def probe_video(path: Path) -> dict[str, object]:
                 "-f", INPUT_FORMATS[path.suffix.lower()],
                 "-protocol_whitelist", "file,pipe,crypto,data",
                 "-show_entries",
-                "format=duration:stream=codec_type,codec_name,width,height",
+                "format=duration,start_time:stream=index,codec_type,codec_name,width,height,time_base,start_pts,start_time,duration",
                 "-of", "json",
                 str(path),
             ],
@@ -72,6 +171,7 @@ def probe_video(path: Path) -> dict[str, object]:
             None,
         )
         audio_codec = str(audio_stream["codec_name"]) if audio_stream else None
+        format_start = _fraction_seconds(data.get("format", {}).get("start_time"))
     except (KeyError, TypeError, ValueError, StopIteration, json.JSONDecodeError) as error:
         raise HTTPException(
             status_code=422,
@@ -81,12 +181,53 @@ def probe_video(path: Path) -> dict[str, object]:
     if duration <= 0 or width <= 0 or height <= 0:
         raise HTTPException(status_code=422, detail="Video metadata is invalid.")
 
+    video_timeline = _stream_timeline(executable, path, INPUT_FORMATS[path.suffix.lower()], video, format_start)
+    audio_timeline = (
+        _stream_timeline(executable, path, INPUT_FORMATS[path.suffix.lower()], audio_stream, format_start)
+        if audio_stream else None
+    )
+    if format_start is None:
+        known_starts = [
+            item["first_presentation_seconds"]
+            for item in (video_timeline, audio_timeline)
+            if item and item["first_presentation_seconds"] is not None
+        ]
+        if known_starts:
+            media_origin = min(float(value) for value in known_starts)
+            for item in (video_timeline, audio_timeline):
+                if item and item["first_presentation_seconds"] is not None:
+                    item["offset_seconds"] = round(float(item["first_presentation_seconds"]) - media_origin, 9)
+            origin_basis = "earliest_selected_stream_presentation_timestamp"
+        else:
+            media_origin = None
+            origin_basis = "unavailable"
+    else:
+        media_origin = format_start
+        origin_basis = "ffprobe_format_start_time"
+
+    audio_offset = audio_timeline["offset_seconds"] if audio_timeline else None
+    timeline_alignment = {
+        "contract_version": "media-presentation-v1",
+        "canonical_domain": "player_presentation_seconds",
+        "media_origin_seconds": media_origin,
+        "media_origin_basis": origin_basis,
+        "audio_offset_seconds": audio_offset,
+        "video_offset_seconds": video_timeline["offset_seconds"],
+        "transcript_offset_seconds": audio_offset,
+        "transcript_timestamp_basis": (
+            "faster-whisper timestamps are local to the normalized WAV extracted from the first audio stream"
+            if audio_timeline else "unavailable: media has no audio stream"
+        ),
+        "streams": {"video": video_timeline, "audio": audio_timeline},
+    }
+
     return {
         "duration_seconds": duration,
         "width": width,
         "height": height,
         "video_codec": codec,
         "audio_codec": audio_codec,
+        "timeline_alignment": timeline_alignment,
     }
 
 
@@ -365,6 +506,7 @@ def render_clip_sequence(
     quality_preset: str = "standard",
     transition: str = "cut",
     transition_duration_seconds: float = 0.25,
+    media_origin_seconds: float = 0.0,
 ) -> int:
     import math
 
@@ -372,6 +514,8 @@ def render_clip_sequence(
         raise HTTPException(status_code=422, detail="Unsupported export quality preset.")
     if transition not in {"cut", "crossfade"}:
         raise HTTPException(status_code=422, detail="Unsupported montage transition.")
+    if not math.isfinite(media_origin_seconds):
+        raise HTTPException(status_code=422, detail="Media timestamp origin must be finite.")
     if not math.isfinite(playback_speed) or not 0.5 <= playback_speed <= 2.0:
         raise HTTPException(status_code=422, detail="Playback speed must be between 0.5 and 2.0.")
     output_sizes = {"9:16": (720, 1280), "16:9": (1280, 720), "1:1": (1080, 1080)}
@@ -435,14 +579,19 @@ def render_clip_sequence(
     video_labels: list[str] = []
     audio_labels: list[str] = []
     for index, (start, end) in enumerate(normalized):
+        # FFmpeg rebases input timestamps to its presentation timeline when
+        # -copyts is not used. Montage ranges use that player domain, so adding
+        # media_origin_seconds would shift the trim a second time. Subtract the
+        # requested range start (rather than STARTPTS) to retain measured
+        # audio/video offsets within each cut.
         if transition == "crossfade":
-            video_filter = f"trim=start={start:.6f}:end={end:.6f},setpts=PTS-STARTPTS,fps=30,settb=AVTB,format=yuv420p"
+            video_filter = f"trim=start={start:.6f}:end={end:.6f},setpts=PTS-{start:.6f}/TB,fps=30,settb=AVTB,format=yuv420p"
         else:
-            video_filter = f"trim=start={start:.6f}:end={end:.6f},setpts=PTS-STARTPTS"
+            video_filter = f"trim=start={start:.6f}:end={end:.6f},setpts=PTS-{start:.6f}/TB"
         filters.append(f"[vsrc{index}]{video_filter}[v{index}]")
         video_labels.append(f"v{index}")
         if has_audio:
-            filters.append(f"[asrc{index}]atrim=start={start:.6f}:end={end:.6f},asetpts=PTS-STARTPTS[a{index}]")
+            filters.append(f"[asrc{index}]atrim=start={start:.6f}:end={end:.6f},asetpts=PTS-{start:.6f}/TB[a{index}]")
             audio_labels.append(f"a{index}")
 
     video_label = "v0"

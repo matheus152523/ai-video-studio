@@ -75,6 +75,39 @@ class CollectionRead(BaseModel):
     created_at: str
     project_ids: list[str] = Field(default_factory=list)
 
+
+class TimelineStreamRead(BaseModel):
+    stream_index: int
+    time_base: str | None = None
+    start_pts: int | None = None
+    first_presentation_pts: int | None = None
+    first_presentation_seconds: float | None = Field(default=None, allow_inf_nan=False)
+    offset_seconds: float | None = Field(default=None, allow_inf_nan=False)
+    timestamp_basis: str
+
+
+class MediaTimelineAlignmentRead(BaseModel):
+    contract_version: str
+    canonical_domain: str
+    media_origin_seconds: float | None = Field(default=None, allow_inf_nan=False)
+    media_origin_basis: str
+    audio_offset_seconds: float | None = Field(default=None, allow_inf_nan=False)
+    video_offset_seconds: float | None = Field(default=None, allow_inf_nan=False)
+    transcript_offset_seconds: float | None = Field(default=None, allow_inf_nan=False)
+    transcript_timestamp_basis: str
+    streams: dict[str, TimelineStreamRead | None]
+
+
+class TimelineEvidenceRead(BaseModel):
+    contract_version: str
+    source: Literal["audio", "video", "transcript"]
+    source_time_domain: str
+    canonical_domain: str
+    offset_to_canonical_seconds: float | None = Field(default=None, allow_inf_nan=False)
+    offset_status: Literal["measured", "unknown"]
+    timestamp_basis: str
+    media_origin_seconds: float | None = Field(default=None, allow_inf_nan=False)
+
 class ProjectRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -99,6 +132,7 @@ class MediaRead(BaseModel):
     video_codec: str
     audio_codec: str | None
     imported_at: str
+    timeline_alignment: MediaTimelineAlignmentRead | None = None
 
 
 class HealthRead(BaseModel):
@@ -221,6 +255,7 @@ class TranscriptRead(BaseModel):
     model_name: str
     segments: list[TranscriptSegment]
     created_at: str
+    timeline_alignment: MediaTimelineAlignmentRead | None = None
 
 
 class TaskRead(BaseModel):
@@ -266,7 +301,8 @@ class AudioAnalysisRead(BaseModel):
     threshold_dbfs: float = Field(ge=-80, le=-10, allow_inf_nan=False)
     minimum_silence_seconds: float = Field(ge=0.1, le=30, allow_inf_nan=False)
     window_seconds: float = Field(default=1.0, ge=0.25, le=5.0, allow_inf_nan=False)
-    timestamp_basis: str = "audio presentation timestamps preserved with -copyts"
+    timestamp_basis: str = "audio timestamps normalized to the first decoded sample"
+    timeline_alignment: TimelineEvidenceRead | None = None
     energy_windows: list[AudioEnergyWindow] = Field(default_factory=list)
     rms_dbfs: float | None = Field(default=None, allow_inf_nan=False)
     peak_dbfs: float | None = Field(default=None, allow_inf_nan=False)
@@ -300,6 +336,7 @@ class VisualAnalysisRead(BaseModel):
     events: list[VisualSceneEvent] = Field(default_factory=list)
     analyzer_version: str
     evidence: dict[str, object]
+    timeline_alignment: TimelineEvidenceRead | None = None
     limitations: list[str] = Field(default_factory=list)
     cached: bool = False
 
@@ -438,6 +475,8 @@ class LocalHighlightsRead(BaseModel):
     transcript_fingerprint: str
     generated_at: str
     cached: bool = False
+    timestamp_basis: str = "transcript_local_seconds"
+    timeline_alignment: MediaTimelineAlignmentRead | None = None
     highlights: list[LocalHighlight]
 
 
@@ -464,6 +503,7 @@ class ClipMetadataRead(BaseModel):
     transcript_fingerprint: str
     generated_at: str
     cached: bool = False
+    timeline_alignment: MediaTimelineAlignmentRead | None = None
     titles: list[str] = Field(min_length=3, max_length=3)
     description: str
     hashtags: list[str] = Field(max_length=8)

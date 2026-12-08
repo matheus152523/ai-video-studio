@@ -84,10 +84,14 @@ def initialize_database() -> None:
                 height INTEGER NOT NULL CHECK(height > 0),
                 video_codec TEXT NOT NULL,
                 audio_codec TEXT,
+                timeline_alignment_json TEXT,
                 imported_at TEXT NOT NULL
             )
             """
         )
+        media_columns = {row["name"] for row in connection.execute("PRAGMA table_info(media)")}
+        if "timeline_alignment_json" not in media_columns:
+            connection.execute("ALTER TABLE media ADD COLUMN timeline_alignment_json TEXT")
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_media_project ON media(project_id, imported_at DESC)"
         )

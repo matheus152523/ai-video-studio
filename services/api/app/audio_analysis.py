@@ -15,8 +15,9 @@ from fastapi import HTTPException
 
 from .database import connect
 from .audio_window_metrics import DEFAULT_WINDOW_SECONDS, MAX_WINDOW_SECONDS, MIN_WINDOW_SECONDS, parse_energy_windows
+from .media_timeline import source_timeline_evidence
 
-ANALYZER_VERSION = "ffmpeg-audio-window-v1"
+ANALYZER_VERSION = "ffmpeg-audio-window-v2-local-pts"
 DEFAULT_THRESHOLD_DBFS = -42.0
 DEFAULT_MIN_SILENCE_SECONDS = 0.25
 MAX_ANALYSIS_LOG_BYTES = 8 * 1024 * 1024
@@ -77,7 +78,7 @@ def analyze_audio(
 
     window_samples = round(window_seconds * 8000)
     filter_chain = (
-        "aformat=sample_rates=8000,"
+        "aformat=sample_rates=8000,asetpts=PTS-STARTPTS,"
         f"silencedetect=noise={threshold_dbfs:.2f}dB:d={min_silence_seconds:.3f},"
         "astats@global=metadata=0:reset=0,"
         f"asetnsamples=n={window_samples}:p=0,"
@@ -186,7 +187,7 @@ def analyze_audio(
         "peak_dbfs": finite_level(peak_values),
         "silence_intervals": silence_intervals,
         "analyzer_version": ANALYZER_VERSION,
-        "timestamp_basis": "audio presentation timestamps preserved with -copyts",
+        "timestamp_basis": "audio timestamps normalized to the first decoded sample",
     }
 
 
@@ -206,7 +207,8 @@ def run_audio_analysis_task(task_id: str) -> None:
         task = connection.execute(
             """
             SELECT t.id, t.status, t.media_id, t.result_id, j.threshold_dbfs,
-                   j.min_silence_seconds, j.window_seconds, m.stored_path, m.duration_seconds
+                   j.min_silence_seconds, j.window_seconds, m.stored_path, m.duration_seconds,
+                   m.timeline_alignment_json
             FROM tasks t
             JOIN audio_analysis_jobs j ON j.task_id=t.id
             JOIN media m ON m.id=t.media_id
@@ -245,6 +247,10 @@ def run_audio_analysis_task(task_id: str) -> None:
         if _task_is_cancelled(task_id):
             raise AudioAnalysisCancelled()
         result["media_id"] = task["media_id"]
+        timeline = json.loads(task["timeline_alignment_json"]) if task["timeline_alignment_json"] else None
+        result["timeline_alignment"] = source_timeline_evidence(
+            timeline, "audio", str(result["timestamp_basis"])
+        )
         result["cached"] = False
         with connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
