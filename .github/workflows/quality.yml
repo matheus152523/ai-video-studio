@@ -221,12 +221,6 @@ jobs:
           path: ${{ runner.temp }}/ai-video-studio-windows-unsigned-internal/*
           if-no-files-found: error
           retention-days: 14
-        uses: actions/upload-artifact@v4
-        with:
-          name: ai-video-studio-windows-x86_64
-          path: apps/desktop/src-tauri/target/release/bundle/msi/*.msi
-          if-no-files-found: error
-          retention-days: 14
 
   desktop-shell-macos:
     runs-on: macos-15
