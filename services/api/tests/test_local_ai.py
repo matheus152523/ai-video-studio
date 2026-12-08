@@ -614,7 +614,8 @@ def test_offline_ranker_import_transcription_to_mp4_export(tmp_path, monkeypatch
                 "SELECT output_path FROM clips WHERE id=?", (exported.json()["id"],)
             ).fetchone()["output_path"]
         metadata = probe_video(Path(output_path))
-        assert abs(metadata["duration_seconds"] - 1.0) < 0.15
+        expected_duration = suggestion["end_seconds"] - suggestion["start_seconds"]
+        assert abs(metadata["duration_seconds"] - expected_duration) < 0.15
 
 
 def test_queued_local_highlight_task_can_be_cancelled(tmp_path, monkeypatch):
