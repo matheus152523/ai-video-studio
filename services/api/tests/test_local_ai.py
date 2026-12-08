@@ -309,8 +309,8 @@ def test_offline_ranker_import_transcription_to_mp4_export(tmp_path, monkeypatch
     subprocess.run(
         [
             ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-            "-f", "lavfi", "-i", "color=c=teal:s=160x120:r=24:d=3",
-            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=3",
+            "-f", "lavfi", "-i", "color=c=teal:s=160x120:r=24:d=72",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=72",
             "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
             str(source),
         ],
@@ -318,9 +318,15 @@ def test_offline_ranker_import_transcription_to_mp4_export(tmp_path, monkeypatch
         capture_output=True,
     )
     segments = [
-        {"start": 0.2, "end": 0.7, "text": "The story begins."},
-        {"start": 0.7, "end": 1.1, "text": "A surprising change happens."},
-        {"start": 1.1, "end": 1.8, "text": "The story ends clearly."},
+        {"start": 0.0, "end": 5.0, "text": "Olá pessoal, sejam bem-vindos ao episódio de hoje."},
+        {"start": 6.0, "end": 12.0, "text": "Você já se perguntou por que tantos projetos de software atrasam?"},
+        {"start": 12.2, "end": 20.0, "text": "O problema é que as equipes começam a codificar antes de validar os contratos de dados."},
+        {"start": 20.3, "end": 28.0, "text": "Por isso que a arquitetura modular com testes determinísticos economiza semanas de retrabalho!"},
+        {"start": 30.0, "end": 38.0, "text": "Vamos agora comentar sobre o clima desta semana na cidade."},
+        {"start": 38.5, "end": 46.0, "text": "Parece que vai chover bastante durante a tarde."},
+        {"start": 48.0, "end": 55.0, "text": "Na verdade, existe uma segunda técnica essencial para escalar sistemas locais."},
+        {"start": 55.3, "end": 63.0, "text": "Quando você limita a geração de candidatos com complexidade linear, o processamento roda em milissegundos."},
+        {"start": 63.2, "end": 71.0, "text": "Esse resultado garante previsibilidade mesmo em podcasts de três horas."},
     ]
 
     def fake_transcription_worker(task_id):
@@ -349,18 +355,6 @@ def test_offline_ranker_import_transcription_to_mp4_export(tmp_path, monkeypatch
         lambda: (_ for _ in ()).throw(AssertionError("offline path must not resolve Ollama")),
     )
 
-    def deterministic_candidate(segments, *, config=None, alignment=None, on_progress=None, **kwargs):
-        if on_progress:
-            on_progress(50.0)
-        return [{
-            "start_index": 0, "end_index": 2,
-            "start_seconds": 0.5, "end_seconds": 1.5,
-            "text": "A complete local test clip.",
-            "category": "story", "score": 90,
-            "rationale": "A clear and complete test story.",
-        }]
-
-    monkeypatch.setattr("app.ai_tasks.suggest_deterministic_highlights", deterministic_candidate)
     with TestClient(app) as client:
         project = client.post("/api/v1/projects", json={"name": "Offline Creator Alpha"}).json()
         imported = client.post(
@@ -398,6 +392,8 @@ def test_offline_ranker_import_transcription_to_mp4_export(tmp_path, monkeypatch
         suggestions = client.get(f"/api/v1/transcriptions/{transcription_id}/highlights")
         assert suggestions.status_code == 200, suggestions.text
         assert suggestions.json()["timestamp_basis"] == "player_presentation_seconds"
+        assert suggestions.json()["ranker"] == "deterministic"
+        assert suggestions.json()["highlights"], "the real deterministic ranker should return a candidate"
         suggestion = suggestions.json()["highlights"][0]
         assert 0 <= suggestion["start_seconds"] < suggestion["end_seconds"] <= media["duration_seconds"]
         exported = client.post(
