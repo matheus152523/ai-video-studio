@@ -91,6 +91,27 @@ class EvaluationFoundationTests(unittest.TestCase):
             self.assertTrue(report["cases"])
             self.assertTrue(csv_output.read_text(encoding="utf-8-sig").startswith("case_id,"))
 
+    def test_annotation_cli_records_ratings_rationales_and_proposed_reference(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "dataset.json"
+            output = Path(temp) / "annotated.json"
+            source.write_text(json.dumps(self.dataset), encoding="utf-8")
+            answers = "3\nclear payoff\n1\nweak ending\ny\n2\n6\nreaction\nclear context\nn\n"
+            result = subprocess.run(
+                [sys.executable, "scripts/annotate_clip_dataset.py", "annotate", str(source),
+                 "--annotator-id", "local-reviewer", "--language", "en", "--output", str(output)],
+                cwd=ROOT, input=answers, text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            annotated = json.loads(output.read_text(encoding="utf-8"))
+            annotation = annotated["cases"][0]["annotations"][-1]
+            self.assertEqual(annotation["candidate_ratings"]["candidate-a"], 3)
+            self.assertEqual(annotation["rationales"]["candidate-a"], "clear payoff")
+            self.assertEqual(annotation["proposed_references"][0]["start_seconds"], 2.0)
+            self.assertEqual(validate_dataset(annotated), [])
+
 
 if __name__ == "__main__":
     unittest.main()

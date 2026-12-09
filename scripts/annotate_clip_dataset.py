@@ -29,6 +29,7 @@ def main() -> int:
         labels = GRADES[args.language]
         for case in data.get("cases", []):
             ratings = {}
+            rationales = {}
             for candidate in sorted(case.get("candidates", []), key=lambda item: (item.get("rank", 10**9), item["id"])):
                 print(f"\nCase {case['case_id']} / candidate {candidate['id']} rank {candidate.get('rank')}: "
                       f"{candidate['start_seconds']:.2f}-{candidate['end_seconds']:.2f}s")
@@ -39,11 +40,29 @@ def main() -> int:
                     if grade not in labels:
                         raise ValueError("grade must be 0, 1, 2, or 3")
                     ratings[candidate["id"]] = grade
-            if ratings:
-                case.setdefault("annotations", []).append({
+                    rationale = input("Rationale (optional, no private quotes): ").strip()
+                    if rationale:
+                        rationales[candidate["id"]] = rationale
+            proposed_references = []
+            while input("Add a proposed reference interval for this case? [y/N]: ").strip().lower() == "y":
+                start = float(input("Start in player_presentation_seconds: "))
+                end = float(input("End in player_presentation_seconds: "))
+                proposed_references.append({
+                    "id": f"{case['case_id']}-{args.annotator_id}-ref-{len(proposed_references) + 1}",
+                    "start_seconds": start, "end_seconds": end,
+                    "category": input("Editorial category (optional): ").strip(),
+                    "rationale": input("Short rationale (no private quotes): ").strip(),
+                })
+            if ratings or proposed_references:
+                annotation = {
                     "annotator_id": args.annotator_id, "language": args.language,
                     "candidate_ratings": ratings
-                })
+                }
+                if rationales:
+                    annotation["rationales"] = rationales
+                if proposed_references:
+                    annotation["proposed_references"] = proposed_references
+                case.setdefault("annotations", []).append(annotation)
         args.output.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     else:
         rows = []

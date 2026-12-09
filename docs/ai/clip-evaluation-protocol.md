@@ -20,8 +20,10 @@ começa ou termina no meio de uma ideia. Registre justificativas curtas sem cita
 privadas. Humor é subjetivo: use a intenção editorial declarada e não infira reação
 humana.
 
-Anote candidatos independentemente antes de discutir divergências. Referências
-adjudicadas são intervalos de tempo que atendem aos critérios; uma lista vazia é
+Anote candidatos independentemente antes de discutir divergências. O utilitário
+registra notas e justificativas por candidato e permite propor intervalos de
+referência manualmente. Referências adjudicadas são intervalos de tempo que atendem
+aos critérios; uma lista vazia é
 válida quando nenhum trecho se qualifica. Use segundos do player
 (player_presentation_seconds), intervalo semiaberto [início, fim) e duração física da
 fonte. IDs de anotador devem ser pseudônimos. Guarde qualquer mapa privado entre IDs
@@ -40,7 +42,8 @@ rejeita um grupo declarado em mais de uma partição.
 - Precision@K divide correspondências únicas por K; Recall@K divide pelas referências.
 - IoU temporal mede sobreposição. Correspondência gulosa, em ordem do ranking,
   associa cada candidato a no máximo uma referência e cada referência uma vez.
-- nDCG@K usa ganho 2^grade - 1 e desconto logarítmico; requer notas humanas existentes.
+- nDCG@K usa ganho 2^grade - 1 e desconto logarítmico; requer grau humano adjudicado
+  em relevance_grade. Notas individuais não são agregadas automaticamente.
 - Erros absolutos de início, fim e duração são médias em segundos das correspondências.
 - Concordância é alfa de Krippendorff nominal (grau exato 0–3) e concordância bruta,
   por candidato avaliado por ao menos duas pessoas. Não mede concordância temporal.
@@ -95,7 +98,8 @@ The validator rejects a group assigned to multiple partitions.
 Precision@K divides unique matches by K; Recall@K divides by references. Temporal
 IoU measures overlap. Ranked greedy matching assigns each candidate and reference
 at most once. nDCG@K uses gain 2^grade - 1 and logarithmic discount; it requires
-human candidate grades. Boundary metrics are mean absolute start, end, and duration
+an adjudicated human grade in relevance_grade; individual ratings are not aggregated
+automatically. Boundary metrics are mean absolute start, end, and duration
 errors in seconds over matched pairs. Agreement reports nominal exact-grade
 Krippendorff alpha and raw agreement for candidates rated by at least two people;
 it does not measure interval-boundary agreement.

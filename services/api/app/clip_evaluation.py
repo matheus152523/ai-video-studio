@@ -197,6 +197,32 @@ def validate_dataset(dataset: dict[str, Any]) -> list[str]:
                 item.get("id") for item in case.get("candidates", []) if isinstance(item, dict)
             }:
                 errors.append(f"{prefix}.annotations[{j}] refers to an unknown candidate")
+            rationales = annotation.get("rationales", {})
+            candidate_ids = {item.get("id") for item in case.get("candidates", []) if isinstance(item, dict)}
+            if not isinstance(rationales, dict) or not set(rationales) <= candidate_ids or any(
+                not isinstance(value, str) for value in rationales.values()
+            ):
+                errors.append(f"{prefix}.annotations[{j}].rationales must map known candidates to strings")
+            proposed = annotation.get("proposed_references", [])
+            if not isinstance(proposed, list):
+                errors.append(f"{prefix}.annotations[{j}].proposed_references must be an array")
+            else:
+                proposed_ids: set[str] = set()
+                for r_index, ref in enumerate(proposed):
+                    where = f"{prefix}.annotations[{j}].proposed_references[{r_index}]"
+                    if not isinstance(ref, dict):
+                        errors.append(f"{where} must be an object")
+                        continue
+                    ref_id = ref.get("id")
+                    start, end = ref.get("start_seconds"), ref.get("end_seconds")
+                    if not isinstance(ref_id, str) or not ref_id or ref_id in proposed_ids:
+                        errors.append(f"{where}.id must be unique and non-empty")
+                    else:
+                        proposed_ids.add(ref_id)
+                    if any(not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) for value in (start, end)):
+                        errors.append(f"{where} bounds must be finite numbers")
+                    elif start < 0 or end <= start or (duration is not None and end > duration):
+                        errors.append(f"{where} interval must be positive and within source duration")
     return errors
 
 

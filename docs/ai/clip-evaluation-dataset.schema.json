@@ -88,6 +88,7 @@
               "annotator_id": {"type": "string", "minLength": 1},
               "language": {"enum": ["pt", "en"]},
               "candidate_ratings": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 3}},
+              "rationales": {"type": "object", "additionalProperties": {"type": "string"}},
               "proposed_references": {"type": "array", "items": {"$ref": "#/$defs/interval"}}
             },
             "additionalProperties": false
