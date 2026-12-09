@@ -119,90 +119,67 @@ O harness existente em `docs/ai/clip-intelligence-evaluation.md` e `app.clip_eva
 ### Estratégia de custo crescente
 
 1. **Sem novo modelo:** metadados ASR existentes/retidos, segmentação, timestamps, RMS/pico, silêncio, pausas, regras narrativas e scdet. Quase toda lógica continua CPU e determinística.
-2. **VAD opcional local:** avaliar Silero VAD (modelo local/ONNX) apenas se silêncio/voz melhorarem detecção em validação humana; requer distribuir/instalar peso e registrar ��{��$z{-���jם
-    focal_x: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
-    focal_y: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
+2. **VAD opcional local:** avaliar Silero VAD (modelo local/ONNX) apenas se silêncio/voz melhorarem detecção em validação humana; requer distribuir/instalar peso e registrar licença/versão. Não baixar automaticamente nem torná-lo obrigatório. Como alternativa sem modelo, manter FFmpeg e heurísticas RMS/silence com suas limitações.
+3. **Evidência visual de baixo custo:** primeiro aproveitar FFmpeg `scdet` já integrado. Se houver caso de uso provado, comparar detector de conteúdo/hash de PySceneDetect, projeto BSD-3-Clause, antes de adicionar dependência ([licença/download](https://www.scenedetect.com/download/), [detectores](https://www.scenedetect.com/docs/latest/api/detectors.html)). Não iniciar inferência de objetos/emoção.
+4. **Classificação acústica ou embeddings:** somente depois de baseline e medição de custo/licença; manter modelos opcionais e locais, sem download forçado, API paga ou exigência de Ollama. Requer peso, runtime, licença, footprint, privacidade e plano de cache explicitamente revisados.
 
+### Perfis propostos (política, sem benchmark reivindicado)
 
-class ClipDraftRead(BaseModel):
-    media_id: str
-    start_seconds: float
-    end_seconds: float
-    aspect_ratio: ClipAspectRatio
-    fit_mode: ClipFitMode
-    focal_x: float
-    focal_y: float
-    saved: bool
-    updated_at: str | None
+- **Leve (padrão):** transcrição já disponível + heurísticas textuais + alinhamento/limites; não executa análise visual nem novo modelo automaticamente.
+- **Equilibrado:** reutiliza cache RMS/pico e scdet quando disponíveis; processamento por janelas, serializado na fila local; não mantém modelos adicionais residentes.
+- **Qualidade local opcional:** análises/modos adicionais opt-in e sob demanda; limites de concorrência e memória, cancelamento cooperativo e liberação/TTL. Sem inferência GPU obrigatória.
 
+Limites numéricos de RAM/CPU e tempos só devem ser definidos depois de profiling reproduzível em máquina modesta e mídia licenciada. Hardware de referência indicado no projeto (Ryzen 7 5800X, GTX 1660 6 GB, 16 GB RAM/Windows 11) não substitui testes em computadores menores. Registrar duração/resolução/FPS/codec, hardware/OS, versões, cache frio/quente, tempo, pico de RSS e eventos; não extrapolar sintético para gravação real.
 
-class LocalHighlight(BaseModel):
-    start_index: int
-    end_index: int
-    start_seconds: float
-    end_seconds: float
-    text: str
-    category: HighlightCategory
-    score: int = Field(ge=0, le=100)
-    rationale: str = Field(min_length=5, max_length=280)
-    duplicate_of_start_seconds: float | None = None
+## 9. Ordem de trabalho e dependências
 
+| Ordem | Trabalho | Depende de | Critério para avançar |
+|---|---|---|---|
+| 0 | Incorporar e revisar as cinco correções do Antigravity em PR próprio | PR e CI do Antigravity | Sem sobreposição de arquivos/conflitos; regressões de mídia real aprovadas |
+| 1 | Congelar protocolo editorial, schema de dataset e baseline versionado | 0; mídia autorizada/anotadores | Holdout por fonte, diretrizes e métricas reproduzíveis definidos |
+| 2 | Auditar saída/versão do faster-whisper e desenhar metadados de confiabilidade | 0; 1 | Campos existentes verificados na versão lockada; migração compatível e privacidade local |
+| 3 | Implementar captura/propagação dos metadados ASR e testes, sem alterar score | 2 | Projetos antigos leem sem dados; cache invalidado por versão; revisão humana disponível |
+| 4 | Medir baseline e calibrar estado de incerteza por janela | 1, 3 | Métricas por condições/idioma e custo de falsos alertas aceitos pelo coordenador |
+| 5 | Fazer ablação com alinhamento de áudio (RMS/pico/silêncio) | 0, 1, 4; offsets verificados | Evidência alinhada em fixtures e conjunto autorizado; sem regressão no baseline |
+| 6 | Avaliar evidência visual scdet separada e depois combinada | 5; tempo visual verificado | Ganho reproduzível sobre holdout e orçamento CPU/memória aprovado |
+| 7 | Revisar geração/duração/contexto e reordenar candidatos | 4–6 | Melhoria nas métricas editoriais sem truncamento e sem ultrapassar mídia |
+| 8 | Integrar explicabilidade/controles editoriais na UI | contrato estável e revisão da Issue #6 | Mensagens, acessibilidade, compatibilidade e estados de erro revisados |
 
-class LocalHighlightsRead(BaseModel):
-    transcription_id: str
-    model_name: str
-    ranker: Literal["deterministic", "legacy"] = "deterministic"
-    transcript_fingerprint: str
-    generated_at: str
-    cached: bool = False
-    timestamp_basis: str = "transcript_local_seconds"
-    timeline_alignment: MediaTimelineAlignmentRead | None = None
-    highlights: list[LocalHighlight]
+A qualquer etapa, se a modalidade não melhorar resultado ou custo/latência não for aceitável, conservar o baseline determinístico e deixar a modalidade desativada.
 
+## 10. Riscos, decisões pendentes e critérios de aceite
 
-class ClipMetadataCreate(BaseModel):
-    start_seconds: float = Field(ge=0, allow_inf_nan=False)
-    end_seconds: float = Field(gt=0, allow_inf_nan=False)
-    style: Literal["balanced", "curiosity", "educational", "playful"] = "balanced"
+- **Um falso score alto:** tratar como caso a reproduzir com áudio/transcrição revisados; não presumir alucinação até comparação independente com sinal.
+- **Confiança do ASR mal calibrada:** metadados do decoder são sinais correlacionados, não certeza; usar revisão e métricas seletivas.
+- **Idiomas/code-switching:** evitar thresholds globais ou penalizar automaticamente fala multilíngue.
+- **Direitos e privacidade:** mídia e transcrições permanecem locais; dataset usa somente material autorizado e distribui apenas metadados compatíveis com licenças.
+- **Desalinhamento:** offsets desconhecidos impedem fusão; VFR e múltiplas faixas precisam de cobertura própria antes de ativar evidência.
+- **Desempenho/memória:** análises opcionais, janeladas, cache limitado e canceláveis. Sem benchmarks pesados nesta fase de planejamento.
+- **Compatibilidade:** novos campos são opcionais e versionados; projetos existentes e `context-ranker-v1` seguem legíveis/executáveis.
+- **Subjetividade editorial:** avaliações requerem definições, múltiplos anotadores e documentação de discordância.
 
-    @field_validator("end_seconds")
-    @classmethod
-    def validate_end(cls, value: float, info):
-        start = info.data.get("start_seconds")
-        if start is not None and value <= start:
-            raise ValueError("Metadata interval end must be after its start")
-        return value
+**Para aprovar início da implementação:** revisão deste plano; cinco correções do Antigravity integradas e verificadas; disponibilidade/consentimento de exemplos anotados; contrato de confiabilidade aprovado; benchmark textual baseline executável; aceite de perfis e limites por qualidade/CPU. Até lá, não alterar score nem promover a fusão multimodal.
 
+## Referências técnicas consultadas
 
-class ClipMetadataRead(BaseModel):
-    transcription_id: str
-    start_seconds: float
-    end_seconds: float
-    style: Literal["balanced", "curiosity", "educational", "playful"]
-    model_name: str
-    transcript_fingerprint: str
-    generated_at: str
-    cached: bool = False
-    timeline_alignment: MediaTimelineAlignmentRead | None = None
-    titles: list[str] = Field(min_length=3, max_length=3)
-    description: str
-    hashtags: list[str] = Field(max_length=8)
-    keywords: list[str] = Field(max_length=10)
-    thumbnail_idea: str
-    classification: str
+- [Faster-whisper — estrutura dos segmentos e parâmetros de transcrição](https://github.com/SYSTRAN/faster-whisper/blob/master/faster_whisper/transcribe.py).
+- [Koenecke et al., “Careless Whisper: Speech-to-Text Hallucination Harms”, FAccT 2024](https://doi.org/10.1145/3630106.3658996).
+- [Investigação de alucinações do Whisper induzidas por áudio não falado](https://arxiv.org/abs/2501.11378).
+- [PySceneDetect — licença e distribuição](https://www.scenedetect.com/download/) e [API de detectores](https://www.scenedetect.com/docs/latest/api/detectors.html).
 
+## Implementação de metadados ASR — PR independente
 
-class TranscriptSegmentRevisionRead(BaseModel):
-    revision: int = Field(ge=0)
-    text: str
-    created_at: str
+O Faster Whisper efetivamente travado em `services/api/uv.lock` é `1.2.1`. A
+infraestrutura de captura/persistência está sendo implementada em
+[`docs/ai/asr-metadata.md`](asr-metadata.md), sem alteração dos pesos, da pontuação
+ou do caminho de ranking. O contrato guarda os valores originais disponíveis e sua
+associação ao texto de origem; não os trata como probabilidades calibradas. A
+migração SQLite é aditiva, a coluna é opcional para projetos antigos e a metadata
+fica separada de `segments_json` para preservar os fingerprints atuais.
 
+Esta entrega prepara experimentos de confiabilidade; não implementa thresholds,
+penalidades, calibração, fusão multimodal ou validação editorial em mídia real.
 
-class TranscriptSegmentHistoryRead(BaseModel):
-    transcription_id: str
-    segment_index: int = Field(ge=0)
-    current_revision: int = Field(ge=0)
-    can_undo: bool
-    can_redo: bool
-    revisions: list[TranscriptSegmentRevisionRead]
+## Arquivos auditados
 
+`AGENTS.md`; `README.md`; `ROADMAP.md`; `docs/PROJECT_STATUS.md`; `docs/ai/clip-intelligence-evaluation.md`; `docs/ai/highlights.md`; `docs/ai/media-timeline.md`; `docs/ai/audio-window-metrics.md`; `services/api/app/clip_intelligence_deterministic/{pipeline,candidates,boundaries,contracts,ranker}.py`; `services/api/app/clip_evaluation.py`; `services/api/app/transcription.py`; `services/api/app/schemas.py`.
