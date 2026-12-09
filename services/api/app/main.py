@@ -42,7 +42,7 @@ from . import local_ai
 from .ai_tasks import run_local_highlight_task, run_local_metadata_task
 from .audio_analysis import ANALYZER_VERSION, run_audio_analysis_task
 from .visual_scene_analysis import ANALYZER_VERSION as VISUAL_ANALYZER_VERSION, run_visual_analysis_task
-from .media import MAX_UPLOAD_BYTES, probe_video, render_clip, render_clip_sequence, save_upload
+from .media import MAX_UPLOAD_BYTES, probe_video, render_clip, render_clip_sequence, resolve_output_dimensions, save_upload
 from .transcription import run_transcription_task, setup_error as transcription_setup_error
 from .semantic_search import run_local_semantic_search
 from .task_scheduler import AI_TASK_SCHEDULER, run_ai_task
@@ -2177,6 +2177,8 @@ def create_ass_caption_file(
     highlight_color: str = "#FFFF00",
     transition: str = "cut",
     transition_duration_seconds: float = 0.0,
+    play_res_x: int = 1920,
+    play_res_y: int = 1080,
 ) -> Path:
     with connect() as connection:
         transcript = connection.execute(
@@ -2207,22 +2209,50 @@ def create_ass_caption_file(
             if end <= start:
                 continue
             escaped = text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
-            if highlight_words and isinstance(segment.get("words"), list):
+            if highlight_words and isinstance(segment.get("words"), list) and segment["words"]:
                 karaoke_words: list[str] = []
+                can_use_karaoke = True
                 for word in segment["words"]:
                     if not isinstance(word, dict):
-                        continue
+                        can_use_karaoke = False
+                        break
                     word_text = " ".join(str(word.get("text", "")).split())
                     if not word_text:
                         continue
-                    word_start = max(range_start, float(word.get("start", range_end)))
-                    word_end = min(range_end, float(word.get("end", range_start)))
-                    if word_end <= word_start:
+                    raw_start_val = word.get("start")
+                    raw_end_val = word.get("end")
+                    if (
+                        isinstance(raw_start_val, bool)
+                        or isinstance(raw_end_val, bool)
+                        or not isinstance(raw_start_val, (int, float))
+                        or not isinstance(raw_end_val, (int, float))
+                    ):
+                        can_use_karaoke = False
+                        break
+                    raw_start = float(raw_start_val)
+                    raw_end = float(raw_end_val)
+                    if (
+                        not math.isfinite(raw_start)
+                        or not math.isfinite(raw_end)
+                        or raw_end < raw_start
+                    ):
+                        can_use_karaoke = False
+                        break
+                    if raw_end > raw_start and (raw_end <= range_start or raw_start >= range_end):
                         continue
+                    if raw_end == raw_start and (raw_start < range_start or raw_start > range_end):
+                        continue
+                    word_start = max(range_start, raw_start)
+                    word_end = min(range_end, raw_end)
+                    if word_end <= word_start:
+                        # Zero-duration word inside the clip range cannot be highlighted
+                        # individually without inventing timing; fall back to full segment text.
+                        can_use_karaoke = False
+                        break
                     duration_cs = max(1, int((word_end - word_start) * 100 + 0.5))
                     safe_word = word_text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
                     karaoke_words.append(f"{{\\k{duration_cs}}}{safe_word}")
-                if karaoke_words:
+                if can_use_karaoke and karaoke_words:
                     escaped = " ".join(karaoke_words)
             events.append((offset + start - range_start, offset + end - range_start, escaped))
         if transition == "crossfade" and item is not ranges[-1]:
@@ -2238,8 +2268,12 @@ def create_ass_caption_file(
         whole_seconds, centiseconds = divmod(remainder, 100)
         return f"{hours}:{minutes:02}:{whole_seconds:02}.{centiseconds:02}"
 
-    alignments = {"top": (8, 70), "center": (5, 0), "bottom": (2, 70)}
+    margin_h = max(24, round(play_res_x * 0.06))
+    margin_v_edge = max(24, round(play_res_y * 0.065))
+    alignments = {"top": (8, margin_v_edge), "center": (5, 0), "bottom": (2, margin_v_edge)}
     alignment, margin_v = alignments.get(position, alignments["bottom"])
+    scaled_font_size = max(18, round(font_size * min(play_res_x, play_res_y) / 1080))
+    scaled_outline = max(2, round(4 * min(play_res_x, play_res_y) / 1080))
     def ass_color(value: str) -> str:
         if len(value) != 7 or value[0] != "#" or any(char not in "0123456789abcdefABCDEF" for char in value[1:]):
             raise HTTPException(status_code=422, detail="Caption colors must use #RRGGBB format.")
@@ -2248,14 +2282,14 @@ def create_ass_caption_file(
 
     header = f"""[Script Info]
 ScriptType: v4.00+
-WrapStyle: 2
+WrapStyle: 0
 ScaledBorderAndShadow: yes
-PlayResX: 1920
-PlayResY: 1080
+PlayResX: {play_res_x}
+PlayResY: {play_res_y}
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Arial,{font_size},{ass_color(color)},{ass_color(highlight_color)},&H00000000,&H80000000,-1,0,1,4,1,{alignment},80,80,{margin_v},1
+Style: Default,Arial,{scaled_font_size},{ass_color(color)},{ass_color(highlight_color)},&H00000000,&H80000000,-1,0,1,{scaled_outline},1,{alignment},{margin_h},{margin_h},{margin_v},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"""
@@ -2278,7 +2312,7 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
     with connect() as connection:
         source = connection.execute(
             """
-            SELECT stored_path, duration_seconds, audio_codec
+            SELECT stored_path, duration_seconds, width, height, audio_codec
             FROM media WHERE id = ? AND project_id = ?
             """,
             (media_id, project_id),
@@ -2306,6 +2340,11 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
     subtitle_file = None
     try:
         if payload.burn_captions:
+            play_res_x, play_res_y = resolve_output_dimensions(
+                payload.aspect_ratio,
+                int(source["width"]),
+                int(source["height"]),
+            )
             subtitle_file = create_ass_caption_file(
                 media_id,
                 [{"start_seconds": payload.start_seconds, "end_seconds": payload.end_seconds}],
@@ -2315,6 +2354,8 @@ def create_clip(project_id: str, media_id: str, payload: ClipCreate) -> ClipRead
                 position=payload.caption_position,
                 color=payload.caption_color,
                 highlight_color=payload.caption_highlight_color,
+                play_res_x=play_res_x,
+                play_res_y=play_res_y,
             )
         size_bytes = render_clip(
             Path(source["stored_path"]),
@@ -2400,7 +2441,7 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
     with connect() as connection:
         source = connection.execute(
             """
-            SELECT stored_path, duration_seconds, audio_codec, timeline_alignment_json
+            SELECT stored_path, duration_seconds, width, height, audio_codec, timeline_alignment_json
             FROM media WHERE id = ? AND project_id = ?
             """,
             (media_id, project_id),
@@ -2439,6 +2480,11 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
     subtitle_file = None
     try:
         if payload.burn_captions:
+            play_res_x, play_res_y = resolve_output_dimensions(
+                payload.aspect_ratio,
+                int(source["width"]),
+                int(source["height"]),
+            )
             subtitle_file = create_ass_caption_file(
                 media_id,
                 normalized,
@@ -2450,6 +2496,8 @@ def create_montage(project_id: str, media_id: str, payload: ClipSequenceCreate) 
                 highlight_color=payload.caption_highlight_color,
                 transition=payload.transition,
                 transition_duration_seconds=payload.transition_duration_seconds if payload.transition == "crossfade" else 0.0,
+                play_res_x=play_res_x,
+                play_res_y=play_res_y,
             )
         size_bytes = render_clip_sequence(
             Path(source["stored_path"]),
@@ -2715,10 +2763,12 @@ def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
                         raise invalid("The backup contains an invalid transcript segment.")
                     for word in segment.get("words", []):
                         if (not isinstance(word, dict)
+                            or isinstance(word.get("start"), bool)
+                            or isinstance(word.get("end"), bool)
                             or not isinstance(word.get("start"), (int, float))
                             or not isinstance(word.get("end"), (int, float))
                             or not math.isfinite(word["start"]) or not math.isfinite(word["end"])
-                            or word["start"] < 0 or word["end"] <= word["start"]
+                            or word["start"] < 0 or word["end"] < word["start"]
                             or not isinstance(word.get("text"), str)):
                             raise invalid("The backup contains invalid word timestamps.")
                 history = item.get("edit_history", [])
@@ -2770,6 +2820,16 @@ def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
                     or start < 0 or end <= start
                     or item.get("aspect_ratio") not in {"original", "9:16", "16:9", "1:1"}
                     or item.get("fit_mode", "fit") not in {"fit", "fill"}
+                    or item.get("quality_preset", "standard") not in {"compact", "standard", "high"}
+                    or item.get("transition", "cut") not in {"cut", "crossfade"}
+                    or isinstance(item.get("playback_speed", 1.0), bool)
+                    or not isinstance(item.get("playback_speed", 1.0), (int, float))
+                    or not math.isfinite(item.get("playback_speed", 1.0))
+                    or not 0.5 <= item.get("playback_speed", 1.0) <= 2.0
+                    or isinstance(item.get("transition_duration_seconds", 0.0), bool)
+                    or not isinstance(item.get("transition_duration_seconds", 0.0), (int, float))
+                    or not math.isfinite(item.get("transition_duration_seconds", 0.0))
+                    or not 0 <= item.get("transition_duration_seconds", 0.0) <= 1.0
                     or not isinstance(item.get("focal_x", 0.5), (int, float))
                     or not math.isfinite(item.get("focal_x", 0.5)) or not 0 <= item.get("focal_x", 0.5) <= 1
                     or not isinstance(item.get("focal_y", 0.5), (int, float))
@@ -2904,12 +2964,15 @@ def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
                 connection.execute(
                     """INSERT INTO clips (
                         id, project_id, media_id, start_seconds, end_seconds, aspect_ratio,
-                        fit_mode, focal_x, focal_y, output_path, size_bytes, created_at, segments_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        fit_mode, focal_x, focal_y, output_path, size_bytes, created_at, segments_json,
+                        playback_speed, quality_preset, transition, transition_duration_seconds
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (clip_ids[item["id"]], project_id, media_ids[item["media_id"]],
                      item["start_seconds"], item["end_seconds"], item["aspect_ratio"],
                      item.get("fit_mode", "fit"), item.get("focal_x", 0.5), item.get("focal_y", 0.5),
-                     str(clip_targets[item["id"]]), item["size_bytes"], item.get("created_at", now), segments),
+                     str(clip_targets[item["id"]]), item["size_bytes"], item.get("created_at", now), segments,
+                     item.get("playback_speed", 1.0), item.get("quality_preset", "standard"),
+                     item.get("transition", "cut"), item.get("transition_duration_seconds", 0.0)),
                 )
             for item in drafts:
                 connection.execute(
@@ -2960,7 +3023,8 @@ def backup_project(project_id: str) -> FileResponse:
         clip_rows = connection.execute(
             """
             SELECT id, media_id, start_seconds, end_seconds, aspect_ratio, fit_mode, focal_x, focal_y,
-                   size_bytes, created_at, segments_json, output_path
+                   size_bytes, created_at, segments_json, playback_speed, quality_preset, transition,
+                   transition_duration_seconds, output_path
             FROM clips WHERE project_id = ? ORDER BY created_at
             """,
             (project_id,),

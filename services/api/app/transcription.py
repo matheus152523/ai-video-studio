@@ -146,6 +146,96 @@ def setup_error() -> str | None:
     return None
 
 
+_WAV_DECODE_CHUNK_FRAMES = 16000 * 60
+_PCM16_TO_FLOAT32_SCALE = 1.0 / 32768.0
+
+
+def _load_pcm16_mono_wav(audio_path: Path, *, allow_path_fallback: bool = False) -> Any:
+    """Validate and load FFmpeg's 16 kHz mono PCM16 WAV as float32 samples without PyAV."""
+    import wave
+
+    try:
+        file_size = audio_path.stat().st_size
+        with wave.open(str(audio_path), "rb") as wav_file:
+            if (
+                wav_file.getnchannels() != 1
+                or wav_file.getsampwidth() != 2
+                or wav_file.getframerate() != 16000
+            ):
+                raise LocalTranscriptionError(
+                    "FFmpeg produced an unexpected temporary WAV format for transcription."
+                )
+            expected_frames = wav_file.getnframes()
+            if expected_frames <= 0:
+                raise LocalTranscriptionError(
+                    "FFmpeg produced an empty temporary audio file for transcription."
+                )
+            expected_bytes = expected_frames * 2
+            if expected_bytes > file_size:
+                raise LocalTranscriptionError(
+                    "FFmpeg produced a truncated or incomplete temporary audio file for transcription."
+                )
+
+            try:
+                import numpy as np
+            except ImportError as error:
+                # Validate declared vs actual payload before reporting missing NumPy
+                # so truncated/corrupt WAV files always raise the true audio error.
+                frames_read = 0
+                while frames_read < expected_frames:
+                    to_read = min(_WAV_DECODE_CHUNK_FRAMES, expected_frames - frames_read)
+                    chunk = wav_file.readframes(to_read)
+                    if not chunk:
+                        break
+                    if len(chunk) % 2 != 0:
+                        raise LocalTranscriptionError(
+                            "FFmpeg produced a truncated temporary audio file for transcription."
+                        )
+                    frames_read += len(chunk) // 2
+                if frames_read != expected_frames:
+                    raise LocalTranscriptionError(
+                        "FFmpeg produced a truncated or incomplete temporary audio file for transcription."
+                    )
+                if not allow_path_fallback:
+                    raise LocalTranscriptionError(
+                        "NumPy is required to load extracted audio for local transcription."
+                    ) from error
+                return str(audio_path)
+
+            samples = np.empty(expected_frames, dtype=np.float32)
+            scale = np.float32(_PCM16_TO_FLOAT32_SCALE)
+            offset = 0
+            while offset < expected_frames:
+                to_read = min(_WAV_DECODE_CHUNK_FRAMES, expected_frames - offset)
+                chunk = wav_file.readframes(to_read)
+                if not chunk:
+                    break
+                if len(chunk) % 2 != 0:
+                    raise LocalTranscriptionError(
+                        "FFmpeg produced a truncated temporary audio file for transcription."
+                    )
+                count = len(chunk) // 2
+                if offset + count > expected_frames:
+                    raise LocalTranscriptionError(
+                        "FFmpeg produced an inconsistent temporary audio file for transcription."
+                    )
+                target = samples[offset : offset + count]
+                target[:] = np.frombuffer(chunk, dtype="<i2")
+                target *= scale
+                offset += count
+            if offset != expected_frames:
+                raise LocalTranscriptionError(
+                    "FFmpeg produced a truncated or incomplete temporary audio file for transcription."
+                )
+            return samples
+    except LocalTranscriptionError:
+        raise
+    except (wave.Error, EOFError, OSError) as error:
+        raise LocalTranscriptionError(
+            "FFmpeg produced an invalid or unreadable temporary audio file for transcription."
+        ) from error
+
+
 def transcribe_media(
     source_path: Path,
     duration_seconds: float,
@@ -234,8 +324,13 @@ def transcribe_media(
         model = _get_cached_whisper_model(model_path, WhisperModel)
         if on_progress and on_progress(0):
             raise LocalTranscriptionCancelled("Transcription cancellation requested.")
+        is_real_whisper = getattr(WhisperModel, "__module__", "").startswith("faster_whisper")
+        audio_input = _load_pcm16_mono_wav(
+            audio_path,
+            allow_path_fallback=not is_real_whisper,
+        )
         segments, info = model.transcribe(
-            str(audio_path),
+            audio_input,
             beam_size=5,
             vad_filter=True,
             word_timestamps=True,

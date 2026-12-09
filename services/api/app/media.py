@@ -287,6 +287,24 @@ def save_upload(upload: UploadFile, project_id: str) -> dict[str, object]:
 
 
 MAX_CLIP_SECONDS = 300
+OUTPUT_DIMENSIONS: dict[str, tuple[int, int]] = {
+    "9:16": (720, 1280),
+    "16:9": (1280, 720),
+    "1:1": (1080, 1080),
+}
+
+
+def resolve_output_dimensions(
+    aspect_ratio: str,
+    source_width: int,
+    source_height: int,
+) -> tuple[int, int]:
+    """Return rendered output dimensions for a target aspect ratio."""
+    if aspect_ratio in OUTPUT_DIMENSIONS:
+        return OUTPUT_DIMENSIONS[aspect_ratio]
+    if aspect_ratio == "original":
+        return max(1, int(source_width)), max(1, int(source_height))
+    raise HTTPException(status_code=422, detail="Unsupported output aspect ratio.")
 
 
 def _framing_filter(width: int, height: int, fit_mode: str, focal_x: float, focal_y: float) -> str:
@@ -383,8 +401,7 @@ def render_clip(
         raise HTTPException(status_code=422, detail="Clip times must be finite numbers.")
     if start_seconds < 0 or end_seconds <= start_seconds:
         raise HTTPException(status_code=422, detail="Clip end must be after its start.")
-    output_sizes = {"9:16": (720, 1280), "16:9": (1280, 720), "1:1": (1080, 1080)}
-    if aspect_ratio != "original" and aspect_ratio not in output_sizes:
+    if aspect_ratio != "original" and aspect_ratio not in OUTPUT_DIMENSIONS:
         raise HTTPException(status_code=422, detail="Unsupported output aspect ratio.")
     if end_seconds - start_seconds > MAX_CLIP_SECONDS:
         raise HTTPException(
@@ -413,7 +430,7 @@ def render_clip(
     temporary_path = destination.with_name(f".{destination.stem}.partial.mp4")
     temporary_path.unlink(missing_ok=True)
 
-    width_height = output_sizes.get(aspect_ratio)
+    width_height = OUTPUT_DIMENSIONS.get(aspect_ratio)
     video_filter = None
     if width_height:
         width, height = width_height
@@ -518,8 +535,7 @@ def render_clip_sequence(
         raise HTTPException(status_code=422, detail="Media timestamp origin must be finite.")
     if not math.isfinite(playback_speed) or not 0.5 <= playback_speed <= 2.0:
         raise HTTPException(status_code=422, detail="Playback speed must be between 0.5 and 2.0.")
-    output_sizes = {"9:16": (720, 1280), "16:9": (1280, 720), "1:1": (1080, 1080)}
-    if aspect_ratio != "original" and aspect_ratio not in output_sizes:
+    if aspect_ratio != "original" and aspect_ratio not in OUTPUT_DIMENSIONS:
         raise HTTPException(status_code=422, detail="Unsupported output aspect ratio.")
     if not 2 <= len(segments) <= 30:
         raise HTTPException(status_code=422, detail="A montage requires 2 to 30 intervals.")
@@ -617,7 +633,7 @@ def render_clip_sequence(
         filters.append(f"{''.join(f'[{label}]' for label in audio_labels)}concat=n={len(normalized)}:v=0:a=1[acat]")
         audio_label = "acat"
 
-    width_height = output_sizes.get(aspect_ratio)
+    width_height = OUTPUT_DIMENSIONS.get(aspect_ratio)
     final_video_filter = _framing_filter(*width_height, fit_mode, focal_x, focal_y) if width_height else "setsar=1"
     if subtitle_file:
         final_video_filter = f"{final_video_filter},{_subtitles_filter(subtitle_file)}"

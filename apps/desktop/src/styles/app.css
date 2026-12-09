@@ -106,7 +106,11 @@ footer { margin-top: 52px; color: var(--color-text-subtle); font-size: 11px; tex
 .clip-results h3 { margin-bottom: 12px; font-size: 14px; }
 .muted { margin: 0; color: var(--color-text-subtle); font-size: 12px; }
 .clip-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.clip-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--color-surface-raised); color: var(--color-text-muted); font-size: 12px; }
+.clip-list li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 12px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--color-surface-raised); color: var(--color-text-muted); font-size: 12px; }
+.clip-preview { min-width: 0; max-width: 100%; }
+.clip-preview[open] { flex: 1 1 100%; order: 10; }
+.clip-preview summary { cursor: pointer; color: var(--color-accent); font-size: 12px; }
+.clip-preview video { display: block; max-width: min(100%, 360px); max-height: 420px; width: auto; height: auto; margin-top: 10px; border-radius: var(--radius-sm); background: #050607; }
 
 .transcription-action { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 13px; }
 .transcription-action span { color: var(--color-text-muted); font-size: 11px; }
