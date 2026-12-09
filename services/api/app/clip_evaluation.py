@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+from collections import Counter, defaultdict
+from typing import Any
 
 
 def temporal_iou(left: dict, right: dict) -> float:
@@ -64,4 +66,197 @@ def evaluate_intervals(
         "matching": "ranked greedy one-to-one",
         "at_k": results,
     }
+
+
+def validate_dataset(dataset: dict[str, Any]) -> list[str]:
+    """Validate evaluation dataset v1. Returns all human-readable errors."""
+    errors: list[str] = []
+    if not isinstance(dataset, dict):
+        return ["dataset must be an object"]
+    if dataset.get("schema_version") != 1:
+        errors.append("schema_version must be 1")
+    if not isinstance(dataset.get("dataset_id"), str) or not dataset["dataset_id"].strip():
+        errors.append("dataset_id must be a non-empty string")
+    if dataset.get("timebase") != "player_presentation_seconds":
+        errors.append("timebase must be player_presentation_seconds")
+    sources = dataset.get("sources")
+    cases = dataset.get("cases")
+    systems = dataset.get("systems")
+    if not isinstance(sources, list) or not isinstance(cases, list) or not isinstance(systems, list):
+        return errors + ["sources, systems, and cases must be arrays"]
+    source_map: dict[str, dict] = {}
+    groups: dict[str, str] = {}
+    for i, source in enumerate(sources):
+        if not isinstance(source, dict):
+            errors.append(f"sources[{i}] must be an object")
+            continue
+        sid = source.get("source_id")
+        if not isinstance(sid, str) or not sid or sid in source_map:
+            errors.append(f"sources[{i}].source_id must be unique and non-empty")
+            continue
+        source_map[sid] = source
+        for key in ("source_group_id", "partition", "license"):
+            if not isinstance(source.get(key), str) or not source[key].strip():
+                errors.append(f"sources[{i}].{key} must be a non-empty string")
+        duration = source.get("duration_seconds")
+        if not isinstance(duration, (int, float)) or isinstance(duration, bool) or not math.isfinite(duration) or duration <= 0:
+            errors.append(f"sources[{i}].duration_seconds must be finite and positive")
+        group = source.get("source_group_id")
+        part = source.get("partition")
+        if not isinstance(part, str) or part not in {"train", "validation", "test", "exploratory"}:
+            errors.append(f"sources[{i}].partition is not a supported split")
+        if isinstance(group, str) and isinstance(part, str):
+            prior = groups.setdefault(group, part)
+            if prior != part:
+                errors.append(f"source_group_id {group!r} leaks across partitions")
+    system_ids: set[str] = set()
+    for i, system in enumerate(systems):
+        if not isinstance(system, dict):
+            errors.append(f"systems[{i}] must be an object")
+            continue
+        sid = system.get("system_id")
+        if not isinstance(sid, str) or not sid or sid in system_ids:
+            errors.append(f"systems[{i}].system_id must be unique and non-empty")
+        else:
+            system_ids.add(sid)
+        for key in ("name", "version", "code_digest", "license"):
+            if not isinstance(system.get(key), str) or not system[key].strip():
+                errors.append(f"systems[{i}].{key} must be a non-empty string")
+        if system.get("model_name") and not system.get("model_digest"):
+            errors.append(f"systems[{i}].model_digest is required when model_name is set")
+        if not isinstance(system.get("parameters", {}), dict):
+            errors.append(f"systems[{i}].parameters must be an object")
+    case_ids: set[str] = set()
+    for i, case in enumerate(cases):
+        prefix = f"cases[{i}]"
+        if not isinstance(case, dict):
+            errors.append(f"{prefix} must be an object")
+            continue
+        cid = case.get("case_id")
+        if not isinstance(cid, str) or not cid or cid in case_ids:
+            errors.append(f"{prefix}.case_id must be unique and non-empty")
+        else:
+            case_ids.add(cid)
+        source_id = case.get("source_id")
+        source = source_map.get(source_id) if isinstance(source_id, str) else None
+        if source is None:
+            errors.append(f"{prefix}.source_id does not reference a declared source")
+        duration = source.get("duration_seconds") if source else None
+        for list_name in ("candidates", "references"):
+            records = case.get(list_name)
+            if not isinstance(records, list):
+                errors.append(f"{prefix}.{list_name} must be an array")
+                continue
+            seen: set[str] = set()
+            ranks: set[tuple[str, int]] = set()
+            for j, item in enumerate(records):
+                where = f"{prefix}.{list_name}[{j}]"
+                if not isinstance(item, dict):
+                    errors.append(f"{where} must be an object")
+                    continue
+                iid = item.get("id")
+                if not isinstance(iid, str) or not iid or iid in seen:
+                    errors.append(f"{where}.id must be unique and non-empty")
+                else:
+                    seen.add(iid)
+                for field in ("start_seconds", "end_seconds"):
+                    value = item.get(field)
+                    if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value):
+                        errors.append(f"{where}.{field} must be finite")
+                start, end = item.get("start_seconds"), item.get("end_seconds")
+                if isinstance(start, (int, float)) and isinstance(end, (int, float)):
+                    if start < 0 or end <= start or (duration is not None and end > duration):
+                        errors.append(f"{where} interval must be positive and within source duration")
+                if list_name == "candidates":
+                    system_id, rank = item.get("system_id"), item.get("rank")
+                    if not isinstance(system_id, str) or system_id not in system_ids:
+                        errors.append(f"{where}.system_id is undeclared")
+                    if not isinstance(rank, int) or isinstance(rank, bool) or rank < 1:
+                        errors.append(f"{where}.rank must be a positive integer")
+                    elif (system_id, rank) in ranks:
+                        errors.append(f"{where} has a duplicate system/rank")
+                    else:
+                        ranks.add((system_id, rank))
+                grade = item.get("relevance_grade")
+                if grade is not None and (not isinstance(grade, int) or isinstance(grade, bool) or grade not in range(4)):
+                    errors.append(f"{where}.relevance_grade must be an integer from 0 to 3")
+        annotations = case.get("annotations", [])
+        if not isinstance(annotations, list):
+            errors.append(f"{prefix}.annotations must be an array")
+            continue
+        for j, annotation in enumerate(annotations):
+            if not isinstance(annotation, dict) or not isinstance(annotation.get("annotator_id"), str):
+                errors.append(f"{prefix}.annotations[{j}] needs annotator_id")
+                continue
+            ratings = annotation.get("candidate_ratings", {})
+            if not isinstance(ratings, dict):
+                errors.append(f"{prefix}.annotations[{j}].candidate_ratings must be an object")
+            elif any(not isinstance(g, int) or isinstance(g, bool) or g not in range(4) for g in ratings.values()):
+                errors.append(f"{prefix}.annotations[{j}] ratings must be integers from 0 to 3")
+            elif not {key for key in ratings} <= {
+                item.get("id") for item in case.get("candidates", []) if isinstance(item, dict)
+            }:
+                errors.append(f"{prefix}.annotations[{j}] refers to an unknown candidate")
+    return errors
+
+
+def evaluate_ranked_case(candidates: list[dict], references: list[dict], *, k_values=(1, 3, 5), iou_threshold=0.5) -> dict:
+    """Evaluate ranked proposals against adjudicated references with unique matching."""
+    ordered = sorted(candidates, key=lambda c: (c.get("rank", 10**9), c["id"]))
+    refs = sorted(references, key=lambda r: r["id"])
+    result = evaluate_intervals(ordered, refs, k_values=tuple(k_values), iou_threshold=iou_threshold)
+    at_k = result["at_k"]
+    for k in k_values:
+        selected = ordered[:k]
+        remaining = set(range(len(refs)))
+        matches = []
+        dcg = 0.0
+        for rank, candidate in enumerate(selected, 1):
+            options = [(temporal_iou(candidate, refs[idx]), idx) for idx in remaining]
+            overlap, idx = max(options, default=(0.0, -1))
+            if idx >= 0 and overlap >= iou_threshold:
+                remaining.remove(idx)
+                matches.append((candidate, refs[idx], overlap))
+            gain = 2 ** int(candidate.get("relevance_grade", 0)) - 1
+            dcg += gain / math.log2(rank + 1)
+        ideal = sorted((int(c.get("relevance_grade", 0)) for c in candidates), reverse=True)[:k]
+        idcg = sum((2**grade - 1) / math.log2(rank + 1) for rank, grade in enumerate(ideal, 1))
+        errors = [{
+            "start_absolute_error_seconds": abs(c["start_seconds"] - r["start_seconds"]),
+            "end_absolute_error_seconds": abs(c["end_seconds"] - r["end_seconds"]),
+            "duration_absolute_error_seconds": abs((c["end_seconds"] - c["start_seconds"]) - (r["end_seconds"] - r["start_seconds"])),
+        } for c, r, _ in matches]
+        at_k[str(k)].update({
+            "ndcg_at_k": dcg / idcg if idcg else None,
+            "boundary_errors": {
+                key: (sum(row[key] for row in errors) / len(errors) if errors else None)
+                for key in ("start_absolute_error_seconds", "end_absolute_error_seconds", "duration_absolute_error_seconds")
+            },
+            "false_positives": len(selected) - len(matches),
+            "false_negatives": len(remaining),
+        })
+    return result
+
+
+def nominal_agreement(annotations: list[dict]) -> dict:
+    """Compute Krippendorff's alpha for exact nominal relevance grades."""
+    units: dict[str, list[int]] = defaultdict(list)
+    for annotation in annotations:
+        for candidate_id, grade in annotation.get("candidate_ratings", {}).items():
+            if isinstance(grade, int) and not isinstance(grade, bool) and grade in range(4):
+                units[candidate_id].append(grade)
+    units = {key: values for key, values in units.items() if len(values) >= 2}
+    pairs = sum(len(v) * (len(v) - 1) for v in units.values())
+    if not pairs:
+        return {"metric": "krippendorff_alpha_nominal_exact_grade", "alpha": None, "units": len(units), "paired_ratings": 0}
+    disagreements = sum(sum(a != b for a in values for b in values) for values in units.values())
+    observed = disagreements / pairs
+    counts = Counter(value for values in units.values() for value in values)
+    total = sum(counts.values())
+    expected = 1 - sum(count * (count - 1) for count in counts.values()) / (total * (total - 1)) if total > 1 else 0.0
+    # Alpha is undefined when expected disagreement is zero, even if all ratings agree.
+    alpha = 1 - observed / expected if expected else None
+    raw_pairs = sum(1 for values in units.values() for i, a in enumerate(values) for b in values[i + 1:])
+    raw_agreement = (sum(sum(a == b for i, a in enumerate(values) for b in values[i + 1:]) for values in units.values()) / raw_pairs) if raw_pairs else None
+    return {"metric": "krippendorff_alpha_nominal_exact_grade", "alpha": alpha, "units": len(units), "paired_ratings": raw_pairs, "raw_agreement": raw_agreement}
 
