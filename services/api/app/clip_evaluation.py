@@ -229,6 +229,22 @@ def validate_dataset(dataset: dict[str, Any]) -> list[str]:
                         errors.append(f"{where} bounds must be finite numbers")
                     elif start < 0 or end <= start or (duration is not None and end > duration):
                         errors.append(f"{where} interval must be positive and within source duration")
+        if "evaluated_system_ids" in case:
+            evaluated = case["evaluated_system_ids"]
+            if (not isinstance(evaluated, list)
+                    or any(not isinstance(system_id, str) or not system_id for system_id in evaluated)
+                    or len(set(evaluated)) != len(evaluated)):
+                errors.append(f"{prefix}.evaluated_system_ids must be a unique array of system IDs")
+            else:
+                unknown = set(evaluated) - system_ids
+                if unknown:
+                    errors.append(f"{prefix}.evaluated_system_ids contains undeclared systems")
+                candidate_systems = {
+                    item.get("system_id") for item in case.get("candidates", [])
+                    if isinstance(item, dict) and isinstance(item.get("system_id"), str)
+                }
+                if not candidate_systems <= set(evaluated):
+                    errors.append(f"{prefix}.evaluated_system_ids omits a system with recorded candidates")
     return errors
 
 
@@ -298,20 +314,26 @@ def evaluate_case_by_system(
     candidates: list[dict],
     references: list[dict],
     *,
+    evaluated_system_ids: list[str] | None = None,
     k_values=(1, 3, 5),
     iou_threshold=0.5,
 ) -> dict[str, dict]:
-    """Return independent metric sets per declared system; references are shared."""
-    system_ids = sorted({candidate["system_id"] for candidate in candidates})
-    return {
-        system_id: evaluate_ranked_case(
-            [candidate for candidate in candidates if candidate["system_id"] == system_id],
-            references,
-            k_values=k_values,
-            iou_threshold=iou_threshold,
-        )
-        for system_id in system_ids
-    }
+    """Return independent metrics for each evaluated system, including empty output."""
+    candidate_system_ids = {candidate["system_id"] for candidate in candidates}
+    system_ids = sorted(candidate_system_ids | set(evaluated_system_ids or []))
+    results = {}
+    for system_id in system_ids:
+        system_candidates = [candidate for candidate in candidates if candidate["system_id"] == system_id]
+        results[system_id] = {
+            "candidate_count": len(system_candidates),
+            **evaluate_ranked_case(
+                system_candidates,
+                references,
+                k_values=k_values,
+                iou_threshold=iou_threshold,
+            ),
+        }
+    return results
 
 
 def nominal_agreement(annotations: list[dict]) -> dict:
@@ -322,11 +344,17 @@ def nominal_agreement(annotations: list[dict]) -> dict:
             if isinstance(grade, int) and not isinstance(grade, bool) and grade in range(4):
                 units[candidate_id].append(grade)
     units = {key: values for key, values in units.items() if len(values) >= 2}
-    pairs = sum(len(v) * (len(v) - 1) for v in units.values())
-    if not pairs:
+    ratings_count = sum(len(values) for values in units.values())
+    if not ratings_count:
         return {"metric": "krippendorff_alpha_nominal_exact_grade", "alpha": None, "units": len(units), "paired_ratings": 0}
-    disagreements = sum(sum(a != b for a in values for b in values) for values in units.values())
-    observed = disagreements / pairs
+    # Krippendorff's coincidence matrix weights each unit by 1/(n_u - 1).
+    # Without this correction, units with more annotators contribute quadratically
+    # and bias alpha when annotation counts differ between candidates.
+    observed_disagreement = 0.0
+    for values in units.values():
+        unit_count = len(values)
+        observed_disagreement += sum(a != b for a in values for b in values) / (unit_count - 1)
+    observed = observed_disagreement / ratings_count
     counts = Counter(value for values in units.values() for value in values)
     total = sum(counts.values())
     expected = 1 - sum(count * (count - 1) for count in counts.values()) / (total * (total - 1)) if total > 1 else 0.0

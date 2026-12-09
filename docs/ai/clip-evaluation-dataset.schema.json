@@ -77,6 +77,12 @@
       "properties": {
         "case_id": {"type": "string", "minLength": 1},
         "source_id": {"type": "string", "minLength": 1},
+        "evaluated_system_ids": {
+          "type": "array",
+          "description": "Systems that ran for this case, including systems that returned zero candidates. Omit only for legacy datasets with unknown coverage.",
+          "uniqueItems": true,
+          "items": {"type": "string", "minLength": 1}
+        },
         "candidates": {"type": "array", "items": {"$ref": "#/$defs/candidate"}},
         "references": {"type": "array", "items": {"$ref": "#/$defs/interval"}},
         "annotations": {

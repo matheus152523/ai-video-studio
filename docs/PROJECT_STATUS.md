@@ -2,9 +2,15 @@
 
 **Atualizado:** 2026-12-09 (America/Sao_Paulo)
 **Repositório:** [matheus152523/ai-video-studio](https://github.com/matheus152523/ai-video-studio)
-**Main:** `c482448ea6fb0442f1faf4ba748b11c241fa4e61` — PR #30 (Windows First) integrado; inclui PRs #27 e #28.
-**Branch de trabalho:** `antigravity/creator-alpha-real-world-qa`, sincronizada com esse SHA.
-**Estado:** Windows First durante Creator Alpha/Beta; validação real concluída na branch independente; sem release público.
+**Main:** `84ea51134a5678fdaf7e67bdeb4db7bb342704ee` — PRs #31 e #33 integrados; CI pós-merge aprovada nos checks Windows ativos.
+**Branch de trabalho:** `codex/clip-evaluation-alpha-candidate-coverage` — PR #35 aberto; correções independentes da avaliação editorial.
+**Estado:** Windows First durante Creator Alpha/Beta; Antigravity conduz validação instalada independentemente; sem release público.
+
+## Revisão da avaliação editorial
+
+- Auditoria independente do PR #33 encontrou duas lacunas: alfa nominal usava desacordo observado não ponderado por unidade com n de anotadores desigual; casos sem candidatos não distinguiam saída zero de sistema não executado.
+- Correção em branch independente baseada na main `84ea51134a5678fdaf7e67bdeb4db7bb342704ee`. Suíte completa da API: 200 passed, 5 skipped e 1 aviso de depreciação. Skips: 3 testes POSIX, 1 teste opcional sem NumPy no ambiente isolado e 1 fixture de rotação não suportada pelo FFmpeg local. Fixtures de avaliação são sintéticas.
+- Quality run 572, SBOM 388 e Agent Context Packs 131 passaram no SHA 3c2d57b6ce52dc74a60db4f69c3d324761a89a30. API, Desktop, shell Windows, análise visual Windows e WebView2 E2E passaram; Linux/macOS foram skipped pelo Windows First. A execução dos checks do HEAD documental atual está registrada no PR #35. Não houve atualização do ranker nem divulgação de dados editoriais reais.
 
 ## Integrações confirmadas
 

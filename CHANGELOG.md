@@ -11,6 +11,7 @@ Mudanças relevantes do AI Video Studio.
 
 
 ### Corrigido
+- Alfa nominal da avaliação editorial agora usa a ponderação por coincidência de Krippendorff quando candidatos têm números diferentes de anotadores. Datasets podem declarar `evaluated_system_ids` para registrar sistemas executados com zero sugestões; relatórios deixam cobertura desconhecida dos datasets antigos como não reportada.
 - Decodificação da transcrição local agora valida cabeçalho e contagem exata de frames do WAV PCM16 mono 16 kHz extraído pelo FFmpeg e converte em blocos de 60 s diretamente para `float32` via `wave` + `numpy`, corrigindo o erro `TypeError` em `av.open(..., metadata_errors="ignore")` com `av==19.0.2`, rejeitando WAVs truncados e eliminando cópias temporárias desnecessárias de memória.
 - O ranker determinístico e a restauração de backups ZIP passam a aceitar timestamps pontuais de palavras (`start == end`) emitidos pelo Faster Whisper, e backups de projetos passam a preservar `playback_speed`, `quality_preset`, `transition` e `transition_duration_seconds` com compatibilidade para arquivos antigos.
 - Legendas ASS queimadas agora preservam integralmente segmentos com palavras de timestamp pontual (`start == end`) por fallback ao texto completo no modo `caption_word_highlight` (mantendo o karaokê em segmentos válidos), e usam `WrapStyle: 0` com `PlayResX`/`PlayResY` proporcionais à resolução de saída (`9:16`, `1:1`, `16:9`, `original`), evitando omissão ou corte horizontal de texto.

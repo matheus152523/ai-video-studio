@@ -61,6 +61,17 @@ class EvaluationFoundationTests(unittest.TestCase):
         self.assertEqual(report["raw_agreement"], 0.5)
         self.assertIsNotNone(report["alpha"])
 
+    def test_nominal_alpha_uses_coincidence_weighting_for_unequal_annotator_counts(self):
+        # Unit one has two ratings (A,A); unit two has three (A,B,B).
+        # Krippendorff's coincidence weighting yields Do=.4, De=.6, alpha=1/3.
+        result = nominal_agreement([
+            {"candidate_ratings": {"unit-1": 1, "unit-2": 1}},
+            {"candidate_ratings": {"unit-1": 1, "unit-2": 0}},
+            {"candidate_ratings": {"unit-2": 0}},
+        ])
+        self.assertAlmostEqual(result["alpha"], 1 / 3)
+        self.assertEqual(result["paired_ratings"], 4)
+
     def test_missing_pairwise_ratings_have_undefined_alpha(self):
         self.assertIsNone(nominal_agreement([{"candidate_ratings": {"a": 3}}])["alpha"])
 
@@ -206,6 +217,51 @@ class EvaluationFoundationTests(unittest.TestCase):
             self.assertIn("system_id", rows[0])
             self.assertIn(",system-a,", rows[1])
             self.assertIn(",system-b,", rows[2])
+
+    def test_zero_candidate_system_is_evaluated_and_legacy_coverage_is_unreported(self):
+        fixture = FIXTURE.parent / "synthetic-zero-candidate-v1.json"
+        data = json.loads(fixture.read_text(encoding="utf-8"))
+        self.assertEqual(validate_dataset(data), [])
+        report = self._run_report(data)
+        case = report["cases"][0]
+        self.assertEqual(case["evaluated_system_ids"], ["system-a", "system-b"])
+        self.assertEqual(case["unreported_system_ids"], [])
+        empty = case["system_results"]["system-b"]
+        self.assertEqual(empty["candidate_count"], 0)
+        self.assertEqual(empty["at_k"]["1"]["precision_at_k"], 0.0)
+        self.assertEqual(empty["at_k"]["1"]["recall_at_k"], 0.0)
+
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "dataset.json"
+            output, csv_output = Path(temp) / "report.json", Path(temp) / "report.csv"
+            source.write_text(json.dumps(data), encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, "scripts/evaluate_clip_dataset.py", str(source),
+                 "--output", str(output), "--csv", str(csv_output), "--k", "1"],
+                cwd=ROOT, text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            rows = list(csv.DictReader(csv_output.open(encoding="utf-8-sig", newline="")))
+            empty_row = next(row for row in rows if row["system_id"] == "system-b")
+            self.assertEqual(empty_row["evaluation_status"], "evaluated")
+            self.assertEqual(empty_row["candidate_count"], "0")
+            self.assertEqual(empty_row["precision_at_k"], "0.0")
+
+            legacy = copy.deepcopy(data)
+            legacy["cases"][0].pop("evaluated_system_ids")
+            legacy_report = self._run_report(legacy)["cases"][0]
+            self.assertEqual(legacy_report["unreported_system_ids"], ["system-b"])
+            self.assertNotIn("system-b", legacy_report["system_results"])
+
+    def test_evaluated_system_ids_are_validated_and_must_cover_candidates(self):
+        data = json.loads((FIXTURE.parent / "synthetic-zero-candidate-v1.json").read_text(encoding="utf-8"))
+        case = data["cases"][0]
+        case["evaluated_system_ids"] = ["system-a", "system-a"]
+        self.assertTrue(any("unique array" in error for error in validate_dataset(data)))
+        case["evaluated_system_ids"] = ["unknown"]
+        self.assertTrue(any("undeclared systems" in error for error in validate_dataset(data)))
+        case["evaluated_system_ids"] = ["system-b"]
+        self.assertTrue(any("omits a system" in error for error in validate_dataset(data)))
 
     @staticmethod
     def _run_report(dataset):

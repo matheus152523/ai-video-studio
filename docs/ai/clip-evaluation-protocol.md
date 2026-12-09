@@ -46,6 +46,12 @@ rejeita um grupo declarado em mais de uma partição.
   associa cada candidato a no máximo uma referência e cada referência uma vez.
 - Cada system_id é avaliado em uma fila independente, usando as mesmas referências
   adjudicadas; rankings de sistemas diferentes não compartilham posições nem matching.
+- Preencha `evaluated_system_ids` por caso com todos os sistemas que realmente
+  executaram, inclusive quando retornaram zero candidatos. O relatório registra
+  esse resultado com `candidate_count: 0` e métricas de precisão iguais a zero.
+  Se o campo estiver ausente em um dataset antigo, sistemas sem candidatos ficam
+  listados como `unreported_system_ids`/`unreported` no CSV; não é possível inferir
+  se não foram executados ou se não produziram resultados.
 - nDCG@K usa ganho 2^grade - 1 e desconto logarítmico; requer grau humano adjudicado
   em relevance_grade para todos os candidatos do sistema no caso. Se faltar qualquer
   grau, ou se o ganho ideal for zero, nDCG@K é null. Notas individuais não são
@@ -53,6 +59,9 @@ rejeita um grupo declarado em mais de uma partição.
 - Erros absolutos de início, fim e duração são médias em segundos das correspondências.
 - Concordância é alfa de Krippendorff nominal (grau exato 0–3) e concordância bruta,
   por candidato avaliado por ao menos duas pessoas. Não mede concordância temporal.
+  O alfa pondera cada unidade pela quantidade de anotações, conforme a matriz de
+  coincidência; unidades com números distintos de avaliadores não recebem peso
+  quadrático no desacordo observado.
 
 Métricas descrevem o dataset e parâmetros escolhidos, não provam qualidade universal
 ou probabilidade de viralidade. Reporte valores ausentes como null.
@@ -106,13 +115,20 @@ The validator rejects a group assigned to multiple partitions.
 Precision@K divides unique matches by K; Recall@K divides by references. Temporal
 IoU measures overlap. Ranked greedy matching assigns each candidate and reference
 at most once, independently for each system_id while sharing the case references.
+Set `evaluated_system_ids` on each case to every system that actually ran, including
+systems that returned no candidates. Their report entries have `candidate_count: 0`
+and zero precision. In legacy datasets without this field, systems without candidate
+records are listed as `unreported_system_ids` in JSON and `unreported` in CSV; the
+report cannot infer whether those systems did not run or returned no results.
 nDCG@K uses gain 2^grade - 1 and logarithmic discount; every candidate from that
 system in the case must have an adjudicated human relevance_grade. If any grade is
 missing, or ideal gain is zero, nDCG@K is null. Individual ratings are not aggregated
 automatically. Boundary metrics are mean absolute start, end, and duration
 errors in seconds over matched pairs. Agreement reports nominal exact-grade
 Krippendorff alpha and raw agreement for candidates rated by at least two people;
-it does not measure interval-boundary agreement.
+it does not measure interval-boundary agreement. Alpha weights each unit by its
+annotation count using the coincidence matrix, so units with different annotator
+counts do not receive quadratic weight in observed disagreement.
 
 Metrics describe this dataset and its chosen parameters; they are not universal
 quality claims or virality probabilities. Missing values are null.
