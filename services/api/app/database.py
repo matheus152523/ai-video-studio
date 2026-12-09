@@ -194,6 +194,11 @@ def initialize_database() -> None:
             )
             """
         )
+        transcription_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(transcriptions)")
+        }
+        if "asr_metadata_json" not in transcription_columns:
+            connection.execute("ALTER TABLE transcriptions ADD COLUMN asr_metadata_json TEXT")
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_transcriptions_media ON transcriptions(media_id, created_at DESC)"
         )

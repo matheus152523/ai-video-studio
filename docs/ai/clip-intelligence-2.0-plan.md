@@ -1,7 +1,7 @@
 # AI Clip Intelligence 2.0 — plano técnico
 
-**Estado:** proposta para revisão; nenhuma alteração no ranker de produção foi feita.  
-**Base auditada:** `main` em `c482448ea6fb0442f1faf4ba748b11c241fa4e61` (PR #30 integrado).  
+**Estado:** plano técnico aprovado; avaliação editorial (PR #33) integrada e persistência ASR em revisão independente. Nenhuma alteração no ranker de produção foi feita.
+**Base auditada nesta etapa:** `main` em `84ea51134a5678fdaf7e67bdeb4db7bb342704ee`.
 **Escopo:** planejamento e documentação. A implementação fica condicionada à revisão deste plano e à conclusão das cinco correções de mídia real preparadas pelo Antigravity.
 
 ## 1. Resumo executivo
@@ -166,6 +166,19 @@ A qualquer etapa, se a modalidade não melhorar resultado ou custo/latência nã
 - [Koenecke et al., “Careless Whisper: Speech-to-Text Hallucination Harms”, FAccT 2024](https://doi.org/10.1145/3630106.3658996).
 - [Investigação de alucinações do Whisper induzidas por áudio não falado](https://arxiv.org/abs/2501.11378).
 - [PySceneDetect — licença e distribuição](https://www.scenedetect.com/download/) e [API de detectores](https://www.scenedetect.com/docs/latest/api/detectors.html).
+
+## Implementação de metadados ASR — PR independente
+
+O Faster Whisper efetivamente travado em `services/api/uv.lock` é `1.2.1`. A
+infraestrutura de captura/persistência está sendo implementada em
+[`docs/ai/asr-metadata.md`](asr-metadata.md), sem alteração dos pesos, da pontuação
+ou do caminho de ranking. O contrato guarda os valores originais disponíveis e sua
+associação ao texto de origem; não os trata como probabilidades calibradas. A
+migração SQLite é aditiva, a coluna é opcional para projetos antigos e a metadata
+fica separada de `segments_json` para preservar os fingerprints atuais.
+
+Esta entrega prepara experimentos de confiabilidade; não implementa thresholds,
+penalidades, calibração, fusão multimodal ou validação editorial em mídia real.
 
 ## Arquivos auditados
 

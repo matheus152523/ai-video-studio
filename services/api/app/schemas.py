@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer
 
 
 class ProjectCreate(BaseModel):
@@ -238,6 +238,38 @@ class TranscriptWord(BaseModel):
     start: float
     end: float
     text: str
+    probability: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+
+    @model_serializer(mode="wrap")
+    def serialize_optional_probability(self, handler):
+        value = handler(self)
+        if "probability" not in self.model_fields_set:
+            value.pop("probability", None)
+        return value
+
+
+class ASRSegmentEvidenceRead(BaseModel):
+    schema_version: Literal[1]
+    source_text_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    timestamp_domain: Literal["transcription_audio_relative_seconds"]
+    raw_timing: dict[str, float]
+    # This map intentionally preserves omitted keys, explicit null, and numeric zero.
+    signals: dict[str, float | None]
+    word_evidence: list[dict[str, object]] = Field(default_factory=list)
+    text_matches_source: bool
+    source_words: list[dict[str, object]] | None = None
+
+
+class ASRProvenanceRead(BaseModel):
+    schema_version: Literal[1]
+    provider: Literal["faster-whisper"]
+    provider_version: str | None
+    model: dict[str, object]
+    model_load_parameters: dict[str, object]
+    decode_parameters: dict[str, object]
+    timestamp_domain: Literal["transcription_audio_relative_seconds"]
+    language: str | None = None
+    language_probability: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
 
 
 class TranscriptSegment(BaseModel):
@@ -245,6 +277,7 @@ class TranscriptSegment(BaseModel):
     end: float
     text: str
     words: list[TranscriptWord] = Field(default_factory=list)
+    asr_metadata: ASRSegmentEvidenceRead | None = None
 
 
 class TranscriptRead(BaseModel):
@@ -256,6 +289,7 @@ class TranscriptRead(BaseModel):
     segments: list[TranscriptSegment]
     created_at: str
     timeline_alignment: MediaTimelineAlignmentRead | None = None
+    asr_provenance: ASRProvenanceRead | None = None
 
 
 class TaskRead(BaseModel):

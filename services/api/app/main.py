@@ -44,6 +44,7 @@ from .audio_analysis import ANALYZER_VERSION, run_audio_analysis_task
 from .visual_scene_analysis import ANALYZER_VERSION as VISUAL_ANALYZER_VERSION, run_visual_analysis_task
 from .media import MAX_UPLOAD_BYTES, probe_video, render_clip, render_clip_sequence, resolve_output_dimensions, save_upload
 from .transcription import run_transcription_task, setup_error as transcription_setup_error
+from .asr_metadata import ASRMetadataError, validate_asr_metadata
 from .semantic_search import run_local_semantic_search
 from .task_scheduler import AI_TASK_SCHEDULER, run_ai_task
 from .schemas import (
@@ -723,19 +724,73 @@ def import_project_media(
 def transcript_from_row(row) -> TranscriptRead:
     import json
 
+    segments = json.loads(row["segments_json"])
+    metadata_raw = row["asr_metadata_json"] if "asr_metadata_json" in row.keys() else None
+    asr_provenance = None
+    if metadata_raw:
+        try:
+            envelope = validate_asr_metadata(json.loads(metadata_raw))
+            if len(envelope["segments"]) != len(segments):
+                raise ASRMetadataError("ASR metadata segment count does not match the transcript.")
+        except (TypeError, ValueError, json.JSONDecodeError) as error:
+            raise HTTPException(status_code=409, detail="Stored ASR metadata is invalid.") from error
+        asr_provenance = {key: value for key, value in envelope.items() if key != "segments"}
+        for index, segment in enumerate(segments):
+            evidence = envelope["segments"][index]
+            source_digest = hashlib.sha256(str(segment.get("text", "")).encode("utf-8")).hexdigest()
+            matches_source = source_digest == evidence["source_text_sha256"]
+            evidence_read = {**evidence, "text_matches_source": matches_source}
+            if matches_source:
+                word_metadata = {word["index"]: word for word in evidence["word_evidence"]}
+                for word_index, word in enumerate(segment.get("words", [])):
+                    item = word_metadata.get(word_index)
+                    if item and "probability" in item:
+                        word["probability"] = item["probability"]
+            else:
+                # Word timestamps and decoder evidence refer to the source text, not
+                # a manually edited replacement. Keep the source evidence available
+                # in the metadata contract but do not present stale words as current.
+                segment["words"] = []
+            segment["asr_metadata"] = evidence_read
+
     return TranscriptRead(
         id=row["id"],
         media_id=row["media_id"],
         language=row["language"],
         language_probability=row["language_probability"],
         model_name=row["model_name"],
-        segments=json.loads(row["segments_json"]),
+        segments=segments,
         created_at=row["created_at"],
         timeline_alignment=(
             MediaTimelineAlignmentRead.model_validate(json.loads(row["timeline_alignment_json"]))
             if row["timeline_alignment_json"] else None
         ),
+        asr_provenance=asr_provenance,
     )
+
+
+def _editable_asr_envelope(raw: str | None, segment_count: int) -> dict | None:
+    if not raw:
+        return None
+    try:
+        envelope = validate_asr_metadata(json.loads(raw))
+        if len(envelope["segments"]) != segment_count:
+            raise ASRMetadataError("ASR metadata segment count does not match the transcript.")
+        return envelope
+    except (TypeError, ValueError, json.JSONDecodeError) as error:
+        raise HTTPException(status_code=409, detail="Stored ASR metadata is invalid.") from error
+
+
+def _preserve_source_words(envelope: dict | None, index: int, segment: dict) -> None:
+    if envelope is None:
+        return
+    evidence = envelope["segments"][index]
+    text_digest = hashlib.sha256(str(segment.get("text", "")).encode("utf-8")).hexdigest()
+    if text_digest == evidence["source_text_sha256"] and segment.get("words") and "source_words" not in evidence:
+        evidence["source_words"] = [
+            {key: word[key] for key in ("start", "end", "text") if key in word}
+            for word in segment["words"]
+        ]
 
 
 def transcript_response(connection, row) -> TranscriptRead:
@@ -1091,7 +1146,8 @@ def list_project_transcriptions(project_id: str) -> list[TranscriptRead]:
         rows = connection.execute(
             """
             SELECT t.id, t.media_id, t.language, t.language_probability,
-                   t.model_name, t.segments_json, t.created_at, m.timeline_alignment_json
+                   t.model_name, t.segments_json, t.asr_metadata_json,
+                   t.created_at, m.timeline_alignment_json
             FROM transcriptions AS t
             JOIN media AS m ON m.id = t.media_id
             WHERE m.project_id = ?
@@ -1231,7 +1287,8 @@ def get_transcription(transcription_id: str) -> TranscriptRead:
         row = connection.execute(
             """
             SELECT t.id, t.media_id, t.language, t.language_probability,
-                   t.model_name, t.segments_json, t.created_at, m.timeline_alignment_json
+                   t.model_name, t.segments_json, t.asr_metadata_json,
+                   t.created_at, m.timeline_alignment_json
             FROM transcriptions AS t JOIN media AS m ON m.id=t.media_id WHERE t.id = ?
             """,
             (transcription_id,),
@@ -1724,7 +1781,8 @@ def subtitle_timestamp(seconds: float, separator: str) -> str:
 def _transcript_edit_response(connection, transcription_id: str) -> TranscriptRead:
     row = connection.execute(
         """SELECT t.id, t.media_id, t.language, t.language_probability,
-                  t.model_name, t.segments_json, t.created_at, m.timeline_alignment_json
+                  t.model_name, t.segments_json, t.asr_metadata_json,
+                  t.created_at, m.timeline_alignment_json
            FROM transcriptions AS t JOIN media AS m ON m.id=t.media_id WHERE t.id = ?""",
         (transcription_id,),
     ).fetchone()
@@ -1738,11 +1796,12 @@ def _move_transcript_segment_revision(
 
     with connect() as connection:
         row = connection.execute(
-            "SELECT segments_json FROM transcriptions WHERE id = ?", (transcription_id,)
+            "SELECT segments_json, asr_metadata_json FROM transcriptions WHERE id = ?", (transcription_id,)
         ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Transcription not found")
         segments = json.loads(row["segments_json"])
+        asr_envelope = _editable_asr_envelope(row["asr_metadata_json"], len(segments))
         if segment_index < 0 or segment_index >= len(segments):
             raise HTTPException(status_code=404, detail="Transcript segment not found")
         state = connection.execute(
@@ -1762,11 +1821,24 @@ def _move_transcript_segment_revision(
         if not revision:
             action = "undo" if direction < 0 else "redo"
             raise HTTPException(status_code=409, detail=f"Nothing to {action} for this segment")
-        segments[segment_index]["text"] = revision["text"]
-        segments[segment_index]["words"] = []
+        segment = segments[segment_index]
+        evidence = asr_envelope["segments"][segment_index] if asr_envelope else None
+        target_digest = hashlib.sha256(str(revision["text"]).encode("utf-8")).hexdigest()
+        if evidence and target_digest == evidence["source_text_sha256"]:
+            segment["text"] = revision["text"]
+            # Keep the legacy edit-history behavior: undo restores the source text
+            # but does not re-enable word-timed editing or affect ranker inputs.
+            # Original words and their evidence stay in the ASR envelope.
+            segment["words"] = []
+        else:
+            _preserve_source_words(asr_envelope, segment_index, segment)
+            segment["text"] = revision["text"]
+            segment["words"] = []
         connection.execute(
-            "UPDATE transcriptions SET segments_json = ? WHERE id = ?",
-            (json.dumps(segments, ensure_ascii=False, separators=(",", ":")), transcription_id),
+            "UPDATE transcriptions SET segments_json = ?, asr_metadata_json = ? WHERE id = ?",
+            (json.dumps(segments, ensure_ascii=False, separators=(",", ":")),
+             json.dumps(asr_envelope, ensure_ascii=False, separators=(",", ":"), allow_nan=False) if asr_envelope else None,
+             transcription_id),
         )
         connection.execute(
             """UPDATE transcript_segment_edit_state SET current_revision = ?
@@ -1790,11 +1862,12 @@ def edit_transcript_segment(
 
     with connect() as connection:
         row = connection.execute(
-            "SELECT segments_json FROM transcriptions WHERE id = ?", (transcription_id,)
+            "SELECT segments_json, asr_metadata_json FROM transcriptions WHERE id = ?", (transcription_id,)
         ).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Transcription not found")
         segments = json.loads(row["segments_json"])
+        asr_envelope = _editable_asr_envelope(row["asr_metadata_json"], len(segments))
         if segment_index < 0 or segment_index >= len(segments):
             raise HTTPException(status_code=404, detail="Transcript segment not found")
         previous_text = str(segments[segment_index].get("text", ""))
@@ -1836,11 +1909,14 @@ def edit_transcript_segment(
                    WHERE transcription_id = ? AND segment_index = ?""",
                 (next_revision, transcription_id, segment_index),
             )
+            _preserve_source_words(asr_envelope, segment_index, segments[segment_index])
             segments[segment_index]["text"] = payload.text
             segments[segment_index]["words"] = []
             connection.execute(
-                "UPDATE transcriptions SET segments_json = ? WHERE id = ?",
-                (json.dumps(segments, ensure_ascii=False, separators=(",", ":")), transcription_id),
+                "UPDATE transcriptions SET segments_json = ?, asr_metadata_json = ? WHERE id = ?",
+                (json.dumps(segments, ensure_ascii=False, separators=(",", ":")),
+                 json.dumps(asr_envelope, ensure_ascii=False, separators=(",", ":"), allow_nan=False) if asr_envelope else None,
+                 transcription_id),
             )
             connection.execute("DELETE FROM local_highlight_cache WHERE transcription_id = ?", (transcription_id,))
         return _transcript_edit_response(connection, transcription_id)
@@ -2932,16 +3008,29 @@ def restore_project_backup(file: UploadFile = File(...)) -> ProjectRead:
                 old_id = item.get("id")
                 if not valid_id(old_id) or old_id in transcript_ids or not isinstance(item.get("segments"), list):
                     raise invalid()
+                asr_metadata = item.get("asr_metadata")
+                if asr_metadata is not None:
+                    try:
+                        asr_metadata = validate_asr_metadata(asr_metadata)
+                        if len(asr_metadata["segments"]) != len(item["segments"]):
+                            raise ASRMetadataError("ASR metadata segment count does not match the transcript.")
+                    except (TypeError, ValueError) as error:
+                        raise invalid("The backup contains invalid ASR metadata.") from error
                 segments_json = json.dumps(item["segments"], ensure_ascii=False)
+                asr_metadata_json = (
+                    json.dumps(asr_metadata, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+                    if asr_metadata is not None else None
+                )
                 new_id = str(uuid4())
                 transcript_ids[old_id] = new_id
                 connection.execute(
                     """INSERT INTO transcriptions (
-                        id, media_id, language, language_probability, model_name, segments_json, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                        id, media_id, language, language_probability, model_name,
+                        segments_json, asr_metadata_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                     (new_id, media_ids[item["media_id"]], item.get("language"),
                      item.get("language_probability"), str(item.get("model_name", "restored")),
-                     segments_json, item.get("created_at", now)),
+                     segments_json, asr_metadata_json, item.get("created_at", now)),
                 )
                 for entry in item.get("edit_history", []):
                     segment_index = entry["segment_index"]
@@ -3040,7 +3129,7 @@ def backup_project(project_id: str) -> FileResponse:
         transcription_rows = connection.execute(
             """
             SELECT t.id, t.media_id, t.language, t.language_probability,
-                   t.model_name, t.segments_json, t.created_at
+                   t.model_name, t.segments_json, t.asr_metadata_json, t.created_at
             FROM transcriptions AS t JOIN media AS m ON m.id = t.media_id
             WHERE m.project_id = ? ORDER BY t.created_at
             """,
@@ -3111,6 +3200,7 @@ def backup_project(project_id: str) -> FileResponse:
             transcript_manifest.append({
                 **{key: row[key] for key in ("id", "media_id", "language", "language_probability", "model_name", "created_at")},
                 "segments": json.loads(row["segments_json"]),
+                "asr_metadata": json.loads(row["asr_metadata_json"]) if row["asr_metadata_json"] else None,
                 "edit_history": list(by_segment.values()),
             })
 

@@ -22,6 +22,7 @@ Mudanças relevantes do AI Video Studio.
 - A CSP do Tauri permite o hostname local usado pelas sessões `Secure` nas requisições da API e na reprodução de mídia do WebView.
 
 ### Adicionado
+- Contrato ASR v1 local para preservar os sinais e timestamps disponíveis do Faster Whisper 1.2.1, parâmetros efetivos de decodificação e proveniência do modelo. Metadados ficam em coluna JSON opcional com migração aditiva; edição manual não herda sinais do texto original. Sem alteração no ranking ou em seus caches. Veja `docs/ai/asr-metadata.md`.
 - Infraestrutura local e versionada para avaliação editorial de cortes: schema v1, protocolo PT/EN, validador, anotação/exportação JSON/CSV e métricas com fixtures artificiais. Não invoca ranker nem modelos e não publica resultados editoriais; veja docs/ai/clip-evaluation-protocol.md.
 - Workflow Windows de E2E com WebdriverIO e WebView2 real, dependências isoladas, lockfile dedicado e auditoria própria, cobrindo sessão da API, importação/reprodução audiovisual sintética, timeline, exportação e sincronização de legendas, downloads autenticados e persistência após reabertura. Veja `docs/testing/tauri-webview2-e2e.md`.
 - Extração e persistência local dos offsets temporais de áudio/vídeo/transcrição, com PTS/time base e origem do player medidos na importação. As respostas de mídia, transcrição e análise expõem o domínio dos timestamps; análises locais são normalizadas para o primeiro sample/frame e o ranking textual continua independente.
