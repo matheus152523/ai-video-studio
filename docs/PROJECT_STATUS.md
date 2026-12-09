@@ -23,7 +23,7 @@ Os ZIPs Debian e macOS também foram comparados aos digests SHA-256 publicados p
 
 Os runtimes são fixados por `.nvmrc`, `services/api/.python-version` e `rust-toolchain.toml`. Python usa `uv.lock` e exports com hashes; npm usa lockfiles desktop e E2E; Rust usa `Cargo.lock`. A SBOM arquiva locks e resultados de auditoria. A resolução de dependências é reproduzível; os binários não são garantidamente idênticos bit a bit entre imagens hosted diferentes.
 
-Os workflows Quality ainda têm três instalações da árvore desktop por `npm install`; a validação desta revisão confirmou que `npm ci` funciona com o lockfile versionado, e uma branch/PR isolada foi aberta para substituir esses comandos. A mudança não altera as dependências.
+O PR [#28](https://github.com/matheus152523/ai-video-studio/pull/28), HEAD `4f4b6d29edca07bbadcc742336d5c8b2e8445f19`, substitui os três `npm install` restantes por `npm ci` com o lockfile desktop existente; as dependências não mudam. A CI do PR passou API, desktop, shells Linux/macOS/Windows, análise visual Windows/macOS, E2E WebView2 Windows, SBOM e Agent Context Packs. `artifact-provenance` foi ignorado pela condição do workflow para eventos de PR; esse job só executa em push para `main`. Testes locais com Node 24.23.0 passaram em `npm ci`, build, 31 testes e auditoria sem vulnerabilidades.
 
 ## Transcrição, recursos e Issue #10
 
