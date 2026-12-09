@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "dataset_id": "synthetic-zero-candidate-v1",
+  "protocol_version": "1.0",
+  "timebase": "player_presentation_seconds",
+  "systems": [
+    {"system_id": "system-a", "name": "Synthetic A", "version": "1", "code_digest": "sha256:a", "license": "synthetic"},
+    {"system_id": "system-b", "name": "Synthetic B", "version": "1", "code_digest": "sha256:b", "license": "synthetic"}
+  ],
+  "sources": [{"source_id": "source-a", "source_group_id": "group-a", "partition": "test", "license": "synthetic only", "duration_seconds": 10}],
+  "cases": [{
+    "case_id": "case-zero-candidate",
+    "source_id": "source-a",
+    "evaluated_system_ids": ["system-a", "system-b"],
+    "candidates": [{"id": "candidate-a", "system_id": "system-a", "rank": 1, "start_seconds": 1, "end_seconds": 4, "relevance_grade": 3}],
+    "references": [{"id": "reference-a", "start_seconds": 1, "end_seconds": 4}],
+    "annotations": []
+  }]
+}
