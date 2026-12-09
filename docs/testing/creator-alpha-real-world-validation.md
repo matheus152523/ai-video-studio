@@ -26,7 +26,7 @@ Como referência externa, o README do [faster-whisper](https://github.com/SYSTRA
 
 ## Evidências já disponíveis
 
-Resultados anteriores no mesmo tree, sem repetição nesta etapa: API **172 aprovados / 4 ignorados**; desktop **31/31** e build aprovado; sidecar e verificação do runtime aprovados. No PR #27, a CI do mesmo tree passou API, desktop, shells Linux/macOS/Windows, análise visual Windows/macOS, SBOM, Context Packs e E2E Tauri/WebView2 Windows. Na execução [Quality da main](https://github.com/matheus152523/ai-video-studio/actions/runs/48200718700), SHA `5b1dd9a0ff42db4c7a434dded8bed373a88d8793`, os jobs API, desktop, shells Windows/Linux/macOS, análise visual Windows/macOS e artifact provenance passaram; `Tauri WebView2 E2E (Windows)` ainda estava em andamento na última consulta. Não foi declarada conclusão da execução.
+Resultados anteriores no mesmo tree, sem repetição nesta etapa: API **172 aprovados / 4 ignorados**; desktop **31/31** e build aprovado; sidecar e verificação do runtime aprovados. No PR #27, a CI do mesmo tree passou API, desktop, shells Linux/macOS/Windows, análise visual Windows/macOS, SBOM, Context Packs e E2E Tauri/WebView2 Windows. A execução [Quality da main](https://github.com/matheus152523/ai-video-studio/actions/runs/48200718700), SHA `5b1dd9a0ff42db4c7a434dded8bed373a88d8793`, concluiu com sucesso: todos os jobs passaram, incluindo `Tauri WebView2 E2E (Windows)`.
 
 As fixtures e benchmarks sintéticos previamente anotados na Issue #11 permanecem referências de processamento, não de transcrição real, qualidade de cortes ou uso de memória por modelo. Não foram repetidos.
 
