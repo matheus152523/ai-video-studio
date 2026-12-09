@@ -1,95 +1,2 @@
-# Estado do projeto
-
-**Atualizado:** 2026-12-08 (America/Sao_Paulo)
-**RepositÃ³rio:** [matheus152523/ai-video-studio](https://github.com/matheus152523/ai-video-studio)
-**Main:** `ffc0a827122394211fda3deb6c76b8df1262384e` â€” PR #23 integrado.
-**Estado:** Creator Alpha integrada para validaÃ§Ã£o; nÃ£o hÃ¡ release pÃºblico.
-
-## IntegraÃ§Ã£o na main
-
-O [PR #23](https://github.com/matheus152523/ai-video-studio/pull/23) foi integrado no commit acima. O cÃ³digo resultante inclui o E2E Tauri/WebView2, lockfiles dos ecossistemas, auditorias/SBOM, cache Faster Whisper com invalidaÃ§Ã£o/expiraÃ§Ã£o, benchmark visual obrigatÃ³rio, autenticaÃ§Ã£o local e correÃ§Ã£o CORS.
-
-## CI e artefatos na main
-
-O Quality run [#537](https://github.com/matheus152523/ai-video-studio/actions/runs/48154935447), no SHA `ffc0a827122394211fda3deb6c76b8df1262384e`, teve oito jobs aprovados e o job `desktop-shell-macos` cancelado antes das etapas. Solicitei a reexecuÃ§Ã£o; o runner iniciou e o job passou. O resultado final do run ficou aprovado, com os nove jobs concluÃ­dos. Os logs do job cancelado inicial retornaram 404; o motivo nÃ£o pÃ´de ser recuperado, portanto ele Ã© classificado como cancelamento de runner/infraestrutura, sem evidÃªncia de falha do cÃ³digo.
-
-TambÃ©m passaram SBOM run [#353](https://github.com/matheus152523/ai-video-studio/actions/runs/48154935372) e Agent Context Packs run [#96](https://github.com/matheus152523/ai-video-studio/actions/runs/48154935618). No Quality: API, desktop, anÃ¡lise visual Windows/macOS, build/instalaÃ§Ã£o Linux, build/instalaÃ§Ã£o MSI Windows, E2E WebView2 Windows e proveniÃªncia do artefato foram aprovados. A proveniÃªncia foi criada para o MSI e `artifact-manifest.json`; isso nÃ£o assina o instalador nem atesta seguranÃ§a contra malware.
-
-O MSI Windows estÃ¡ rotulado `unsigned-internal`, expira em 14 dias e nÃ£o Ã© release. O digest do ZIP (`sha256:85a136a721c8a48034f5251c67981b3bfd40fc6a681a09d5c21a1d7a03999725`) foi comparado ao arquivo baixado. O SHA-256 do MSI extraÃ­do (`c0b276fca9d97b65a471a64454ae1009f3355315592603a54966d27a5dd90ff0`, 110.735.360 bytes) coincidiu com o `artifact-manifest.json`, que aponta commit, run #48154935447, branch `main` e workflow `Quality`. O MSI e os executÃ¡veis foram verificados pela CI como sem assinatura Authenticode. A etapa de atestaÃ§Ã£o do MSI e manifesto terminou com sucesso; nÃ£o foi executada uma verificaÃ§Ã£o independente com `gh attestation verify` neste ambiente.
-
-Os ZIPs Debian e macOS tambÃ©m foram comparados aos digests SHA-256 publicados pelo serviÃ§o de artifacts: `2de7e891a7709cff52eab54419fb8be4fcb6dd2619855dee0b78bc50a44b2c9b` e `29e901b8fb2ebac83b5798719779e0c22d5877297ec2c1a5b73adda53e11922f`. O job Linux instalou e removeu o `.deb`; o job macOS executou `hdiutil verify` e montou o `.dmg` para conferir a presenÃ§a do app. Diferente do MSI, esses dois pacotes nÃ£o tÃªm manifesto interno nem atestaÃ§Ã£o de proveniÃªncia nesta execuÃ§Ã£o; a associaÃ§Ã£o a `main` e ao commit vem dos metadados do run/artifact. NÃ£o hÃ¡ atestaÃ§Ã£o Authenticode ou anÃ¡lise antimalware desses pacotes.
-
-## Reprodutibilidade e cache integrados
-
-Os runtimes sÃ£o fixados por `.nvmrc`, `services/api/.python-version` e `rust-toolchain.toml`. Python usa `uv.lock` e exports com hashes; npm usa lockfiles desktop e E2E; Rust usa `Cargo.lock`. A SBOM arquiva locks e resultados de auditoria. A resoluÃ§Ã£o de dependÃªncias Ã© reproduzÃ­vel; os binÃ¡rios nÃ£o sÃ£o garantidamente idÃªnticos bit a bit entre imagens hosted diferentes.
-
-O PR [#28](https://github.com/matheus152523/ai-video-studio/pull/28) substitui os trÃªs `npm install` restantes por `npm ci` com o lockfile desktop existente; as dependÃªncias nÃ£o mudam. A CI do HEAD validado `a28556bb56916d04dd688050d3b5edfe4f292bd1` passou no Quality [#540](https://github.com/matheus152523/ai-video-studio/actions/runs/48195707840), SBOM [#356](https://github.com/matheus152523/ai-video-studio/actions/runs/48195707831) e Agent Context Packs [#99](https://github.com/matheus152523/ai-video-studio/actions/runs/48195708008): API, desktop, shells Linux/macOS/Windows, anÃ¡lise visual Windows/macOS e E2E WebView2 Windows aprovados. `artifact-provenance` foi ignorado pela condiÃ§Ã£o do workflow para eventos de PR; esse job sÃ³ executa em push para `main`. Testes locais com Node 24.23.0 passaram em `npm ci`, build, 31 testes e auditoria sem vulnerabilidades.
-
-## TranscriÃ§Ã£o, recursos e Issue #10
-
-O trabalho recebido de DeepSeek nÃ£o estava disponÃ­vel para aplicaÃ§Ã£o. Foi implementado um cache local conservador do modelo Faster Whisper: uma instÃ¢ncia reutilizada sob o lock de inferÃªncia, chaveada pelo diretÃ³rio/model files e com expiraÃ§Ã£o por inatividade, liberando referÃªncia e solicitando coleta de lixo. Foram adicionados testes para reutilizaÃ§Ã£o, invalidaÃ§Ã£o por alteraÃ§Ã£o dos pesos e expiraÃ§Ã£o. A inferÃªncia segue no modo CPU/int8 existente e com limite de threads existente.
-
-Ainda nÃ£o hÃ¡ benchmark real no Ryzen 7 5800X/GTX 1660/16 GB. Nenhum ganho de RAM, CPU ou GPU deve ser afirmado. GPU nÃ£o foi habilitada nem validada; impacto do temporizador/expiraÃ§Ã£o e recuperaÃ§Ã£o sob uso prolongado dependem dos testes CI e validaÃ§Ã£o manual.
-
-## SeguranÃ§a e distribuiÃ§Ã£o
-
-O workflow de candidata assinada separa build sem credenciais e assinatura em job posterior sob o ambiente protegido `windows-release-signing`. O YAML exige certificado PFX, senha, publisher e URL RFC 3161, valida cadeia/EKU/assinaturas e atesta o MSI e manifesto. O ambiente protegido sÃ³ Ã© efetivo se aprovadores e segredos estiverem configurados no GitHub; o fluxo ainda nÃ£o foi executado com credenciais reais. Nenhuma proteÃ§Ã£o do Windows foi desativada nem compra/cadastro externo realizado.
-
-Alternativas gratuitas: as [GitHub Artifact Attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations) dÃ£o proveniÃªncia, nÃ£o Authenticode ou reputaÃ§Ã£o SmartScreen; a [Microsoft Store](https://learn.microsoft.com/en-us/windows/apps/publish/partner-center/open-a-developer-account) informa cadastro gratuito pelo novo fluxo de Partner Center, mas exige verificaÃ§Ã£o de identidade e revisÃ£o do app/MSIX; a [SignPath Foundation](https://signpath.org/terms) aceita projetos OSS elegÃ­veis, com critÃ©rios incluindo lanÃ§amento existente e aprovaÃ§Ã£o. O AI Video Studio ainda nÃ£o tem release pÃºblico. Nenhuma candidatura/cadastro foi enviada.
-
-As instruÃ§Ãµes [installation.md](installation.md) explicam runtimes fixos, instalaÃ§Ã£o via locks e verificaÃ§Ã£o SHA-256 do instalador contra o manifesto. Hash confirma integridade em relaÃ§Ã£o ao manifesto obtido; nÃ£o prova autoria se o prÃ³prio manifesto nÃ£o vier de canal confiÃ¡vel.
-
-## Creator Alpha e validaÃ§Ã£o pendente
-
-O fluxo existente tem cobertura automatizada sintÃ©tica para importaÃ§Ã£o, transcriÃ§Ã£o simulada, ranking determinÃ­stico sem Ollama, preview/limites temporais e exportaÃ§Ã£o MP4. Isso nÃ£o substitui uma sessÃ£o manual da interface com Faster Whisper e mÃ­dia do usuÃ¡rio. FFmpeg/ffprobe e pesos locais continuam necessÃ¡rios para os recursos de mÃ­dia/transcriÃ§Ã£o.
-
-- O E2E Tauri/WebView2 de CI passou; testes prÃ¡ticos de reproduÃ§Ã£o e ediÃ§Ã£o em mÃ¡quinas reais continuam atribuÃ­dos ao Copilot conforme Issue #11.
-- Restam validaÃ§Ã£o manual do instalador em Windows limpo, fluxo de ponta a ponta com mÃ­dia autorizada, reproduÃ§Ã£o/GUI e observaÃ§Ã£o de recursos em hardware de referÃªncia.
-- DependÃªncias, licenÃ§as e vulnerabilidades devem ser reportadas a partir dos checks do SHA final, sem extrapolar relatÃ³rios de outros commits.
-- CI sintÃ©tica nÃ£o substitui avaliaÃ§Ã£o manual de mÃ­dia autorizada nem validaÃ§Ã£o em hardware de referÃªncia.
-
-## PrÃ³xima tarefa exata
-
-Revisar o PR de reprodutibilidade aberto por esta auditoria e aguardar a respectiva CI. Depois, concluir os testes prÃ¡ticos de Creator Alpha em Windows sem usar mÃ­dia sem autorizaÃ§Ã£o. A assinatura real continua bloqueada atÃ© existirem credenciais legÃ­timas e aprovaÃ§Ã£o do ambiente; nenhum merge adicional ou release deve ocorrer sem autorizaÃ§Ã£o.
-
-## Comandos para retomar
-
-API, a partir de `services/api`:
-
-```powershell
-uv sync --locked --extra dev
-uv run --locked pytest
-uv run --locked pytest tests/test_transcription_model_cache.py
-```
-
-Desktop, a partir de `apps/desktop`:
-
-```powershell
-npm ci
-npm run build
-npm test
-npm run sidecar:build
-npm run tauri:build
-```
-
-Confirme a versÃ£o selecionada por `.python-version`, `.nvmrc` e `rust-toolchain.toml`. Para validaÃ§Ã£o de mÃ­dia, instale FFmpeg/ffprobe e confirme com `ffmpeg -version` e `ffprobe -version`.
-
-## Registro histÃ³rico da preparaÃ§Ã£o local do PR #25 â€” 2026-12-08
-
-Os resultados abaixo sÃ£o anteriores Ã  integraÃ§Ã£o do PR #23 na `main` e descrevem somente o SHA local indicado; nÃ£o substituem a CI posterior do commit `ffc0a827122394211fda3deb6c76b8df1262384e` registrada acima.
-
-A preparaÃ§Ã£o foi executada em checkout Windows isolado. O cÃ³digo da correÃ§Ã£o da fixture foi testado no commit `52e1385223cc332b9027731e517c5cee1bce6314`; esta atualizaÃ§Ã£o documental nÃ£o altera esse cÃ³digo.
-
-- Python gerenciado pelo uv: 3.13.17; Node portÃ¡til oficial: 24.23.0; uv: 0.13.13; Rust/Cargo jÃ¡ instalados: 1.100.1.
-- API: `uv run --locked --python <python-3.13.17> python -m pytest` â€” 170 aprovados, 4 ignorados, 0 falhas.
-- RegressÃ£o de cancelamento e cache: 4 aprovados.
-- Desktop: `npm test` â€” 31 aprovados; `npm run build` â€” aprovado.
-- SeguranÃ§a Python: `pip-audit` sem vulnerabilidades conhecidas; projeto local nÃ£o publicado no PyPI foi excluÃ­do da auditoria.
-- SeguranÃ§a Node: `npm audit --audit-level=high` â€” 0 vulnerabilidades.
-- Empacotamento do sidecar PyInstaller e verificaÃ§Ã£o de disponibilidade do runtime Faster Whisper â€” aprovados; nenhum peso de modelo foi baixado.
-- Smoke test do sidecar empacotado â€” health respondeu e mutaÃ§Ãµes sem autenticaÃ§Ã£o ou sÃ³ com token de bootstrap retornaram HTTP 401.
-- AplicaÃ§Ã£o Windows Tauri compilada em release. A geraÃ§Ã£o MSI parou nas validaÃ§Ãµes ICE do WiX porque o serviÃ§o Windows Installer nÃ£o estava acessÃ­vel neste ambiente isolado; nenhum serviÃ§o ou polÃ­tica foi alterado.
-- A instalaÃ§Ã£o local de `cargo-audit` foi bloqueada ao compilar a dependÃªncia AWS-LC por erros de includes C; portanto nÃ£o hÃ¡ resultado de auditoria Cargo local. A CI SBOM permanece a fonte para essa verificaÃ§Ã£o.
-- O instalador oficial do Python retornou acesso negado (cÃ³digo Win32 5). O interpretador isolado do uv funcionou diretamente, sem registro global. O Rust fixo foi selecionado sem alterar a instalaÃ§Ã£o local.
-
-No commit testado `52e1385`, Agent Context Packs concluiu com sucesso; Quality e SBOM ainda estavam em execuÃ§Ã£o na Ãºltima consulta daquele momento. Essa pendÃªncia histÃ³rica foi superada pelos resultados do run #537 no SHA integrado descritos acima. Resultados locais nÃ£o substituem CI nem validaÃ§Ã£o E2E Tauri/WebView2 em mÃ¡quinas reais.
+1ëa¡Ñ1qêmŠ‰ËŠwµè	eMìmv‡,üôN$@“I0Q)¶Ô^¦VœyÈZ¯]Â¢{Ş	©ç¢×(÷«µªàºg§¶w°
+«Â+a½©nyú+EêeiÇ­¢Ü©y,¬µé‚…ªÂjyèµÊ'½êí½©nzÚ-Ê—’ÊË^˜(Z¬Jë¢´­®)àšë-mç±iËeÊ‰Şr«iË^®Z'€ŒÍÑ…‘¼‘¼ÁÉ½©•Ñ¼((¨©ÑÕ…±¥é…‘¼è¨¨€ÈÀÈØ´ÄÈ´Àà€¡µ•É¥„½M…½}A…Õ±¼¤(¨©I•Á½Í¥ÓÍÉ¥¼è¨¨mµ…Ñ¡•ÕÌÄÔÈÔÈÌ½…¤µÙ¥‘•¼µÍÑÕ‘¥½t¡¡ÑÑÁÌè¼½¥Ñ¡Õˆ¹½´½µ…Ñ¡•ÕÌÄÔÈÔÈÌ½…¤µÙ¥‘•¼µÍÑÕ‘¥¼¤(¨©5…¥¸è¨¨€ÕˆÅ‘å„Á™˜ĞÉ‘ˆÑŒİ„ĞÌÑ‘‘•á‰•ÌÜÍ„àáàÜäÍ€ƒŠPAH€ŒÈÜ¥¹Ñ•É…‘¼¸(¨©AH€ŒÈàè¨¨mÉ•ÁÉ½‘ÕÑ¥‰¥±¥‘…‘””¥¹Ñ•É‡Ÿ¼…ÑÕ…±¥é…‘…t¡¡ÑÑÁÌè¼½¥Ñ¡Õˆ¹½´½µ…Ñ¡•ÕÌÄÔÈÔÈÌ½…¤µÙ¥‘•¼µÍÑÕ‘¥¼½ÁÕ±°¼Èà¤°‰É…¹ ½‘•à½¹Á´µ¤µ¥¹ÍÑ…±°µÉ•ÁÉ½‘Õ¥‰¥±¥Ñå€°‰…Í”µ…¥¹€¸(¨©ÍÑ…‘¼è¨¨É•…Ñ½È±Á¡„•´Ù…±¥‘‡Ÿ¼¥¹Ñ•É¹„ìÍ•´É•±•…Í”Ãé‰±¥¼¸((ŒŒ%¹Ñ•É‡ŸÕ•Ì½¹™¥Éµ…‘…Ì((´AH€ŒÈÌ™½¤¥¹Ñ•É…‘¼¹„µ…¥¹€•´™™ŒÁ„àÈÜÄÈÈÌäĞÈÄÅ™‘„Í‘•ˆÙŒÜÙˆá‘˜ÄÈØÈÌàÑ•€¸(´AH€ŒÈÜ™½¤¥¹Ñ•É…‘¼•´€ÕˆÅ‘å„Á™˜ĞÉ‘ˆÑŒİ„ĞÌÑ‘‘•á‰•ÌÜÍ„àáàÜäÍ€ì¼µ•É”½µµ¥Ğ¥¹±Õ¤¼½µµ¥Ğ‘”¥µÁ±•µ•¹Ñ‡Ÿ¼€á™™„ÌÔÀĞĞİŒĞİ˜ääÀäÌĞåŒáŒá”ääÀÄÀÔÜÜàÄÈÔå‰€¸(´AH€ŒÈà•ÍÑ…Ù„¹¼M!€ÄÍ™ˆĞÀÔå‘‰ŒÈÅ˜ØÔÕ‰˜Å‘ˆÅ„ÔÌÌÕÙ„ÄÄàÜÅ˜ØÀÕ€°‰…Í•…‘¼¹„µ…¥¸…¹Ñ•É¥½È™™ŒÁ„àÉ€¸‰É…¹ ™½¤…ÑÕ…±¥é…‘„Á½Èµ•É”‘„µ…¥¸€ÕˆÅ‘å…€¹„‰É…¹ ‘”ÑÉ…‰…±¡¼¸=Ì‘½¥ÌÁ…¥Ì‘„Í¥¹É½¹¥é‡Ÿ¼Ï¼¼!…¹Ñ•É¥½È‘¼AH€ŒÈà”¼µ•É”‘„AH€ŒÈÜ¸¥¹Ñ•É‡Ÿ¼»¼•¹½¹ÑÉ½Ô½¹™±¥Ñ½Ìì¹•¹¡Õ´½µµ¥Ğ™½¤‘•Í…ÉÑ…‘¼¸<AH½¹Ñ¥¹Õ„…‰•ÉÑ¼”‘¥É¥¥‘¼„µ…¥¹€¸((ŒŒ½ÉÉ—Ÿ¼‘”¥¹¥¥…±¥é‡Ÿ¼ÁÉ•Í•ÉÙ…‘„()<AH€ŒÈÜ…±Ñ•É„…ÁÁÌ½‘•Í­Ñ½À½ÍÉŒµÑ…ÕÉ¤½Ñ…ÕÉ¤¹½¹˜¹©Í½¹€Á…É„•á•ÕÑ…È¹Á´ÉÕ¸Í¥‘•…Èé‰Õ¥±€˜˜¹Á´ÉÕ¸Ñ…ÕÉ¤é…ÍÍ•ÑÌ€˜˜¹Á´ÉÕ¸‘•Ù€•´‰•™½É••Ù½µµ…¹‘€¸ÍÍ¥´°½Ìƒµ½¹•ÌÏ¼•É…‘½Ì‘”ÍÉŒµÑ…ÕÉ¤½…ÁÀµ¥½¸¹ÍÙ€…¼¥¹¥¥…È•´¡•­½ÕĞ±¥µÁ¼¸<½µ…¹‘¼‰•™½É•	Õ¥±‘½µµ…¹‘€Ñ…µ‹¥´•É„½Ì…ÍÍ•ÑÌ¸‘½Õµ•¹Ñ‡Ÿ¼‘¼‘•Í­Ñ½À‘•ÍÉ•Ù”•ÍÍ”½µÁ½ÉÑ…µ•¹Ñ¼¸Í¥¹É½¹¥é‡Ÿ¼‘”AH€ŒÈàµ…¹Ñ•Ù”…µ‰½Ì½Ì½µ…¹‘½Ì¸((ŒŒI•ÁÉ½‘ÕÑ¥‰¥±¥‘…‘”()IÕ¹Ñ¥µ•Ì™¥á…‘½Ìè9½‘”¹©Ì€ÈĞ¸ÈÌ¸À€¡€¹¹ÙµÉ€¤°AåÑ¡½¸€Ì¸ÄÌ¸ÄÜ€¡Í•ÉÙ¥•Ì½…Á¤¼¹ÁåÑ¡½¸µÙ•ÉÍ¥½¹€¤°IÕÍĞ½…É¼€Ä¸ÄÀÀ¸Ä€¡ÉÕÍĞµÑ½½±¡…¥¸¹Ñ½µ±€¤”ÕØ€À¸ÄÌ¸ÄÌ¹¼İ½É­™±½Ü¸=Ì±½­ÌÙ•ÉÍ¥½¹…‘½Ì¥¹±Õ•´…ÁÁÌ½‘•Í­Ñ½À½Á…­…”µ±½¬¹©Í½¹€°…ÁÁÌ½‘•Í­Ñ½À½”É”½Á…­…”µ±½¬¹©Í½¹€°Í•ÉÙ¥•Ì½…Á¤½ÕØ¹±½­€°•áÁ½ÉÑÌÁ¥À½´¡…Í¡•Ì”…ÁÁÌ½‘•Í­Ñ½À½ÍÉŒµÑ…ÕÉ¤½…É¼¹±½­€¸()AH€ŒÈàÍÕ‰ÍÑ¥ÑÕ¤½ÌÑË©Ì¹Á´¥¹ÍÑ…±±€É•ÍÑ…¹Ñ•Ì¹¼İ½É­™±½ÜEÕ…±¥ÑäÁ½È¹Á´¥€ì»¼…±Ñ•É„Ù•ÉÏÕ•Ì½Ô‘•Á•¹“©¹¥…Ì¸=Ì©½‰ÌÉ”‘”…ÍÍ¥¹…ÑÕÉ„«„ÕÍ…´¹Á´¥€¸((ŒŒ$”Ñ•ÍÑ•ÌƒŠP•Ù¥“©¹¥„Á½È½µµ¥Ğ()9„µ…¥¸€ÕˆÅ‘å„Á™˜ĞÉ‘ˆÑŒİ„ĞÌÑ‘‘•á‰•ÌÜÍ„àáàÜäÍ€°EÕ…±¥Ñä€ŒÔĞÈmÉÕ¸€ĞàÈÀÀÜÄàÜÀÁt¡¡ÑÑÁÌè¼½¥Ñ¡Õˆ¹½´½µ…Ñ¡•ÕÌÄÔÈÔÈÌ½…¤µÙ¥‘•¼µÍÑÕ‘¥¼½…Ñ¥½¹Ì½ÉÕ¹Ì¼ĞàÈÀÀÜÄàÜÀÀ¤°M	=4€ŒÌÔàmÉÕ¸€ĞàÈÀÀÜÄàØÜİt¡¡ÑÑÁÌè¼½¥Ñ¡Õˆ¹½´½µ…Ñ¡•ÕÌÄÔÈÔÈÌ½…¤µÙ¥‘•¼µÍÑÕ‘¥¼½…Ñ¥½¹Ì½ÉÕ¹Ì¼ĞàÈÀÀÜÄàØÜÜ¤”•¹Ğ½¹Ñ•áĞA…­Ì€ŒÄÀÄmÉÕ¸€ĞàÈÀÀÜÄàØÜát¡¡ÑÑÁÌè¼½¥Ñ¡Õˆ¹½´½µ…Ñ¡•ÕÌÄÔÈÔÈÌ½…¤µÙ¥‘•¼µÍÑÕ‘¥¼½…Ñ¥½¹Ì½ÉÕ¹Ì¼ĞàÈÀÀÜÄàØÜà¤Á…ÍÍ…É…´¸EÕ…±¥Ñä…ÁÉ½Ù½ÔA$°‘•Í­Ñ½À°…»…±¥Í”Ù¥ÍÕ…°]¥¹‘½İÌ½µ…=L°Í¡•±±Ì]¥¹‘½İÌ½1¥¹Õà½µ…=L°É]•‰Y¥•ÜÈ]¥¹‘½İÌ”ÁÉ½Ù•¹§©¹¥„¸()Ù…±¥‘‡Ÿ¼…¹Ñ•É¥½È‘¼AH€ŒÈà¹¼M!€ÄÍ™ˆĞÀÔå‘‰ŒÈÅ˜ØÔÕ‰˜Å‘ˆÅ„ÔÌÌÕÙ„ÄÄàÜÅ˜ØÀÕ€Á…ÍÍ½ÔEÕ…±¥Ñä€ŒÔĞÄ°M	=4€ŒÌÔÜ”½¹Ñ•áĞA…­Ì€ŒÄÀÀ¸ÍÍ•ÌÉ•ÍÕ±Ñ…‘½ÌÁ•ÉÑ•¹•´ƒÅÕ•±”M!”€¨©»¼¨¨Ù…±¥‘…´„‰É…¹ ‘•Á½¥Ì‘„Í¥¹É½¹¥é‡Ÿ¼¸=Ì¡•­Ì…ÑÕ…¥Ì‘„‰É…¹ ‘•Ù•´Í•È±¥‘½Ì¹¼AH€ŒÈà”…ÍÍ½¥…‘½Ì…¼!µ…¥ÌÉ••¹Ñ”ì¼©½ˆ‘”ÁÉ½Ù•¹§©¹¥„ƒ¤¥¹½É…‘¼•´•Ù•¹Ñ½Ì‘”AHÁ½È½¹‘§Ÿ¼‘¼İ½É­™±½Ü¸()9¼¡•­½ÕĞ]¥¹‘½İÌ¥Í½±…‘¼°…ÃÍÌ¥¹Ñ•É…È„ƒ…ÉÙ½É”…ÑÕ…±¥é…‘„°9½‘”¹©Ì€ÈĞ¸ÈÌ¸À½¹Á´€ÄÄ¸ÈÄ¸Ìè¹Á´¥€°¹Á´ÉÕ¸Ñ…ÕÉ¤é…ÍÍ•ÑÍ€°¹Á´ÉÕ¸‰Õ¥±‘€”¹Á´Ñ•ÍÑ€Á…ÍÍ…É…´€ ¨¨ÌÄÑ•ÍÑ•Ì¨¨¤ì¹Á´…Õ‘¥Ğ€´µ…Õ‘¥Ğµ±•Ù•°õ¡¥¡€É•Á½ÉÑ½Ôé•É¼ÙÕ±¹•É…‰¥±¥‘…‘•Ì¸<•É…‘½ÈÉ¥½Ô½Ìƒµ½¹•Ì]¥¹‘½İÌ°µ…=L°1¥¹Õà”ÁÁà„Á…ÉÑ¥È‘¼MY¸<Í…¹‘‰½à¥µÁ•‘¥ÔÕµ„Ñ•¹Ñ…Ñ¥Ù„±½…°‘”¹Á´¥€‘•¹ÑÉ¼‘¼¡•­½ÕĞÁÉ¥¹¥Á…°½´AI4ì„¥¹ÍÑ…±‡Ÿ¼”Ù…±¥‘‡Ÿ¼™½É…´É•Á•Ñ¥‘…Ì•´ÍÁ¥„¥Í½±…‘„¸Ñ•¹Ñ…Ñ¥Ù„±½…°‘”¥¹ÍÑ…±…È¼±½­™¥±”ÉÑ…µ‹¥´Ñ•Ù”AI4¹¼Í…¹‘‰½àì¼©½ˆÉ]¥¹‘½İÌ‘„$¥¹ÍÑ…±½Ô…Ì‘•Á•¹“©¹¥…Ì”Á…ÍÍ½Ô¸¥Ğ‘¥™˜€´µ¡•­€Á…ÍÍ½Ô…ÃÍÌ„Í¥¹É½¹¥é‡Ÿ¼¸((ŒŒM•ÕÉ…»„”‘¥ÍÑÉ¥‰Õ§Ÿ¼()<Á¥Á•±¥¹”‘”…ÍÍ¥¹…ÑÕÉ„½¹Ñ¥¹Õ„Í•Á…É…‘¼‘¼‰Õ¥±Í•´É•‘•¹¥…¥Ì”•á¥”…µ‰¥•¹Ñ”ÁÉ½Ñ•¥‘¼°•ÉÑ¥™¥…‘¼Û…±¥‘¼”Ù•É¥™¥‡Ÿ¼ÕÑ¡•¹Ñ¥½‘”¸;¼™½É…´ÕÍ…‘…ÌÉ•‘•¹¥…¥Ì‘”…ÍÍ¥¹…ÑÕÉ„°»¼¡½ÕÙ”ÁÕ‰±¥‡Ÿ¼”½ÌÁ…½Ñ•Ì‘”$½¹Ñ¥¹Õ…´Í•¹‘¼…¹‘¥‘…Ñ½Ì¥¹Ñ•É¹½ÌÍ•´…ÍÍ¥¹…ÑÕÉ„¸Ñ¥Ù¥‘…‘•Ì‘”Ù…±¥‘‡Ÿ¼ÁË…Ñ¥„•´·…ÅÕ¥¹…ÌÉ•…¥ÌÁ•Éµ…¹••´½´¼…•¹Ñ”É•ÍÁ½¹Ï…Ù•°ìÑ•ÍÑ•ÌÍ¥¹Ó¥Ñ¥½Ì»¼ÍÕ‰ÍÑ¥ÑÕ•´•ÍÍ„Ù…±¥‘‡Ÿ¼¸((ŒŒAËÍá¥µ„Ñ…É•™„()Õ…É‘…È”É•Ù¥Í…ÈÑ½‘½Ì½Ì¡•­Ì…ÍÍ½¥…‘½Ì…¼!…ÑÕ…°‘¼AH€ŒÈà¸5…¹Ñ•È¼AH…‰•ÉÑ¼Á…É„É•Ù¥Ï¼¡Õµ…¹„¸;¼¥¹Ñ•É…Èƒ€µ…¥¸¹•´ÁÕ‰±¥…ÈÉ•±•…Í”Í•´…ÕÑ½É¥é‡Ÿ¼¸
