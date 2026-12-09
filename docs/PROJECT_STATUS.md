@@ -3,7 +3,7 @@
 **Atualizado:** 2026-12-09 (America/Sao_Paulo)
 **Repositório:** [matheus152523/ai-video-studio](https://github.com/matheus152523/ai-video-studio)
 **Main:** `84ea51134a5678fdaf7e67bdeb4db7bb342704ee` — PRs #31 e #33 integrados; CI pós-merge aprovada nos checks Windows ativos.
-**Branch de trabalho:** `codex/clip-intelligence-2-asr-metadata` (PR independente em preparação sobre a main acima).
+**Branch de trabalho:** `codex/clip-intelligence-2-asr-metadata` — PR #34 aberto sobre a main acima; CI do HEAD atual pendente.
 **Estado:** Windows First durante Creator Alpha/Beta; Antigravity conduz validação instalada independentemente; sem release público.
 
 ## Persistência de metadados ASR — em revisão
@@ -11,7 +11,7 @@
 - Faster Whisper está fixado em `1.2.1` por `services/api/uv.lock`. A implementação atual captura sinais de segmentos/palavras, tempos brutos no domínio de áudio da transcrição e parâmetros efetivos; não altera o ranker, os scores ou os fingerprints dos caches existentes.
 - O envelope versionado fica em `transcriptions.asr_metadata_json`, coluna SQLite nullable aditiva; projetos e backups antigos restauram sem metadados. Edições mantêm a evidência ligada ao hash do texto ASR original; undo/redo recuperam palavras apenas quando o texto volta a corresponder.
 - CI main Quality #567: API, Desktop, shell Windows, visual analysis Windows, WebView2 E2E Windows e artifact-provenance aprovados; Linux/macOS ficaram skipped pela estratégia Windows First. SBOM #383 e Agent Context Packs #126 passaram no SHA `84ea51134a5678fdaf7e67bdeb4db7bb342704ee`.
-- Testes locais da branch, SHA/PR e checks serão registrados após a conclusão das verificações finais.
+- Suíte completa local da API: 219 passed, 5 skipped, 1 aviso de depreciação. Os skips são 3 testes POSIX não aplicáveis no Windows, 1 teste opcional sem NumPy no ambiente de desenvolvimento isolado e 1 fixture de rotação não suportada pela compilação local do FFmpeg. Fixtures ASR são sintéticas; nenhum modelo ou mídia real foi usado. CI do PR #34 aguarda execução no HEAD final.
 
 ## Integrações confirmadas
 
