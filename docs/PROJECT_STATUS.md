@@ -2,15 +2,23 @@
 
 **Atualizado:** 2026-12-08 (America/Sao_Paulo)
 **Repositório:** [matheus152523/ai-video-studio](https://github.com/matheus152523/ai-video-studio)
-**Main:** `5b1dd9a0ff42db4c7a434dded8bed373a88d8793` — PR #27 integrado.
-**PR #28:** [reprodutibilidade e integração atualizada](https://github.com/matheus152523/ai-video-studio/pull/28), branch `codex/npm-ci-install-reproducibility`, base `main`.
-**Estado:** Creator Alpha em validação interna; sem release público.
+**Main:** `fd6f56b044448d99ad652fc1f22189b0efbf721f` — PR #28 integrado; inclui PR #27.
+**Branch de trabalho:** `codex/windows-first-ci-focus`, baseada nesse SHA.
+**Estado:** Windows First durante Creator Alpha/Beta; sem release público.
 
 ## Integrações confirmadas
 
 - PR #23 foi integrado na `main` em `ffc0a827122394211fda3deb6c76b8df1262384e`.
 - PR #27 foi integrado em `5b1dd9a0ff42db4c7a434dded8bed373a88d8793`; o merge commit inclui o commit de implementação `8ffa350447c47f9909349c8c8e9901057781259b`.
-- PR #28 estava no SHA `13fb4059dbc21f655bf1db1a5335d6a11871f605`, baseado na main anterior `ffc0a82`. A branch foi atualizada por merge da main `5b1dd9a` na branch de trabalho. Os dois pais da sincronização são o HEAD anterior do PR #28 e o merge da PR #27. A integração não encontrou conflitos; nenhum commit foi descartado. O PR continua aberto e dirigido a `main`.
+- PR #28 foi integrado em `fd6f56b044448d99ad652fc1f22189b0efbf721f` após aprovação e CI. A sincronização que o atualizou preservou os dois pais e não teve conflitos.
+
+## Estratégia de validação Windows First
+
+Durante Creator Alpha/Beta, Quality executa automaticamente API, desktop, Desktop Shell Windows, análise visual Windows e E2E Tauri/WebView2 Windows. SBOM e Agent Context Packs seguem ativos. A proveniência de artefato permanece condicionada a push para `main` e depende apenas de `desktop-shell-windows`. Shell Linux, shell macOS e análise visual macOS ficam disponíveis via `workflow_dispatch` com `run_cross_platform=true`. Nenhum alvo, configuração ou dependência multiplataforma foi removido.
+
+O endpoint de branch protection não pôde ser consultado pela integração GitHub (HTTP 403); nenhuma regra foi alterada. O endpoint de rulesets retornou lista vazia; os checks obrigatórios, se configurados por outra política, precisam ser confirmados pelo mantenedor antes do merge.
+
+A PR #29, sobre documentação de prontidão para validação real, permanece aberta e independente. Não há alterações pendentes desta tarefa de CI na `main`; a expansão de proveniência Linux/macOS fica suspensa conforme a prioridade Windows First.
 
 ## Correção de inicialização preservada
 
@@ -34,7 +42,14 @@ No checkout Windows isolado, após integrar a árvore atualizada, Node.js 24.23.
 
 O pipeline de assinatura continua separado do build sem credenciais e exige ambiente protegido, certificado válido e verificação Authenticode. Não foram usadas credenciais de assinatura, não houve publicação e os pacotes de CI continuam sendo candidatos internos sem assinatura. Atividades de validação prática em máquinas reais permanecem com o agente responsável; testes sintéticos não substituem essa validação.
 
+## Verificação do PR #30 — Windows First
+
+O PR #30 está aberto e mergeable, aguardando revisão humana. Quality aprovou API, desktop, Desktop Shell Windows, análise visual Windows e Tauri WebView2 E2E Windows. Desktop Shell Linux e macOS foram marcados como skipped no gatilho normal; a análise visual executada foi somente Windows. SBOM e Agent Context Packs passaram. A proveniência aparece como skipped em PRs por seu gatilho de push para `main`; ela depende apenas de `desktop-shell-windows`, sem dependência dos jobs multiplataforma.
+
+Links de execução: [Quality](https://github.com/matheus152523/ai-video-studio/actions/runs/48215312940), [SBOM](https://github.com/matheus152523/ai-video-studio/actions/runs/48215312666), [Agent Context Packs](https://github.com/matheus152523/ai-video-studio/actions/runs/48215312543). Estes resultados pertencem ao SHA exibido em cada run. O PR permanece aberto; não houve merge nem release.
+
 ## Próxima tarefa
 
-Aguardar e revisar todos os checks associados ao HEAD atual do PR #28. Manter o PR aberto para revisão humana. Não integrar à main nem publicar release sem autorização.
+Revisão humana do PR #30. Para executar Linux/macOS manualmente, use Actions → Quality → Run workflow, selecione uma branch e habilite `run_cross_platform`. Para voltar à execução automática, abra um PR separado que altere as condições dos jobs e valide a nova matriz. Nenhum merge ou release sem autorização humana.
+
 
