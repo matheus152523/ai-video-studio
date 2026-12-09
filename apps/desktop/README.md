@@ -26,7 +26,7 @@ Then run:
 npm run tauri:dev
 ```
 
-The Tauri hook builds a host-native API sidecar when source files change. Its runtime code includes faster-whisper; model weights remain external and are never downloaded by the application.
+The Tauri hook builds a host-native API sidecar when source files change and generates platform icons from `src-tauri/app-icon.svg` on a clean checkout. Its runtime code includes faster-whisper; model weights remain external and are never downloaded by the application.
 
 ## Build
 
