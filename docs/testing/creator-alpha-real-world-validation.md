@@ -33,6 +33,10 @@ Resultados anteriores no mesmo tree, sem repetição nesta etapa: API **172 apro
 
 As fixtures e benchmarks sintéticos previamente anotados na Issue #11 permanecem referências de processamento, não de transcrição real, qualidade de cortes ou uso de memória por modelo. Não foram repetidos.
 
+## Tentativa após inclusão de mídia
+
+Em `2026-12-08 22:45 -03:00`, após a indicação de que um vídeo havia sido colocado na pasta autorizada, consultei recursivamente somente essa pasta. O diretório existia, mas a consulta retornou **0 arquivos**. Não executei ffprobe, importação, transcrição, cortes, legendas ou exportação, para não acessar outro caminho nem substituir a mídia ausente por fixtures sintéticas. O worktree também não contém `apps/desktop/node_modules`; como downloads adicionais foram proibidos, não tentei iniciar a interface neste turno. Na coleta havia 4,77 GiB de RAM disponível e 168,14 GiB livres em disco.
+
 ## Critérios desta validação
 
 | Critério | Estado | Evidência / bloqueio |
@@ -41,10 +45,10 @@ As fixtures e benchmarks sintéticos previamente anotados na Issue #11 permanece
 | Inicialização Tauri em desenvolvimento | **Aprovado** | Smoke test local no tree idêntico ao atual; janela, Vite e API responderam. |
 | Versões fixadas | **Parcial** | Pins confirmados; Python/Node no PATH divergem. A execução local anterior usou versões isoladas, sem mudança global. |
 | Modelo Faster Whisper disponível | **Aprovado para teste local** | Revisão fixada e hash do modelo verificado; uso apenas local por causa da divergência de metadata de licença. |
-| Mídias reais autorizadas | **Bloqueado** | A pasta indicada existe, mas não contém arquivos de vídeo/áudio. |
+| Mídias reais autorizadas | **Bloqueado** | Nova consulta em 22:45 -03:00 encontrou 0 arquivos na pasta indicada. |
 | Transcrição portuguesa, precisão e timestamps reais | **Bloqueado** | Dependem do modelo e das mídias; nenhuma inferência real foi executada. |
 | Ranking, coerência editorial e métricas P/R/IoU | **Bloqueado** | Não há mídia nem anotações humanas de referência. Scores automatizados não serão tratados como qualidade editorial. |
-| Importação, reprodução, edição 9:16, legendas e exportação com conteúdo real | **Não executado** | Não há arquivos fornecidos; cobertura sintética existente não substitui o fluxo real. |
+| Importação, reprodução, cortes/ajuste manual, 9:16, legendas e exportação com conteúdo real | **Não executado** | Não há arquivos visíveis na pasta autorizada; cobertura sintética existente não substitui o fluxo real. |
 | Exportação em lote pela interface, persistência/reabertura e cancelamento com conteúdo real | **Não executado** | Requer iniciar o fluxo com mídia autorizada; testes/CI sintéticos anteriores não validam esta sessão real. |
 | Cache e expiração lógica | **Aprovado** | Testes unitários e probe com pesos reais passaram; cache vazio após TTL 120 s e RSS caiu 257,6 MiB. |
 | Reclaim de RAM após inferência real | **Não executado** | Não houve transcrição; a medição de RSS é somente após carga/expiração sem inferência. |
@@ -52,6 +56,6 @@ As fixtures e benchmarks sintéticos previamente anotados na Issue #11 permanece
 
 ## Próximos insumos necessários
 
-Colocar no diretório de teste já indicado as amostras autorizadas: podcast em português, entrevista com múltiplos interlocutores, gameplay com comentários, gravação com ruído e um vídeo de 30–60 minutos. A pasta estava vazia na última verificação. Para cada arquivo, informar duração, resolução/FPS e confirmar autorização de uso. Para métricas editoriais, incluir anotações próprias de intervalos relevantes no formato descrito em `docs/ai/clip-intelligence-evaluation.md`.
+O vídeo informado pelo usuário não estava visível na pasta autorizada na última consulta (0 arquivos). Torná-lo visível ali e informar o nome do arquivo, duração e resolução/FPS; não será pesquisado em outro local. Para métricas editoriais, incluir anotações próprias de intervalos relevantes no formato descrito em `docs/ai/clip-intelligence-evaluation.md`.
 
 O modelo foi obtido somente para teste local, após revisão e autorização. A divergência OpenAI MIT versus metadata Apache-2.0 no Hub permanece registrada; o modelo não será distribuído. Ainda são necessários os arquivos de mídia autorizados para iniciar a validação funcional real.
