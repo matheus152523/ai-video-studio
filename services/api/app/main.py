@@ -2209,22 +2209,50 @@ def create_ass_caption_file(
             if end <= start:
                 continue
             escaped = text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
-            if highlight_words and isinstance(segment.get("words"), list):
+            if highlight_words and isinstance(segment.get("words"), list) and segment["words"]:
                 karaoke_words: list[str] = []
+                can_use_karaoke = True
                 for word in segment["words"]:
                     if not isinstance(word, dict):
-                        continue
+                        can_use_karaoke = False
+                        break
                     word_text = " ".join(str(word.get("text", "")).split())
                     if not word_text:
                         continue
-                    word_start = max(range_start, float(word.get("start", range_end)))
-                    word_end = min(range_end, float(word.get("end", range_start)))
-                    if word_end <= word_start:
+                    raw_start_val = word.get("start")
+                    raw_end_val = word.get("end")
+                    if (
+                        isinstance(raw_start_val, bool)
+                        or isinstance(raw_end_val, bool)
+                        or not isinstance(raw_start_val, (int, float))
+                        or not isinstance(raw_end_val, (int, float))
+                    ):
+                        can_use_karaoke = False
+                        break
+                    raw_start = float(raw_start_val)
+                    raw_end = float(raw_end_val)
+                    if (
+                        not math.isfinite(raw_start)
+                        or not math.isfinite(raw_end)
+                        or raw_end < raw_start
+                    ):
+                        can_use_karaoke = False
+                        break
+                    if raw_end > raw_start and (raw_end <= range_start or raw_start >= range_end):
                         continue
+                    if raw_end == raw_start and (raw_start < range_start or raw_start > range_end):
+                        continue
+                    word_start = max(range_start, raw_start)
+                    word_end = min(range_end, raw_end)
+                    if word_end <= word_start:
+                        # Zero-duration word inside the clip range cannot be highlighted
+                        # individually without inventing timing; fall back to full segment text.
+                        can_use_karaoke = False
+                        break
                     duration_cs = max(1, int((word_end - word_start) * 100 + 0.5))
                     safe_word = word_text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
                     karaoke_words.append(f"{{\\k{duration_cs}}}{safe_word}")
-                if karaoke_words:
+                if can_use_karaoke and karaoke_words:
                     escaped = " ".join(karaoke_words)
             events.append((offset + start - range_start, offset + end - range_start, escaped))
         if transition == "crossfade" and item is not ranges[-1]:

@@ -1470,3 +1470,107 @@ def test_project_backup_restore_accepts_zero_duration_word_timestamps_and_preser
         assert restored_clips[0]["quality_preset"] == "compact"
         assert restored_clips[0]["transition"] == "crossfade"
         assert restored_clips[0]["transition_duration_seconds"] == 0.25
+
+
+def test_project_restore_accepts_legacy_backup_without_new_clip_export_fields_and_preserves_security(
+    tmp_path, monkeypatch
+):
+    import io
+    import json
+    import zipfile
+
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 10.0,
+            "width": 1280,
+            "height": 720,
+            "video_codec": "h264",
+            "audio_codec": "aac",
+        },
+    )
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Legacy export fields"}).json()
+        media = client.post(
+            f"/api/v1/projects/{project['id']}/media",
+            files={"file": ("source.mp4", b"authorized source bytes", "video/mp4")},
+        ).json()
+        clip_path = tmp_path / "exports" / project["id"] / "legacy-clip.mp4"
+        clip_path.parent.mkdir(parents=True, exist_ok=True)
+        clip_bytes = b"legacy clip bytes"
+        clip_path.write_bytes(clip_bytes)
+        with database.connect() as connection:
+            connection.execute(
+                """INSERT INTO clips (
+                    id, project_id, media_id, start_seconds, end_seconds, aspect_ratio,
+                    fit_mode, focal_x, focal_y, output_path, size_bytes, created_at,
+                    playback_speed, quality_preset, transition, transition_duration_seconds
+                ) VALUES (?, ?, ?, 1.0, 5.0, '9:16', 'fill', 0.5, 0.5, ?, ?, ?, 1.5, 'high', 'crossfade', 0.3)""",
+                ("legacy-clip", project["id"], media["id"], str(clip_path), len(clip_bytes), "2026-01-01T00:00:00+00:00"),
+            )
+
+        backup = client.get(f"/api/v1/projects/{project['id']}/backup")
+        assert backup.status_code == 200
+
+        def rewrite_manifest(mutate):
+            with zipfile.ZipFile(io.BytesIO(backup.content)) as archive:
+                manifest = json.loads(archive.read("manifest.json"))
+                mutate(manifest)
+                buf = io.BytesIO()
+                with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_STORED) as target:
+                    for name in archive.namelist():
+                        payload = (
+                            json.dumps(manifest).encode("utf-8")
+                            if name == "manifest.json"
+                            else archive.read(name)
+                        )
+                        target.writestr(name, payload)
+                return buf.getvalue()
+
+        # Strip all four newer clip export fields to simulate an older format_version=1 backup.
+        legacy_zip = rewrite_manifest(
+            lambda m: [
+                m["clips"][0].pop(field, None)
+                for field in ("playback_speed", "quality_preset", "transition", "transition_duration_seconds")
+            ]
+        )
+        restored = client.post(
+            "/api/v1/projects/restore",
+            files={"file": ("legacy-no-new-fields.zip", legacy_zip, "application/zip")},
+        )
+        assert restored.status_code == 201, restored.text
+        restored_clips = client.get(f"/api/v1/projects/{restored.json()['id']}/clips").json()
+        assert len(restored_clips) == 1
+        assert restored_clips[0]["playback_speed"] == 1.0
+        assert restored_clips[0]["quality_preset"] == "standard"
+        assert restored_clips[0]["transition"] == "cut"
+        assert restored_clips[0]["transition_duration_seconds"] == 0.0
+        assert restored_clips[0]["duration_seconds"] == 4.0
+
+        # Security and strict validation remain enforced for malformed clip settings and unsafe archive entries.
+        for bad_mutator in (
+            lambda m: m["clips"][0].update({"playback_speed": 5.0}),
+            lambda m: m["clips"][0].update({"playback_speed": True}),
+            lambda m: m["clips"][0].update({"quality_preset": "ultra"}),
+            lambda m: m["clips"][0].update({"transition": "wipe"}),
+            lambda m: m["clips"][0].update({"transition_duration_seconds": 2.5}),
+        ):
+            bad_zip = rewrite_manifest(bad_mutator)
+            rejected = client.post(
+                "/api/v1/projects/restore",
+                files={"file": ("invalid-settings.zip", bad_zip, "application/zip")},
+            )
+            assert rejected.status_code == 422
+
+        # Path traversal entry in legacy ZIP is still rejected.
+        with zipfile.ZipFile(io.BytesIO(legacy_zip)) as archive:
+            traversal_buf = io.BytesIO()
+            with zipfile.ZipFile(traversal_buf, "w", compression=zipfile.ZIP_STORED) as target:
+                for name in archive.namelist():
+                    target.writestr(name, archive.read(name))
+                target.writestr("../escape.txt", b"unsafe")
+        assert client.post(
+            "/api/v1/projects/restore",
+            files={"file": ("traversal.zip", traversal_buf.getvalue(), "application/zip")},
+        ).status_code == 422

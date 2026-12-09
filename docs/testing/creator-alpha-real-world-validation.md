@@ -92,7 +92,29 @@
   - Cancelamento cooperativo durante transcrição real concluiu em `0,521 s` (`cancelled`, `0` temporários `.transcription-tmp`); análise acústica e visual também canceladas; `DELETE /projects/{id}` bloqueado com `HTTP 409` enquanto tarefa estava ativa.
   - Persistência confirmada após reinício da API; backup ZIP (`188.835.868` bytes, `12` arquivos) e restauração (`2,044 s`, `1` mídia, `10` cortes) concluídos com sucesso após a correção.
 
-### Verificação automatizada após sincronização com `main` (`c482448`) e endurecimento da validação WAV
+### Verificação automatizada após sincronização com `main` (`c482448`) e resolução da revisão técnica do PR #32
 
-- **API (`services/api`):** `python -m pytest` — **178 passed, 4 skipped** (inclui 5 testes sintéticos novos cobrindo WAV estrito, timestamps pontuais de palavras no ranker e em backups, preservação de parâmetros de export em backup/restore e layout ASS `9:16`).
+- **P1 — Preservação integral das legendas ASS com palavras pontuais (`start == end`):** `create_ass_caption_file` ([`services/api/app/main.py`](../../services/api/app/main.py)) deixou de descartar palavras pontuais no modo `caption_word_highlight`. Quando qualquer palavra no intervalo selecionado tem duração zero ou timestamps inválidos, o segmento faz fallback integral para o texto completo sem inventar timestamps; segmentos com palavras estritamente positivas preservam integralmente o destaque karaokê `{\k...}`. SRT e VTT foram confirmados inalterados, e amostras sintéticas renderizadas em `9:16`, `1:1` e `16:9` foram inspecionadas visualmente.
+- **P2 — Validação de WAV truncado e fallback de NumPy:** `_load_pcm16_mono_wav` ([`services/api/app/transcription.py`](../../services/api/app/transcription.py)) passou a comparar `expected_frames` declarados no cabeçalho com `file_size` e com os frames efetivamente lidos, rejeitando arquivos truncados (inclusive com payload de comprimento par e com chunks anteriores como `JUNK`) com `LocalTranscriptionError`. Por padrão (`allow_path_fallback=False`), a ausência de NumPy lança `LocalTranscriptionError`; o fallback por caminho só é habilitado em `transcribe_media` quando `WhisperModel` não pertence ao módulo `faster_whisper` (mocks em testes unitários), ainda validando o WAV completo.
+- **P2 — Análise de memória na decodificação WAV e otimização incremental:**
+  - **Causa das alocações anteriores:** a leitura integral (`readframes(getnframes())`, `2 B/amostra`) seguida de `.astype(np.float32)` (`4 B/amostra`) e `/ 32768.0` fora do lugar (`4 B/amostra`) criava pico de **`10 B/amostra`** (`2 + 4 + 4`), ou `2,5×` o tamanho final necessário (`4 B/amostra`).
+  - **Otimização aplicada:** pré-alocação do array final `float32` (`expected_frames`) e conversão em blocos de 60 s (`_WAV_DECODE_CHUNK_FRAMES = 960.000` frames ≈ `1,83 MiB` PCM16) diretamente no slice de destino com multiplicação in-place por `np.float32(1.0 / 32768.0)` (verificada bit-a-bit idêntica nos `65.536` valores `int16`).
+  - **Medição real (fixture WAV sintético de 10 min, `9.600.000` amostras, `18,31 MiB` em disco, `tracemalloc`/`psutil`):**
+    - Antes (leitura integral + cópias): pico `tracemalloc` **`91,56 MiB`**, delta RSS **`+55,01 MiB`**.
+    - Depois (blocos de 60 s + escala in-place): pico `tracemalloc` **`40,29 MiB`** (**`-51,27 MiB` / `-56,0 %`**), final **`36,62 MiB`**, delta RSS **`+36,66 MiB`**.
+  - **Estimativas analíticas por duração (`16 kHz` mono; não são medições reais para 30–180 min):**
+
+| Duração | Amostras | Array final `float32` (`4 B/amostra`) | Pico estimado antes (`10 B/amostra`) | Pico estimado depois (`4 B/amostra` + bloco `1,83 MiB`) | Economia estimada no pico |
+|---|---|---|---|---|---|
+| 10 min *(medido acima: `40,29 MiB`)* | `9.600.000` | `36,62 MiB` | `91,55 MiB` | `38,45 MiB` | `-53,10 MiB` |
+| 30 min *(estimativa)* | `28.800.000` | `109,86 MiB` | `274,66 MiB` | `111,69 MiB` | `-162,97 MiB` |
+| 60 min *(estimativa)* | `57.600.000` | `219,73 MiB` | `549,32 MiB` | `221,56 MiB` | `-327,76 MiB` |
+| 120 min *(estimativa)* | `115.200.000` | `439,45 MiB` | `1.098,63 MiB` | `441,28 MiB` | `-657,35 MiB` |
+| 180 min *(estimativa)* | `172.800.000` | `659,18 MiB` | `1.647,95 MiB` | `661,01 MiB` | `-986,94 MiB` |
+
+  - *Nota:* o pico de RSS total observado anteriormente na transcrição real de `619,46 s` (`1.156,50 MiB`) inclui pesos/execução do modelo `faster-whisper-small`, VAD/ONNX, extratores de features e runtime Python/CTranslate2; a otimização acima reduz exclusivamente as cópias temporárias do decodificador WAV.
+- **P2 — Cobertura de renderização ASS com FFmpeg real e backups legados:**
+  - Adicionados testes sintéticos de renderização real com FFmpeg cobrindo `9:16` (`720×1280`), `1:1` (`1080×1080`), `16:9` (`1280×720`) e `original` em `720p`/`1080p`, com textos longos, acentuação PT-BR, destaque palavra a palavra, palavras de duração zero, quebra de linhas e verificação de pixels nas bordas laterais (`0` pixels de legenda estourando as margens).
+  - Adicionado teste de restauração de backup legado sem `playback_speed`, `quality_preset`, `transition` e `transition_duration_seconds`, confirmando os defaults (`1.0`, `"standard"`, `"cut"`, `0.0`) e preservando rejeição `422` para parâmetros inválidos e path traversal.
+- **API (`services/api`):** `python -m pytest` — **185 passed, 4 skipped**.
 - **Desktop (`apps/desktop`):** `npm run build` (`tsc --noEmit && vite build`) aprovado e `npm test` — **31 passed, 0 failed**.
