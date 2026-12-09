@@ -1,16 +1,17 @@
 # Estado do projeto
 
-**Atualizado:** 2026-12-08 (America/Sao_Paulo)
+**Atualizado:** 2026-12-09 (America/Sao_Paulo)
 **Repositório:** [matheus152523/ai-video-studio](https://github.com/matheus152523/ai-video-studio)
-**Main:** `fd6f56b044448d99ad652fc1f22189b0efbf721f` — PR #28 integrado; inclui PR #27.
-**Branch de trabalho:** `codex/windows-first-ci-focus`, baseada nesse SHA.
-**Estado:** Windows First durante Creator Alpha/Beta; sem release público.
+**Main:** `c482448ea6fb0442f1faf4ba748b11c241fa4e61` — PR #30 (Windows First) integrado; inclui PRs #27 e #28.
+**Branch de trabalho:** `antigravity/creator-alpha-real-world-qa`, sincronizada com esse SHA.
+**Estado:** Windows First durante Creator Alpha/Beta; validação real concluída na branch independente; sem release público.
 
 ## Integrações confirmadas
 
 - PR #23 foi integrado na `main` em `ffc0a827122394211fda3deb6c76b8df1262384e`.
 - PR #27 foi integrado em `5b1dd9a0ff42db4c7a434dded8bed373a88d8793`; o merge commit inclui o commit de implementação `8ffa350447c47f9909349c8c8e9901057781259b`.
 - PR #28 foi integrado em `fd6f56b044448d99ad652fc1f22189b0efbf721f` após aprovação e CI. A sincronização que o atualizou preservou os dois pais e não teve conflitos.
+- PR #30 (Windows First) foi integrado em `c482448ea6fb0442f1faf4ba748b11c241fa4e61`.
 
 ## Estratégia de validação Windows First
 
@@ -44,12 +45,19 @@ O pipeline de assinatura continua separado do build sem credenciais e exige ambi
 
 ## Verificação do PR #30 — Windows First
 
-O PR #30 está aberto e mergeable, aguardando revisão humana. Quality aprovou API, desktop, Desktop Shell Windows, análise visual Windows e Tauri WebView2 E2E Windows. Desktop Shell Linux e macOS foram marcados como skipped no gatilho normal; a análise visual executada foi somente Windows. SBOM e Agent Context Packs passaram. A proveniência aparece como skipped em PRs por seu gatilho de push para `main`; ela depende apenas de `desktop-shell-windows`, sem dependência dos jobs multiplataforma.
+O PR #30 foi integrado na `main` em `c482448ea6fb0442f1faf4ba748b11c241fa4e61`. Quality aprovou API, desktop, Desktop Shell Windows, análise visual Windows e Tauri WebView2 E2E Windows. Desktop Shell Linux e macOS ficaram como skipped no gatilho normal; a análise visual executada foi somente Windows. SBOM e Agent Context Packs passaram. A proveniência permanece condicionada a push para `main` e depende apenas de `desktop-shell-windows`.
 
-Links de execução: [Quality](https://github.com/matheus152523/ai-video-studio/actions/runs/48215312940), [SBOM](https://github.com/matheus152523/ai-video-studio/actions/runs/48215312666), [Agent Context Packs](https://github.com/matheus152523/ai-video-studio/actions/runs/48215312543). Estes resultados pertencem ao SHA exibido em cada run. O PR permanece aberto; não houve merge nem release.
+Links de execução do PR #30: [Quality](https://github.com/matheus152523/ai-video-studio/actions/runs/48215312940), [SBOM](https://github.com/matheus152523/ai-video-studio/actions/runs/48215312666), [Agent Context Packs](https://github.com/matheus152523/ai-video-studio/actions/runs/48215312543).
+
+## Validação real Creator Alpha (`antigravity/creator-alpha-real-world-qa`) — 2026-12-09
+
+Branch independente sincronizada com `main` (`c482448ea6fb0442f1faf4ba748b11c241fa4e61`, preservando PRs #27, #28 e #30 Windows First) e mantendo intactas as evidências do PR #29. Relatório completo em [creator-alpha-real-world-validation.md](testing/creator-alpha-real-world-validation.md).
+
+- Mídia real autorizada validada: gravação local de `10 min 19 s` (`160.457.673` bytes, `1920×1080`, `30 fps`, `h264`/`aac`, `619,46 s`) com `faster-whisper-small` em CPU INT8 (até 8 threads).
+- Transcrição PT-BR concluída em `337,91 s` (`pt`, `p=0,9847`, `392` segmentos, `2.124` palavras, pico RSS `1.156,50 MiB`); após TTL de `120 s`, o RSS caiu de `398,72 MiB` para `137,47 MiB` (`-261,25 MiB`), comprovando devolução de memória no Windows.
+- Cinco bugs reais identificados e corrigidos com testes sintéticos de regressão, além do atendimento integral aos achados P1/P2 da revisão independente do PR #32: decodificação WAV compatível com `av==19.0.2` com validação de truncamento por contagem de frames e leitura em blocos de 60 s in-place (redução medida de `-56,0 %` no pico do decodificador em fixture de 10 min), timestamps pontuais de palavras (`start == end`) no ranker determinístico, na restauração de backup ZIP (com defaults retrocompatíveis) e nas legendas ASS com destaque palavra a palavra (fallback integral sem omitir palavras), quebra e escala ASS validada em renderizações reais FFmpeg (`9:16`, `1:1`, `16:9`, `720p`/`1080p`), e contenção CSS da prévia inline de cortes na interface.
+- Limitação editorial registrada para investigação posterior (sem alterar o ranker neste PR): um trecho com vozes sobrepostas/ruído gerou alucinação multilíngue na transcrição `small` e recebeu score `87` no `deterministic-ranker-v1` por densidade lexical artificial.
 
 ## Próxima tarefa
 
-Revisão humana do PR #30. Para executar Linux/macOS manualmente, use Actions → Quality → Run workflow, selecione uma branch e habilite `run_cross_platform`. Para voltar à execução automática, abra um PR separado que altere as condições dos jobs e valide a nova matriz. Nenhum merge ou release sem autorização humana.
-
-
+Revisão humana do PR de validação real (`antigravity/creator-alpha-real-world-qa`) contra `main` e acompanhamento da CI Windows First no HEAD final. Para executar Linux/macOS manualmente, use Actions → Quality → Run workflow, selecione uma branch e habilite `run_cross_platform`. Nenhum merge ou release sem autorização humana.

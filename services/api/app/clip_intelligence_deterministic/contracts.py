@@ -419,7 +419,7 @@ def normalize_transcript_segments(
                 not math.isfinite(w_start)
                 or not math.isfinite(w_end)
                 or w_start < 0.0
-                or w_end <= w_start
+                or w_end < w_start
             ):
                 raise DeterministicClipInputError(
                     f"Word {w_idx} in segment {idx} has invalid timestamp bounds ({w_start}, {w_end})."
@@ -432,9 +432,9 @@ def normalize_transcript_segments(
             # within the enclosing segment and media-relative transcript timeline.
             w_start = max(start, w_start)
             w_end = min(end, w_end)
-            if w_end <= w_start:
+            if w_end < w_start:
                 raise DeterministicClipInputError(
-                    f"Word {w_idx} in segment {idx} has no positive duration after clamping."
+                    f"Word {w_idx} in segment {idx} has invalid timestamp bounds after clamping."
                 )
             if w_start + 1e-6 < previous_word_start or w_end + 1e-6 < previous_word_end:
                 raise DeterministicClipInputError(
