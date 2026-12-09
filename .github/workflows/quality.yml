@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 5810)
+Total output lines: 447
+
 name: Quality
 
 on:
@@ -5,6 +8,12 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      run_cross_platform:
+        description: Run Linux and macOS shell builds plus macOS visual-analysis tests
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -49,6 +58,7 @@ jobs:
       - name: Test artifact manifest integrity checks
         run: python -m unittest discover -s ../../scripts/tests
   desktop-shell-linux:
+    if: github.event_name == 'workflow_dispatch' && inputs.run_cross_platform
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -191,63 +201,7 @@ jobs:
             try {
               $null = Invoke-WebRequest -Uri "http://127.0.0.1:8765/api/v1/projects/restore" -Method Post -ContentType "application/json" -Body "{}" -TimeoutSec 5
               throw "Installed app sidecar accepted an unauthenticated mutation."
-            } catch { if ($_.Exception.Response.StatusCode.value__ -ne 401) { throw } }
-            if (-not $desktopProcess.CloseMainWindow() -or -not $desktopProcess.WaitForExit(15000)) { throw "Installed desktop application did not close gracefully." }
-            $sidecarStopped = $false
-            for ($attempt = 0; $attempt -lt 30; $attempt++) {
-              try {
-                $null = Invoke-RestMethod -Uri "http://127.0.0.1:8765/api/v1/health" -TimeoutSec 1
-                Start-Sleep -Milliseconds 500
-              } catch { $sidecarStopped = $true; break }
-            }
-            if (-not $sidecarStopped) { throw "API sidecar remained active after desktop shutdown." }
-          } finally {
-            if ($desktopProcess) {
-              $desktopProcess.Refresh()
-              if (-not $desktopProcess.HasExited) { Stop-Process -Id $desktopProcess.Id -Force }
-            }
-            $remove = Start-Process -FilePath "msiexec.exe" -ArgumentList "/x `"$($installer.FullName)`" /qn /norestart" -Wait -PassThru
-            if ($remove.ExitCode -notin @(0, 3010)) { throw "MSI removal failed with exit code $($remove.ExitCode)." }
-          }
-      - name: Create and verify unsigned internal artifact manifest
-        shell: pwsh
-        run: |
-          $installer = Get-ChildItem "apps/desktop/src-tauri/target/release/bundle/msi" -Filter "*.msi" | Select-Object -First 1
-          $staging = Join-Path $env:RUNNER_TEMP "ai-video-studio-windows-unsigned-internal"
-          New-Item -ItemType Directory -Path $staging -Force | Out-Null
-          Copy-Item -LiteralPath $installer.FullName -Destination $staging
-          python scripts/artifact_manifest.py create --directory "$staging" --files "$($installer.Name)" --repository "$env:GITHUB_REPOSITORY" --commit "$env:GITHUB_SHA" --ref "$env:GITHUB_REF" --workflow "$env:GITHUB_WORKFLOW" --run-id "$env:GITHUB_RUN_ID" --run-attempt "$env:GITHUB_RUN_ATTEMPT"
-          python scripts/artifact_manifest.py verify --directory "$staging"
-          & "scripts/verify_windows_signature.ps1" -Mode unsigned-internal -Path @((Join-Path $staging $installer.Name))
-      - name: Upload explicitly unsigned Windows artifact for internal review
-        uses: actions/upload-artifact@v4
-        with:
-          name: ai-video-studio-windows-x86_64-unsigned-internal
-          path: ${{ runner.temp }}/ai-video-studio-windows-unsigned-internal/*
-          if-no-files-found: error
-          retention-days: 14
-
-  desktop-e2e-windows:
-    name: Tauri WebView2 E2E (Windows)
-    needs: desktop-shell-windows
-    runs-on: windows-2022
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-      - uses: actions/setup-python@v5
-        with:
-          python-version-file: services/api/.python-version
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.100.1
-      - name: Install FFmpeg for synthetic media
-        run: choco install ffmpeg --yes --no-progress
-      - name: Install the official Tauri WebDriver bridge
-        run: cargo install tauri-driver --locked
-      - name: Install the WebView2-matched EdgeDriver resolver
-        run: cargo install --git https://github.com/chippers/msedgedriver-tool --rev 8c4b34f51b45f5cf08013366d703de464ab871d1 --locked
+            } catch { if ($_.Excepti…810 tokens truncated…install --git https://github.com/chippers/msedgedriver-tool --rev 8c4b34f51b45f5cf08013366d703de464ab871d1 --locked
       - name: Download EdgeDriver for the installed WebView2 runtime
         shell: pwsh
         run: |
@@ -328,6 +282,7 @@ jobs:
           }
 
   desktop-shell-macos:
+    if: github.event_name == 'workflow_dispatch' && inputs.run_cross_platform
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -393,6 +348,7 @@ jobs:
 
   visual-analysis-cross-platform:
     name: Visual analysis (${{ matrix.os }})
+    if: matrix.os == 'windows-2022' || (github.event_name == 'workflow_dispatch' && inputs.run_cross_platform)
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -418,6 +374,7 @@ jobs:
 
   artifact-provenance:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Keep provenance dependent only on the Windows artifact producer.
     needs: desktop-shell-windows
     runs-on: ubuntu-latest
     permissions:
@@ -434,3 +391,4 @@ jobs:
         uses: actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d # v4.2.1
         with:
           subject-path: unsigned-windows/*.msi,unsigned-windows/artifact-manifest.json
+

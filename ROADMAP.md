@@ -1,6 +1,10 @@
 # Roadmap
 
-Estado revisado em 2026-12-07. O produto segue em desenvolvimento; fases descrevem capacidades verificadas no repositório e trabalho restante, não uma promessa de prazo.
+Estado revisado em 2026-12-08. O produto segue em desenvolvimento; fases descrevem capacidades verificadas no repositório e trabalho restante, não uma promessa de prazo.
+
+## Estratégia de validação — Windows First
+
+Durante Creator Alpha e Creator Beta, o fluxo automatizado padrão concentra-se em Windows: API, desktop, empacotamento Windows, análise visual Windows e E2E Tauri/WebView2. Proveniência do artefato Windows permanece habilitada em pushes para `main`; SBOM e Agent Context Packs permanecem ativos. Os jobs de shell Linux/macOS e análise visual macOS não são removidos: podem ser executados manualmente no workflow Quality, marcando `run_cross_platform`. O código, os lockfiles e os alvos de build dessas plataformas são preservados. Para retomar execução automática, altere os `if` dos jobs em `.github/workflows/quality.yml` para incluir `push`/`pull_request`, valide a nova matriz e submeta um PR separado.
 
 ## Fase A — Auditoria e estabilização
 
@@ -40,8 +44,9 @@ Implementados nesta branch: contrato de tempo de mídia com offsets explícitos,
 
 ## Fase I — Polimento e distribuição
 
-**Em andamento.** CI constrói e verifica pacotes Debian, MSI e DMG; SBOM é gerado. Revisão humana de dependências/licenças, acessibilidade em runtime, testes em máquinas reais, assinaturas e atualização continuam no [checklist de release](docs/release-checklist.md).
+**Em andamento.** A infraestrutura continua capaz de construir e verificar pacotes Debian, MSI e DMG. Na fase Windows First, o CI automático executa o pacote Windows; Linux/macOS permanecem disponíveis no despacho manual. SBOM continua ativo. Revisão humana de dependências/licenças, acessibilidade em runtime, testes em máquinas reais, assinaturas e atualização continuam no [checklist de release](docs/release-checklist.md).
 
 ## Próximo incremento recomendado
 
-Concluir a revisão humana do [PR #3](https://github.com/matheus152523/ai-video-studio/pull/3); não fazer merge automaticamente. Após merge confirmado pelo mantenedor, criar `codex/multimodal-timeline-alignment` a partir da `main` atualizada. Medir e persistir a origem real dos streams de áudio/vídeo/transcrição, validar PTS e mapeamento do player com fixtures de offset/VFR/múltiplas faixas e expor métricas acústicas no editor. Só então preparar geração de candidatos com evidências temporais rastreáveis; manter `context-ranker-v1` como referência e não fundir scores antes de avaliação por ablação.
+Durante Alpha/Beta, manter a matriz Windows First, observar a estabilidade do fluxo importação→transcrição→edição→exportação e executar Linux/macOS manualmente quando necessário. Reativar esses jobs automaticamente por PR revisado quando a capacidade de validação voltar a ser prioridade; manter o roadmap multimodal e multiplataforma completo.
+

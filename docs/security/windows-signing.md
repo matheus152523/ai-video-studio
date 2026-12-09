@@ -8,6 +8,18 @@ O manifesto e o nome do artefato não são prova criptográfica por si só. O ha
 
 A CI exige `NotSigned` para MSI, executável e sidecar internos. Não tente instalar certificados próprios no Windows do usuário nem alterar SmartScreen, Defender, Smart App Control ou políticas do sistema.
 
+## Priorização temporária Windows First
+
+Durante Creator Alpha e Creator Beta, o workflow Quality executa automaticamente API, desktop, build/instalação Windows, análise visual Windows e E2E Tauri/WebView2 Windows. SBOM e Agent Context Packs continuam nos gatilhos normais. A proveniência do artefato Windows continua ativa em push para `main` e depende somente de `desktop-shell-windows`; suspender os jobs Linux/macOS não bloqueia a atestação do MSI.
+
+`desktop-shell-linux`, `desktop-shell-macos` e a instância macOS de `visual-analysis-cross-platform` são preservados, mas só rodam quando o workflow é iniciado manualmente com `run_cross_platform=true`. Para fazê-lo após a alteração chegar à branch padrão:
+
+1. Abra **Actions → Quality → Run workflow**.
+2. Selecione a branch a validar e marque **Run Linux and macOS shell builds plus macOS visual-analysis tests** (`run_cross_platform`).
+3. Inicie o workflow. Os jobs API/desktop/Windows também executam, permitindo comparar uma rodada completa.
+
+O input desligado (padrão) mantém a execução Windows First. Para reativar Linux/macOS automaticamente em pushes e pull requests, faça um PR alterando as condições `if` dos três jobs no workflow Quality para incluir os eventos desejados. Preserve as definições de runner, steps, locks e testes, confirme checks obrigatórios sem modificar as regras de proteção, e aguarde a CI completa do novo HEAD.
+
 ## Auditoria de dependências
 
 O scan inicial do PR encontrou pytest 8.4.2 afetado por CVE-2025-71176 (GHSA-6w46-j5rx-g56g), vulnerabilidade local de tratamento de diretório temporário em Unix. O intervalo de teste foi atualizado para exigir pytest 9.0.3, primeira versão corrigida indicada pela base de advisories. A análise agora resolve as dependências de terceiros diretamente do pyproject.toml, sem tentar procurar o pacote local da API no PyPI. O resultado completo, incluindo npm e Rust, depende da execução final da CI.
@@ -45,3 +57,4 @@ A ação de atestação está fixada em `actions/attest@508db95dd578ae2727ebd621
 A `main` versiona `services/api/uv.lock`, os exports Python com hashes, `apps/desktop/package-lock.json`, `apps/desktop/e2e/package-lock.json` e `apps/desktop/src-tauri/Cargo.lock`. A CI do desktop usa `npm ci`; Python instala a partir dos locks com hashes e Rust utiliza `--locked` quando instala ferramentas. O workflow SBOM arquiva os locks, versões de ferramenta, relatórios, CycloneDX e manifesto SHA-256 vinculados ao commit/run. Isso fixa a resolução declarada das dependências, mas não promete builds binário-a-binário idênticos: imagens hosted, SDKs, toolchains indiretos, timestamps e ações referenciadas por tags ainda podem variar entre execuções.
 
 O Quality run [48154935447](https://github.com/matheus152523/ai-video-studio/actions/runs/48154935447) no commit `ffc0a827122394211fda3deb6c76b8df1262384e` publicou o MSI explicitamente `unsigned-internal`. O ZIP do artefato teve digest `sha256:85a136a721c8a48034f5251c67981b3bfd40fc6a681a09d5c21a1d7a03999725`; o manifesto interno declara `sha256:c0b276fca9d97b65a471a64454ae1009f3355315592603a54966d27a5dd90ff0` para o MSI (110.735.360 bytes), commit, run, branch e workflow. A checagem local do ZIP e do hash extraído do MSI coincidiu com esses valores. O job `artifact-provenance` terminou com sucesso e atestou MSI e manifesto. A verificação Authenticode confirmou que são unsigned; estes hashes/proveniência não indicam que o aplicativo foi analisado como livre de malware nem que terá reputação SmartScreen.
+
