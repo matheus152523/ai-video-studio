@@ -42,8 +42,14 @@ No checkout Windows isolado, após integrar a árvore atualizada, Node.js 24.23.
 
 O pipeline de assinatura continua separado do build sem credenciais e exige ambiente protegido, certificado válido e verificação Authenticode. Não foram usadas credenciais de assinatura, não houve publicação e os pacotes de CI continuam sendo candidatos internos sem assinatura. Atividades de validação prática em máquinas reais permanecem com o agente responsável; testes sintéticos não substituem essa validação.
 
+## Verificação do PR #30 — Windows First
+
+O PR #30 está aberto e mergeable, aguardando revisão humana. Quality aprovou API, desktop, Desktop Shell Windows, análise visual Windows e Tauri WebView2 E2E Windows. Desktop Shell Linux e macOS foram marcados como skipped no gatilho normal; a análise visual executada foi somente Windows. SBOM e Agent Context Packs passaram. A proveniência aparece como skipped em PRs por seu gatilho de push para `main`; ela depende apenas de `desktop-shell-windows`, sem dependência dos jobs multiplataforma.
+
+Links de execução: [Quality](https://github.com/matheus152523/ai-video-studio/actions/runs/48215312940), [SBOM](https://github.com/matheus152523/ai-video-studio/actions/runs/48215312666), [Agent Context Packs](https://github.com/matheus152523/ai-video-studio/actions/runs/48215312543). Estes resultados pertencem ao SHA exibido em cada run. O PR permanece aberto; não houve merge nem release.
+
 ## Próxima tarefa
 
-Validar a matriz Windows First deste PR; verificar que a proveniência do MSI continua executando em push para `main`; manter os jobs Linux/macOS disponíveis por despacho manual. Reativação automática exige PR explícito que altere as condições dos jobs. Nenhum merge ou release sem autorização humana.
+Revisão humana do PR #30. Para executar Linux/macOS manualmente, use Actions → Quality → Run workflow, selecione uma branch e habilite `run_cross_platform`. Para voltar à execução automática, abra um PR separado que altere as condições dos jobs e valide a nova matriz. Nenhum merge ou release sem autorização humana.
 
 
