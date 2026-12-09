@@ -1368,3 +1368,99 @@ def test_transcript_segment_edit_history_undo_redo_and_branching(tmp_path, monke
         assert [item["text"] for item in client.get(history_url).json()[0]["revisions"]] == [
             "Original", "Replacement"
         ]
+
+
+def test_project_backup_restore_accepts_zero_duration_word_timestamps_and_preserves_clip_settings(
+    tmp_path, monkeypatch
+):
+    import json
+
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.media.probe_video",
+        lambda path: {
+            "duration_seconds": 10.0,
+            "width": 1280,
+            "height": 720,
+            "video_codec": "h264",
+            "audio_codec": "aac",
+        },
+    )
+    with TestClient(app) as client:
+        project = client.post("/api/v1/projects", json={"name": "Word timestamps backup"}).json()
+        media = client.post(
+            f"/api/v1/projects/{project['id']}/media",
+            files={"file": ("source.mp4", b"authorized source bytes", "video/mp4")},
+        ).json()
+        clip_path = tmp_path / "exports" / project["id"] / "zero-dur-clip.mp4"
+        clip_path.parent.mkdir(parents=True, exist_ok=True)
+        clip_bytes = b"clip bytes"
+        clip_path.write_bytes(clip_bytes)
+        with database.connect() as connection:
+            connection.execute(
+                """INSERT INTO transcriptions (
+                    id, media_id, language, language_probability, model_name, segments_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    "zero-word-transcript",
+                    media["id"],
+                    "pt",
+                    0.98,
+                    "faster-whisper-small",
+                    json.dumps(
+                        [
+                            {
+                                "start": 0.0,
+                                "end": 2.0,
+                                "text": "a tua galera",
+                                "words": [
+                                    {"start": 0.68, "end": 0.68, "text": " a"},
+                                    {"start": 0.68, "end": 0.68, "text": " tua"},
+                                    {"start": 0.68, "end": 0.92, "text": " galera"},
+                                ],
+                            }
+                        ]
+                    ),
+                    "2026-12-09T00:00:00+00:00",
+                ),
+            )
+            connection.execute(
+                """INSERT INTO clips (
+                    id, project_id, media_id, start_seconds, end_seconds, aspect_ratio,
+                    fit_mode, focal_x, focal_y, output_path, size_bytes, created_at,
+                    segments_json, playback_speed, quality_preset, transition, transition_duration_seconds
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    "zero-word-clip",
+                    project["id"],
+                    media["id"],
+                    0.5,
+                    6.0,
+                    "9:16",
+                    "fill",
+                    0.4,
+                    0.6,
+                    str(clip_path),
+                    len(clip_bytes),
+                    "2026-12-09T00:00:00+00:00",
+                    json.dumps([{"start_seconds": 0.5, "end_seconds": 3.0}, {"start_seconds": 4.0, "end_seconds": 6.0}]),
+                    1.25,
+                    "compact",
+                    "crossfade",
+                    0.25,
+                ),
+            )
+
+        backup = client.get(f"/api/v1/projects/{project['id']}/backup")
+        assert backup.status_code == 200
+        restored = client.post(
+            "/api/v1/projects/restore",
+            files={"file": ("backup.zip", backup.content, "application/zip")},
+        )
+        assert restored.status_code == 201, restored.text
+        restored_clips = client.get(f"/api/v1/projects/{restored.json()['id']}/clips").json()
+        assert len(restored_clips) == 1
+        assert restored_clips[0]["playback_speed"] == 1.25
+        assert restored_clips[0]["quality_preset"] == "compact"
+        assert restored_clips[0]["transition"] == "crossfade"
+        assert restored_clips[0]["transition_duration_seconds"] == 0.25

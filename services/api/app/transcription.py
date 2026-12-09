@@ -146,6 +146,32 @@ def setup_error() -> str | None:
     return None
 
 
+def _load_pcm16_mono_wav(audio_path: Path) -> Any:
+    """Load FFmpeg's 16 kHz mono PCM16 WAV as float32 samples to bypass PyAV open()."""
+    import wave
+
+    try:
+        import numpy as np
+    except ImportError:
+        return str(audio_path)
+
+    try:
+        with wave.open(str(audio_path), "rb") as wav_file:
+            if (
+                wav_file.getnchannels() != 1
+                or wav_file.getsampwidth() != 2
+                or wav_file.getframerate() != 16000
+            ):
+                return str(audio_path)
+            raw_frames = wav_file.readframes(wav_file.getnframes())
+    except (wave.Error, EOFError, OSError):
+        return str(audio_path)
+
+    if len(raw_frames) % 2 != 0:
+        return str(audio_path)
+    return np.frombuffer(raw_frames, dtype="<i2").astype(np.float32) / 32768.0
+
+
 def transcribe_media(
     source_path: Path,
     duration_seconds: float,
@@ -234,8 +260,9 @@ def transcribe_media(
         model = _get_cached_whisper_model(model_path, WhisperModel)
         if on_progress and on_progress(0):
             raise LocalTranscriptionCancelled("Transcription cancellation requested.")
+        audio_input = _load_pcm16_mono_wav(audio_path)
         segments, info = model.transcribe(
-            str(audio_path),
+            audio_input,
             beam_size=5,
             vad_filter=True,
             word_timestamps=True,

@@ -593,6 +593,30 @@ class TestClipIntelligenceDeterministic(unittest.TestCase):
         with self.assertRaises(DeterministicClipInputError):
             suggest_deterministic_highlights(long_segments + long_segments + long_segments + long_segments[:501])
 
+    def test_accepts_zero_duration_word_timestamps(self) -> None:
+        segments = _make_sample_podcast_segments()
+        segments[0] = {
+            "start": 0.0,
+            "end": 5.0,
+            "text": "Olá pessoal, sejam bem-vindos ao episódio de hoje.",
+            "words": [
+                {"start": 0.0, "end": 0.68, "text": "Olá"},
+                {"start": 0.68, "end": 0.68, "text": "pessoal,"},
+                {"start": 0.68, "end": 0.68, "text": "sejam"},
+                {"start": 0.68, "end": 1.5, "text": "bem-vindos"},
+                {"start": 5.0, "end": 5.04, "text": "hoje."},
+            ],
+        }
+        candidates = suggest_deterministic_highlights(
+            segments,
+            config=RankerConfig(min_duration_seconds=12.0, target_duration_seconds=22.0, max_duration_seconds=35.0),
+        )
+        self.assertGreaterEqual(len(candidates), 1)
+        with self.assertRaises(DeterministicClipInputError):
+            suggest_deterministic_highlights(
+                [{"start": 0.0, "end": 4.0, "text": "bad", "words": [{"start": 1.0, "end": 0.9, "text": "bad"}]}]
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

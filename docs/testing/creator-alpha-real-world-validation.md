@@ -1,0 +1,96 @@
+# Creator Alpha — validação em condições reais
+
+**Estado:** concluída a validação funcional e de desempenho com mídia real autorizada (`broxada.mp4`) e modelo local (`faster-whisper-small` em CPU INT8), na branch independente `antigravity/creator-alpha-real-world-qa`.
+**Data:** 2026-12-09 (America/Sao_Paulo)
+**SHA base da `main`:** `5b1dd9a0ff42db4c7a434dded8bed373a88d8793`
+**Branch de QA:** `antigravity/creator-alpha-real-world-qa`
+**PR #28:** aberto e mantido sob responsabilidade do Codex; esta validação não altera seus arquivos.
+**Evidências do PR #29:** preservadas integralmente na seção histórica abaixo (`creator-alpha-real-world-validation`).
+
+---
+
+## Parte 1 — Evidências preservadas do PR #29 (prontidão, carga e expiração do modelo)
+
+> Registro original da etapa anterior (`creator-alpha-real-world-validation`, commit `48d3ed5732ac0c6f2bb65459d59bed9a1a4cf41f`), preservado sem perda de contexto.
+
+### Ambiente verificado (PR #29)
+
+- Windows 11 Pro, build 26300; AMD Ryzen 7 5800X; NVIDIA GTX 1660, 6 GiB; 15,92 GiB de RAM visível.
+- WebView2 Evergreen `158.0.4370.61`.
+- Na primeira coleta havia 2,04 GiB de RAM livre. Antes da carga do modelo havia 4,92 GiB disponíveis; durante a carga, 4,69 GiB; após a expiração do cache, 5,00 GiB. O snapshot global da GPU mostrou 1.567 MiB usados e 18% de utilização; não é atribuível ao AI Video Studio.
+- Pins do repositório: Node `24.23.0`, Python `3.13.17`, Rust/Cargo `1.100.1`. Os executáveis padrão continuam Node `26.14.0` e Python `3.11.9`; Rust/Cargo correspondem aos pins.
+- O tree do SHA atual da main é idêntico ao tree do PR #27 (`8ffa350447c47f9909349c8c8e9901057781259b`). Nesse tree, o `tauri:dev` compilou, abriu a janela “AI Video Studio”, Vite respondeu HTTP 200 e a API local respondeu `{"status":"ok","database":"connected"}`.
+- A execução [Quality da main](https://github.com/matheus152523/ai-video-studio/actions/runs/48200718700), SHA `5b1dd9a0ff42db4c7a434dded8bed373a88d8793`, concluiu com sucesso em todos os jobs, incluindo `Tauri WebView2 E2E (Windows)`.
+
+### Modelo e probe de carga/TTL sem inferência (PR #29)
+
+- Modelo local obtido para teste local na revisão Hub `536b0662742c02347bc0e980a01041f333bce120`: `model.bin` (483.546.902 bytes, SHA-256 `3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671`), `config.json`, `tokenizer.json`, `vocabulary.txt` e `README.md` — total **486.214.370 bytes (463,69 MiB)**.
+- Discrepância de licença documentada: `faster-whisper`, `CTranslate2` e o checkpoint `Systran/faster-whisper-small` declaram MIT; o cartão `openai/whisper-small` no Hub declara Apache-2.0 nos metadados. Ambas são permissivas para uso local isolado e o modelo não é distribuído com o aplicativo.
+- Probe pelo carregador real da API (CPU INT8, até 8 threads, `num_workers=1`, `local_files_only=True`): carga em **0,94 s**; RSS de **67,4 MiB** para **330,2 MiB** (+262,8 MiB). Após TTL de 120 s (+10 s de margem), cache vazio e RSS **72,7 MiB** (queda de 257,6 MiB).
+
+---
+
+## Parte 2 — Validação real com mídia autorizada (`broxada.mp4`) e correções
+
+### Ambiente e versões fixadas utilizadas
+
+- **Python:** `3.13.17` em `services/api/.venv` com `--require-hashes` (`requirements-dev.lock` + `requirements-transcription.lock`).
+- **Node.js / npm:** `24.23.0` / `11.21.3` isolados para `apps/desktop` (`npm ci` com `0` vulnerabilidades).
+- **Rust / Cargo:** `1.100.1`.
+- **FFmpeg / ffprobe:** `N-129650-g2b5f17425f-20261208`.
+- **Hardware:** AMD Ryzen 7 5800X (8 núcleos / 16 threads), NVIDIA GeForce GTX 1660 (6.144 MiB VRAM, driver `616.92`), 15,92 GiB RAM, Windows 11 Pro (Build 26300).
+- **Mídia autorizada testada:** `C:\AI-Video-Studio-Testes\videos\broxada.mp4` (`160.457.673` bytes; `1920×1080`, `h264` High `yuv420p`, `30 fps`, `18.582` frames; vídeo `619,400 s` e áudio `aac` stereo `44100 Hz` com `619,461950 s`). SHA-256 original preservado antes e depois de todos os testes (`a341eebde4605d88d2327aa78c1cf8c84765de31af1d89aa4c70d094c7ebf531`).
+
+### Bugs reais encontrados e corrigidos
+
+1. **Bug #1 — Crash de transcrição real com `av==19.0.2` (`TypeError` em `av.open(..., metadata_errors="ignore")`)**
+   - **Sintoma:** `faster-whisper 1.2.1` chamava `decode_audio(str(audio_path))`, falhando imediatamente em Python 3.13 com `av==19.0.2` fixado nos lockfiles (`TypeError: open() got an unexpected keyword argument 'metadata_errors'`).
+   - **Correção:** [`services/api/app/transcription.py`](../../services/api/app/transcription.py) agora lê diretamente via `wave` + `numpy` o WAV PCM16 mono 16 kHz já extraído pelo FFmpeg (`_load_pcm16_mono_wav`), evitando PyAV e mantendo fallback para mocks sem `numpy` ou cabeçalho WAV.
+2. **Bug #2 — Ranker determinístico falhava em timestamps pontuais de palavras (`start == end`)**
+   - **Sintoma:** Nos 392 segmentos reais gerados pelo `faster-whisper-small`, **94 palavras** tinham duração zero (`start == end`, ex.: `0.68 -> 0.68`), fazendo `normalize_transcript_segments` lançar `DeterministicClipInputError` e abortar `POST /api/v1/transcriptions/{id}/highlights`.
+   - **Correção:** [`services/api/app/clip_intelligence_deterministic/contracts.py`](../../services/api/app/clip_intelligence_deterministic/contracts.py) passou a aceitar `w_end >= w_start` mantendo rejeição para `w_end < w_start`.
+3. **Bug #3 — Restauração de backup ZIP rejeitava transcrições reais com HTTP 422 e perdia metadados de export**
+   - **Sintoma:** `POST /api/v1/projects/restore` rejeitava o próprio backup do projeto real com `422 The backup contains invalid word timestamps.` pelo mesmo critério `word["end"] <= word["start"]`. Além disso, `backup_project` / `restore_project_backup` não incluíam `playback_speed`, `quality_preset`, `transition` e `transition_duration_seconds` dos cortes/montagens.
+   - **Correção:** [`services/api/app/main.py`](../../services/api/app/main.py) atualizado para aceitar `word["end"] >= word["start"]` (rejeitando booleanos e intervalos invertidos) e preservar os campos completos de export com valores padrão compatíveis com backups legados.
+4. **Bug #4 — Legendas ASS queimadas cortavam horizontalmente em saídas `9:16`**
+   - **Sintoma:** Inspeção visual dos frames `9:16` (`720×1280`) exportados mostrou texto cortado nas bordas laterais devido a `WrapStyle: 2` (sem quebra de linha) e `PlayResX: 1920 / PlayResY: 1080` fixos em `create_ass_caption_file`.
+   - **Correção:** [`services/api/app/media.py`](../../services/api/app/media.py) (`resolve_output_dimensions`) e [`services/api/app/main.py`](../../services/api/app/main.py) (`create_ass_caption_file`) passaram a usar `WrapStyle: 0`, `PlayResX`/`PlayResY` proporcionais à saída e margens/tamanho de fonte escalados; frames `9:16` re-renderizados confirmaram quebra limpa e acentuação PT-BR legível.
+5. **Bug #5 — Prévia inline de cortes `9:16` expandia sem limite na lista de exportados**
+   - **Sintoma:** Na interface React (`1280×900`), abrir `<details className="clip-preview">` de um MP4 `9:16` (`720×1280`) expandia o `<video>` em largura/altura nativa, comprimindo o rótulo e empurrando botões de ação para fora da linha.
+   - **Correção:** [`apps/desktop/src/styles/app.css`](../../apps/desktop/src/styles/app.css) ajustado com `flex-wrap: wrap`, posicionamento em linha dedicada para `.clip-preview[open]` e limite `max-width: min(100%, 360px); max-height: 420px`. Revalidação ao vivo confirmou o vídeo em `236,25×420` com todos os botões visíveis.
+
+### Medições de transcrição real PT-BR, cache e recursos (Issue #10)
+
+| Métrica | Valor observado |
+|---|---|
+| Importação (`broxada.mp4`, 160,46 MB) + `ffprobe` + SHA-256 | `1,126 s` |
+| Idioma detectado / probabilidade | `pt` / `0,9847` |
+| Segmentos / palavras extraídas | `392` segmentos / `2.124` palavras |
+| Tempo total de transcrição (CPU INT8, até 8 threads) | `337,91 s` (RTF ≈ `0,545×`) |
+| RSS baseline do processo API | `61,77 MiB` |
+| RSS logo após carga do modelo | `505,99 MiB` |
+| Pico de RSS durante inferência real | `1.156,50 MiB` |
+| Pico de CPU do processo API (8 threads) | `806,6 %` (~8 núcleos lógicos) |
+| RSS logo após término da transcrição | `398,75 MiB` |
+| RSS após TTL de 120 s (medido em +120 s e +135 s) | `137,47 MiB` (**queda de `261,25 MiB`** devolvidos ao SO) |
+| VRAM da GTX 1660 durante transcrição | `1.398–1.589 MiB` usados (baseline `1.589 MiB`; Whisper rodou em CPU INT8 sem alocar VRAM) |
+
+### Avaliação funcional e editorial com mídia real (Issue #11)
+
+- **Qualidade da transcrição PT-BR:** Boa cobertura em trechos de fala clara (pontuação, acentuação PT-BR, números e timestamps de palavras coerentes); em trechos com múltiplas vozes sobrepostas/gritaria (ex.: `466–521 s`), o modelo `small` gerou alucinações pontuais misturando idiomas (`tوسher`, `えてuuuu!`).
+- **Cortes automáticos (`deterministic-ranker-v1`, `2,236 s`):** Gerou 5 candidatos (`44,3 s` a `58,84 s`, pontuações `83–87`). Quatro deles (`50,62–101,73 s`, `112,70–171,54 s`, `296,50–344,54 s`, `409,78–454,08 s`) corresponderam a blocos temáticos completos em português; o primeiro colocado (`466,24–521,36 s`, score `87`) recebeu alta densidade lexical artificialmente por tokens ruidosos da transcrição naquele trecho. Sem anotações humanas de referência para `broxada.mp4`, não há métricas P@K/Recall@K/IoU publicadas.
+- **Análise acústica e visual:**
+  - Áudio (`silencedetect` + janelas de 1 s): `1,529 s` (cache hit `0,005 s`), `rms_dbfs=-17,46`, `peak_dbfs=0,0`, `16` silêncios, `620` janelas.
+  - Visual (`scdet`, max 640 px): `12,351 s` (cache hit `0,004–0,007 s`), `118` mudanças de cena.
+- **Edição, legendas, enquadramento `9:16`, exportações e sincronização A/V (`ffprobe`):**
+  - Rascunho (`PUT/GET edit-draft`), revisão de transcrição (`PATCH` + `undo` + `redo`), busca literal (`20` ocorrências) e exportação SRT/VTT (transcrição completa e por corte) validados.
+  - Cortes individuais testados (`9:16 fill` + karaokê em `1,582 s`, `9:16 fit` 1,25× em `1,162 s`, `original` próximo ao fim `604–619 s` em `1,901 s`), montagens `cut` (`3,589 s`) e `crossfade` (`4,119 s`) em `9:16` com legendas queimadas, e exportação em lote de 2 cortes na interface React ao vivo (`http://127.0.0.1:1420/`).
+  - Todos os MP4s verificados via `ffprobe` apresentaram `720×1280` (para `9:16`) ou `1920×1080` (para `original`), `h264` + `aac`, e diferença de início/duração A/V `<= 33,33 ms` (≤ 1 frame a 30 fps).
+- **Cancelamento, persistência e recuperação:**
+  - Cancelamento cooperativo durante transcrição real concluiu em `0,521 s` (`cancelled`, `0` temporários `.transcription-tmp`); análise acústica e visual também canceladas; `DELETE /projects/{id}` bloqueado com `HTTP 409` enquanto tarefa estava ativa.
+  - Persistência confirmada após reinício da API; backup ZIP (`188.835.868` bytes, `12` arquivos) e restauração (`2,044 s`, `1` mídia, `10` cortes) concluídos com sucesso após a correção.
+
+### Verificação automatizada após todas as correções
+
+- **API (`services/api`):** `python -m pytest` — **177 passed, 4 skipped** (inclui 4 novos testes sintéticos de regressão).
+- **Desktop (`apps/desktop`):** `npm run build` (`tsc --noEmit && vite build`) aprovado e `npm test` — **31 passed, 0 failed**.

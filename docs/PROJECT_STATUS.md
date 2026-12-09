@@ -101,3 +101,12 @@ A preparação foi executada em checkout Windows isolado. O código da correçã
 - O instalador oficial do Python retornou acesso negado (código Win32 5). O interpretador isolado do uv funcionou diretamente, sem registro global. O Rust fixo foi selecionado sem alterar a instalação local.
 
 No commit testado `52e1385`, Agent Context Packs concluiu com sucesso; Quality e SBOM ainda estavam em execução na última consulta. A atualização documental cria um novo HEAD, então a aprovação final depende dos checks desse novo HEAD. Resultados locais não substituem CI nem validação E2E Tauri/WebView2, que segue atribuída ao Copilot.
+
+## Validação real Creator Alpha (`antigravity/creator-alpha-real-world-qa`) — 2026-12-09
+
+Branch independente criada a partir da `main` (`5b1dd9a0ff42db4c7a434dded8bed373a88d8793`), preservando o PR #28 (Codex) e as evidências do PR #29 (Copilot). Relatório completo em [creator-alpha-real-world-validation.md](testing/creator-alpha-real-world-validation.md).
+
+- Mídia autorizada validada: `broxada.mp4` (`160.457.673` bytes, `1920×1080`, `30 fps`, `619,46 s`) com `faster-whisper-small` em CPU INT8 (até 8 threads).
+- Transcrição PT-BR concluída em `337,91 s` (`pt`, `p=0,9847`, `392` segmentos, `2.124` palavras, pico RSS `1.156,50 MiB`); após TTL de `120 s`, o RSS caiu de `398,72 MiB` para `137,47 MiB` (`-261,25 MiB`), comprovando devolução de memória no Windows.
+- Cinco bugs reais identificados e corrigidos com testes sintéticos de regressão: decodificação WAV compatível com `av==19.0.2`, timestamps pontuais de palavras (`start == end`) no ranker determinístico e na restauração de backup ZIP (além da preservação de `playback_speed`/`quality_preset`/`transition`), quebra e escala ASS em `9:16`, e contenção CSS da prévia inline de cortes na interface.
+- Verificação final após correções: API `python -m pytest` — **177 passed, 4 skipped**; desktop `npm run build` aprovado e `npm test` — **31 passed**.

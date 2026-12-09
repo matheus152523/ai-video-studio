@@ -87,3 +87,40 @@ def test_local_model_cache_idle_expiry_is_bounded(tmp_path: Path, monkeypatch: p
         assert transcription._WHISPER_MODEL_CACHE_KEY is None
     finally:
         transcription.clear_whisper_model_cache()
+
+
+def test_load_pcm16_mono_wav_decodes_without_pyav(tmp_path: Path) -> None:
+    import wave
+
+    np = pytest.importorskip("numpy")
+    wav_path = tmp_path / "sample.wav"
+    with wave.open(str(wav_path), "wb") as wav_file:
+        wav_file.setnchannels(1)
+        wav_file.setsampwidth(2)
+        wav_file.setframerate(16000)
+        wav_file.writeframes((np.array([0, 16384, -16384], dtype="<i2")).tobytes())
+
+    loaded = transcription._load_pcm16_mono_wav(wav_path)
+    assert isinstance(loaded, np.ndarray)
+    assert loaded.dtype == np.float32
+    assert loaded.tolist() == pytest.approx([0.0, 0.5, -0.5], abs=1e-6)
+
+
+def test_load_pcm16_mono_wav_falls_back_to_path_when_invalid_or_missing_numpy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_wav = tmp_path / "stub.wav"
+    fake_wav.write_bytes(b"wav")
+    assert transcription._load_pcm16_mono_wav(fake_wav) == str(fake_wav)
+
+    import builtins
+
+    real_import = builtins.__import__
+
+    def import_without_numpy(name: str, *args: object, **kwargs: object) -> object:
+        if name == "numpy":
+            raise ImportError("numpy unavailable")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", import_without_numpy)
+    assert transcription._load_pcm16_mono_wav(fake_wav) == str(fake_wav)

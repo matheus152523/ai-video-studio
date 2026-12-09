@@ -11,6 +11,10 @@ Mudanças relevantes do AI Video Studio.
 
 
 ### Corrigido
+- Decodificação da transcrição local agora lê diretamente o WAV PCM16 mono 16 kHz extraído pelo FFmpeg via `wave` + `numpy`, corrigindo o erro `TypeError` em `av.open(..., metadata_errors="ignore")` com `av==19.0.2` nos lockfiles Python 3.13.
+- O ranker determinístico e a restauração de backups ZIP passam a aceitar timestamps pontuais de palavras (`start == end`) emitidos pelo Faster Whisper, e backups de projetos passam a preservar `playback_speed`, `quality_preset`, `transition` e `transition_duration_seconds` com compatibilidade para arquivos antigos.
+- Legendas ASS queimadas agora usam `WrapStyle: 0` e `PlayResX`/`PlayResY` proporcionais à resolução de saída (incluindo `9:16` e `1:1`), evitando corte horizontal de texto.
+- A prévia inline de cortes exportados (`app.css`) limita a largura e altura do player e permite quebra da linha de ações, evitando estouro horizontal em vídeos verticais `9:16`.
 - A chave de cache da análise acústica preserva a precisão dos parâmetros, evitando que resoluções próximas compartilhem resultado por arredondamento.
 - A API local protege leituras e mutações com sessões de curta duração, falha fechada sem credenciais, limita o bypass de desenvolvimento a clientes loopback e mantém streaming HTTP Range autenticado.
 - Respostas 401 da API preservam os cabeçalhos CORS do WebView2, permitindo que a shell detecte sessões revogadas e faça novo bootstrap; preflights de origens rejeitadas continuam bloqueados.

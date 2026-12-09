@@ -253,6 +253,81 @@ def test_unknown_or_invalid_offsets_remain_unusable_for_fusion():
         TimelineAlignment(video_offset_seconds=None).to_media_time(1.0, "video")
 
 
+def test_ass_captions_wrap_and_scale_for_vertical_aspect_ratio(tmp_path, monkeypatch):
+    monkeypatch.setenv("AI_VIDEO_STUDIO_DATA_DIR", str(tmp_path / "data"))
+    database.initialize_database()
+    with database.connect() as connection:
+        connection.execute(
+            "INSERT INTO projects (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
+            ("ass-proj", "ASS Layout", "now", "now"),
+        )
+        connection.execute(
+            """INSERT INTO media (
+                id, project_id, original_name, stored_path, size_bytes, sha256,
+                duration_seconds, width, height, video_codec, audio_codec,
+                timeline_alignment_json, imported_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                "ass-media",
+                "ass-proj",
+                "source.mp4",
+                str(tmp_path / "source.mp4"),
+                123,
+                "a" * 64,
+                10.0,
+                1920,
+                1080,
+                "h264",
+                "aac",
+                json.dumps({
+                    "contract_version": "media-presentation-v1",
+                    "canonical_domain": "player_presentation_seconds",
+                    "media_origin_seconds": 0.0,
+                    "media_origin_basis": "ffprobe_format_start_time",
+                    "audio_offset_seconds": 0.0,
+                    "video_offset_seconds": 0.0,
+                    "transcript_offset_seconds": 0.0,
+                    "transcript_timestamp_basis": "test",
+                    "streams": {"video": None, "audio": None},
+                }),
+                "now",
+            ),
+        )
+        connection.execute(
+            """INSERT INTO transcriptions (
+                id, media_id, language, language_probability, model_name, segments_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (
+                "ass-tr",
+                "ass-media",
+                "pt",
+                0.99,
+                "faster-whisper-small",
+                json.dumps([{"start": 0.0, "end": 2.0, "text": "Legenda longa para teste vertical 9:16", "words": []}]),
+                "now",
+            ),
+        )
+
+    assert media.resolve_output_dimensions("9:16", 1920, 1080) == (720, 1280)
+    assert media.resolve_output_dimensions("1:1", 1920, 1080) == (1080, 1080)
+    assert media.resolve_output_dimensions("original", 1920, 1080) == (1920, 1080)
+
+    play_x, play_y = media.resolve_output_dimensions("9:16", 1920, 1080)
+    caption_file = create_ass_caption_file(
+        "ass-media",
+        [{"start_seconds": 0.0, "end_seconds": 2.0}],
+        tmp_path / "captions",
+        font_size=62,
+        play_res_x=play_x,
+        play_res_y=play_y,
+    )
+    ass_text = caption_file.read_text(encoding="utf-8")
+    assert "WrapStyle: 0" in ass_text
+    assert "PlayResX: 720" in ass_text
+    assert "PlayResY: 1280" in ass_text
+    assert "Style: Default,Arial,41," in ass_text
+
+
 if __name__ == "__main__":
     unittest.main()
 
