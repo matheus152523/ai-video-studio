@@ -2,40 +2,28 @@
 
 **Atualizado:** 2026-12-08 (America/Sao_Paulo)
 **Repositório:** [matheus152523/ai-video-studio](https://github.com/matheus152523/ai-video-studio)
-**Main:** `5dddea3969ee3111cc99c590bc92fce8f3317b77` — base conhecida após PR #14.
-**PR #23:** integração Creator Alpha, branch base de trabalho; HEAD conhecido `d6d6199464f0d9cfd7ac116f9a38c7d8586322ec`.
-**PR #25:** [Reprodutibilidade e estabilidade Creator Alpha](https://github.com/matheus152523/ai-video-studio/pull/25), branch `codex/creator-alpha-stability-locks`, aberta, sem merge. HEAD verificado: `027c313f8db1db20d51a1a3cafb9ee399ec8fecf`.
-**Estado:** desenvolvimento ativo; sem release público.
+**Main:** `ffc0a827122394211fda3deb6c76b8df1262384e` — PR #23 integrado.
+**Estado:** Creator Alpha integrada para validação; não há release público.
 
-## Integração atual — PRs #24 e #25
+## Integração na main
 
-Branch independente: `codex/creator-alpha-integrated-validation`, criada a partir do HEAD `d6d6199464f0d9cfd7ac116f9a38c7d8586322ec` do PR #23. Reúne o E2E Tauri/WebView2 do PR #24 (`397b33f442f8401223af26703bb470b9d1b59fae`) e os lockfiles/cache/benchmark do PR #25 (`027c313f8db1db20d51a1a3cafb9ee399ec8fecf`). Nenhuma alteração foi feita em `main`. O [PR #26](https://github.com/matheus152523/ai-video-studio/pull/26) está aberto para revisão contra `codex/creator-alpha-integration`; a CI do HEAD final do PR precisa ser confirmada antes de declarar aprovação.
+O [PR #23](https://github.com/matheus152523/ai-video-studio/pull/23) foi integrado no commit acima. O código resultante inclui o E2E Tauri/WebView2, lockfiles dos ecossistemas, auditorias/SBOM, cache Faster Whisper com invalidação/expiração, benchmark visual obrigatório, autenticação local e correção CORS.
 
-A integração preserva a correção CORS para respostas de autenticação, o middleware de autenticação local, o teste E2E Windows, os locks Python/npm/Cargo, cache e cancelamento Faster Whisper e o benchmark visual obrigatório. O conflito no SBOM foi resolvido mantendo os pins por arquivo (`.nvmrc`, `.python-version`, `rust-toolchain.toml`), o audit do lock E2E e a instalação Python com hashes. O E2E agora usa os mesmos pins Node/Python/Rust do restante da CI.
+## CI e artefatos na main
 
-Validação local no checkout Windows: API **172 passed, 4 skipped**; desktop `npm run build` aprovado e `npm test` **31 passed**; `npm ci` do app e do pacote E2E aprovados; `npm audit` do app e E2E encontrou **0 vulnerabilidades**; os workflows Quality, SBOM e assinatura carregaram como YAML válido. Não foi repetido o E2E real local nesta integração; a execução Windows do PR #24 passou e o novo PR deve repeti-la no SHA integrado.
+O Quality run [#537](https://github.com/matheus152523/ai-video-studio/actions/runs/48154935447), no SHA `ffc0a827122394211fda3deb6c76b8df1262384e`, teve oito jobs aprovados e o job `desktop-shell-macos` cancelado antes das etapas. Solicitei a reexecução; o runner iniciou e o job passou. O resultado final do run ficou aprovado, com os nove jobs concluídos. Os logs do job cancelado inicial retornaram 404; o motivo não pôde ser recuperado, portanto ele é classificado como cancelamento de runner/infraestrutura, sem evidência de falha do código.
 
-CI dos PRs de origem, apenas como contexto: no PR #24, Quality run [48132317078](https://github.com/matheus152523/ai-video-studio/actions/runs/48132317078) passou API, E2E Windows, desktop e empacotamento Windows/Linux; `desktop-shell-macos` e `Visual analysis (macos-15)` foram cancelados. A API de logs respondeu 404 para ambos, sem causa observável; não são classificados como falhas funcionais. No PR #25, SBOM/Agent Context Packs passaram; Quality run [48135437611](https://github.com/matheus152523/ai-video-studio/actions/runs/48135437611) passou builds Windows/macOS/Linux, API e análise visual Windows, mas `Visual analysis (macos-15)` ainda aparecia enfileirado na última consulta. Esses resultados não substituem a CI da nova branch.
+Também passaram SBOM run [#353](https://github.com/matheus152523/ai-video-studio/actions/runs/48154935372) e Agent Context Packs run [#96](https://github.com/matheus152523/ai-video-studio/actions/runs/48154935618). No Quality: API, desktop, análise visual Windows/macOS, build/instalação Linux, build/instalação MSI Windows, E2E WebView2 Windows e proveniência do artefato foram aprovados. A proveniência foi criada para o MSI e `artifact-manifest.json`; isso não assina o instalador nem atesta segurança contra malware.
 
-Após publicar o PR independente, registrar o SHA final e confirmar todos os checks desse mesmo SHA, incluindo análise visual macOS. Não declarar a CI completa enquanto algum job estiver em execução, cancelado ou na fila.
+O MSI Windows está rotulado `unsigned-internal`, expira em 14 dias e não é release. O digest do ZIP (`sha256:85a136a721c8a48034f5251c67981b3bfd40fc6a681a09d5c21a1d7a03999725`) foi comparado ao arquivo baixado. O SHA-256 do MSI extraído (`c0b276fca9d97b65a471a64454ae1009f3355315592603a54966d27a5dd90ff0`, 110.735.360 bytes) coincidiu com o `artifact-manifest.json`, que aponta commit, run #48154935447, branch `main` e workflow `Quality`. O MSI e os executáveis foram verificados pela CI como sem assinatura Authenticode. A etapa de atestação do MSI e manifesto terminou com sucesso; não foi executada uma verificação independente com `gh attestation verify` neste ambiente.
 
-## Escopo do PR #25
+Os ZIPs Debian e macOS também foram comparados aos digests SHA-256 publicados pelo serviço de artifacts: `2de7e891a7709cff52eab54419fb8be4fcb6dd2619855dee0b78bc50a44b2c9b` e `29e901b8fb2ebac83b5798719779e0c22d5877297ec2c1a5b73adda53e11922f`. O job Linux instalou e removeu o `.deb`; o job macOS executou `hdiutil verify` e montou o `.dmg` para conferir a presença do app. Diferente do MSI, esses dois pacotes não têm manifesto interno nem atestação de proveniência nesta execução; a associação a `main` e ao commit vem dos metadados do run/artifact. Não há atestação Authenticode ou análise antimalware desses pacotes.
 
-O PR #25 está empilhado sobre o PR #23 e não altera `main`. Ele fixa runtimes, versiona lockfiles de Python/npm/Cargo, torna a geração do SBOM reproduzível, adiciona auditoria de licenças e vulnerabilidades, ajusta a etapa de assinatura Windows para separar build sem credenciais da assinatura protegida, melhora instruções de instalação e adiciona cache com expiração para o modelo Faster Whisper.
+## Reprodutibilidade e cache integrados
 
-Arquivos centrais incluem `.nvmrc`, `rust-toolchain.toml`, `services/api/.python-version`, `services/api/uv.lock`, exports pip com hashes, `apps/desktop/package-lock.json`, `apps/desktop/src-tauri/Cargo.lock`, workflows de CI/SBOM/assinatura, `services/api/app/transcription.py`, testes de cache e `docs/installation.md`.
+Os runtimes são fixados por `.nvmrc`, `services/api/.python-version` e `rust-toolchain.toml`. Python usa `uv.lock` e exports com hashes; npm usa lockfiles desktop e E2E; Rust usa `Cargo.lock`. A SBOM arquiva locks e resultados de auditoria. A resolução de dependências é reproduzível; os binários não são garantidamente idênticos bit a bit entre imagens hosted diferentes.
 
-## CI e artefatos
-
-No HEAD `8d81fc14c612737c7135ca90c097587bde1efa3d`, estão em fila e ainda sem conclusão:
-
-- Quality run [48112942113](https://github.com/matheus152523/ai-video-studio/actions/runs/48112942113), sete jobs.
-- SBOM run [48112942173](https://github.com/matheus152523/ai-video-studio/actions/runs/48112942173).
-- Agent Context Packs run [48112942444](https://github.com/matheus152523/ai-video-studio/actions/runs/48112942444).
-
-Esses checks são anteriores à atualização documental atual; confirmar novas execuções no HEAD resultante antes de declarar a validação concluída. Execuções anteriores em outros SHAs não representam o HEAD deste PR. Não há resultado CI final registrado nesta atualização. O fluxo de assinatura protegida não foi executado com certificado/segredos reais; nenhum instalador assinado ou release foi produzido por esta tarefa.
-
-O workflow SBOM deve arquivar lockfiles, relatórios de auditoria, SBOM, versões de ferramentas e manifesto com hashes coerentes. O CycloneDX pode conter componentes sem metadados de licença upstream; o relatório suplementar de licenças precisa concluir na CI antes de registrar seus totais finais.
+Os workflows Quality ainda têm três instalações da árvore desktop por `npm install`; a validação desta revisão confirmou que `npm ci` funciona com o lockfile versionado, e uma branch/PR isolada foi aberta para substituir esses comandos. A mudança não altera as dependências.
 
 ## Transcrição, recursos e Issue #10
 
@@ -45,7 +33,9 @@ Ainda não há benchmark real no Ryzen 7 5800X/GTX 1660/16 GB. Nenhum ganho de R
 
 ## Segurança e distribuição
 
-A compilação do candidato Windows foi separada das etapas que usam o ambiente protegido de assinatura. Isso não torna um binário sem assinatura confiável pelo SmartScreen. Nenhuma proteção do Windows foi desativada, nenhum certificado foi comprado/criado e nenhuma aplicação foi enviada a programas externos. Alternativas gratuitas dependem de elegibilidade ou distribuição por canal oficial, sem aceitação ou reputação garantidas: [opções de assinatura Microsoft](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options) e [SignPath Foundation](https://signpath.org/).
+O workflow de candidata assinada separa build sem credenciais e assinatura em job posterior sob o ambiente protegido `windows-release-signing`. O YAML exige certificado PFX, senha, publisher e URL RFC 3161, valida cadeia/EKU/assinaturas e atesta o MSI e manifesto. O ambiente protegido só é efetivo se aprovadores e segredos estiverem configurados no GitHub; o fluxo ainda não foi executado com credenciais reais. Nenhuma proteção do Windows foi desativada nem compra/cadastro externo realizado.
+
+Alternativas gratuitas: as [GitHub Artifact Attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations) dão proveniência, não Authenticode ou reputação SmartScreen; a [Microsoft Store](https://learn.microsoft.com/en-us/windows/apps/publish/partner-center/open-a-developer-account) informa cadastro gratuito pelo novo fluxo de Partner Center, mas exige verificação de identidade e revisão do app/MSIX; a [SignPath Foundation](https://signpath.org/terms) aceita projetos OSS elegíveis, com critérios incluindo lançamento existente e aprovação. O AI Video Studio ainda não tem release público. Nenhuma candidatura/cadastro foi enviada.
 
 As instruções [installation.md](installation.md) explicam runtimes fixos, instalação via locks e verificação SHA-256 do instalador contra o manifesto. Hash confirma integridade em relação ao manifesto obtido; não prova autoria se o próprio manifesto não vier de canal confiável.
 
@@ -53,14 +43,14 @@ As instruções [installation.md](installation.md) explicam runtimes fixos, inst
 
 O fluxo existente tem cobertura automatizada sintética para importação, transcrição simulada, ranking determinístico sem Ollama, preview/limites temporais e exportação MP4. Isso não substitui uma sessão manual da interface com Faster Whisper e mídia do usuário. FFmpeg/ffprobe e pesos locais continuam necessários para os recursos de mídia/transcrição.
 
-- Copilot mantém a responsabilidade pelos testes E2E de Tauri/WebView2 conforme Issue #11; este trabalho não duplica essa suíte.
+- O E2E Tauri/WebView2 de CI passou; testes práticos de reprodução e edição em máquinas reais continuam atribuídos ao Copilot conforme Issue #11.
 - Restam validação manual do instalador em Windows limpo, fluxo de ponta a ponta com mídia autorizada, reprodução/GUI e observação de recursos em hardware de referência.
 - Dependências, licenças e vulnerabilidades devem ser reportadas a partir dos checks do SHA final, sem extrapolar relatórios de outros commits.
-- PR #25 permanece aberto para revisão; não foi feito merge nem release.
+- CI sintética não substitui avaliação manual de mídia autorizada nem validação em hardware de referência.
 
 ## Próxima tarefa exata
 
-Aguardar os checks de Quality, SBOM e Agent Context Packs do HEAD final do PR #25. Corrigir falhas reais sem contornar proteções. Confirmar integridade do artefato/manifesto e registrar conclusões finais na Issue #10 e na Issue #11. Manter o PR #25 aberto para revisão humana; qualquer merge/release requer autorização separada.
+Revisar o PR de reprodutibilidade aberto por esta auditoria e aguardar a respectiva CI. Depois, concluir os testes práticos de Creator Alpha em Windows sem usar mídia sem autorização. A assinatura real continua bloqueada até existirem credenciais legítimas e aprovação do ambiente; nenhum merge adicional ou release deve ocorrer sem autorização.
 
 ## Comandos para retomar
 
@@ -84,7 +74,9 @@ npm run tauri:build
 
 Confirme a versão selecionada por `.python-version`, `.nvmrc` e `rust-toolchain.toml`. Para validação de mídia, instale FFmpeg/ffprobe e confirme com `ffmpeg -version` e `ffprobe -version`.
 
-## Validação local do PR #25 — 2026-12-08
+## Registro histórico da preparação local do PR #25 — 2026-12-08
+
+Os resultados abaixo são anteriores à integração do PR #23 na `main` e descrevem somente o SHA local indicado; não substituem a CI posterior do commit `ffc0a827122394211fda3deb6c76b8df1262384e` registrada acima.
 
 A preparação foi executada em checkout Windows isolado. O código da correção da fixture foi testado no commit `52e1385223cc332b9027731e517c5cee1bce6314`; esta atualização documental não altera esse código.
 
@@ -100,4 +92,4 @@ A preparação foi executada em checkout Windows isolado. O código da correçã
 - A instalação local de `cargo-audit` foi bloqueada ao compilar a dependência AWS-LC por erros de includes C; portanto não há resultado de auditoria Cargo local. A CI SBOM permanece a fonte para essa verificação.
 - O instalador oficial do Python retornou acesso negado (código Win32 5). O interpretador isolado do uv funcionou diretamente, sem registro global. O Rust fixo foi selecionado sem alterar a instalação local.
 
-No commit testado `52e1385`, Agent Context Packs concluiu com sucesso; Quality e SBOM ainda estavam em execução na última consulta. A atualização documental cria um novo HEAD, então a aprovação final depende dos checks desse novo HEAD. Resultados locais não substituem CI nem validação E2E Tauri/WebView2, que segue atribuída ao Copilot.
+No commit testado `52e1385`, Agent Context Packs concluiu com sucesso; Quality e SBOM ainda estavam em execução na última consulta daquele momento. Essa pendência histórica foi superada pelos resultados do run #537 no SHA integrado descritos acima. Resultados locais não substituem CI nem validação E2E Tauri/WebView2 em máquinas reais.
