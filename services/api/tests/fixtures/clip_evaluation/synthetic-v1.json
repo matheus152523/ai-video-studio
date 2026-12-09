@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "dataset_id": "synthetic-regression-v1",
+  "protocol_version": "1.0",
+  "timebase": "player_presentation_seconds",
+  "systems": [{"system_id": "baseline", "name": "Synthetic baseline", "version": "1.0", "code_digest": "sha256:synthetic-only", "license": "synthetic fixture"}],
+  "sources": [{"source_id": "synthetic-source-a", "source_group_id": "synthetic-group-a", "partition": "test", "license": "synthetic fixture; no media", "duration_seconds": 20}],
+  "cases": [{
+    "case_id": "synthetic-case-a",
+    "source_id": "synthetic-source-a",
+    "candidates": [
+      {"id": "candidate-a", "system_id": "baseline", "rank": 1, "start_seconds": 2, "end_seconds": 6, "relevance_grade": 3},
+      {"id": "candidate-b", "system_id": "baseline", "rank": 2, "start_seconds": 12, "end_seconds": 16, "relevance_grade": 1}
+    ],
+    "references": [{"id": "reference-a", "start_seconds": 2.5, "end_seconds": 6.5, "relevance_grade": 3}],
+    "annotations": [
+      {"annotator_id": "reviewer-a", "candidate_ratings": {"candidate-a": 3, "candidate-b": 1}},
+      {"annotator_id": "reviewer-b", "candidate_ratings": {"candidate-a": 3, "candidate-b": 0}}
+    ]
+  }]
+}
