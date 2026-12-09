@@ -179,10 +179,8 @@ def _load_pcm16_mono_wav(audio_path: Path, *, allow_path_fallback: bool = False)
             try:
                 import numpy as np
             except ImportError as error:
-                if not allow_path_fallback:
-                    raise LocalTranscriptionError(
-                        "NumPy is required to load extracted audio for local transcription."
-                    ) from error
+                # Validate declared vs actual payload before reporting missing NumPy
+                # so truncated/corrupt WAV files always raise the true audio error.
                 frames_read = 0
                 while frames_read < expected_frames:
                     to_read = min(_WAV_DECODE_CHUNK_FRAMES, expected_frames - frames_read)
@@ -198,6 +196,10 @@ def _load_pcm16_mono_wav(audio_path: Path, *, allow_path_fallback: bool = False)
                     raise LocalTranscriptionError(
                         "FFmpeg produced a truncated or incomplete temporary audio file for transcription."
                     )
+                if not allow_path_fallback:
+                    raise LocalTranscriptionError(
+                        "NumPy is required to load extracted audio for local transcription."
+                    ) from error
                 return str(audio_path)
 
             samples = np.empty(expected_frames, dtype=np.float32)
