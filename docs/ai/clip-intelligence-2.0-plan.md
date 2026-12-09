@@ -118,7 +118,45 @@ O harness existente em `docs/ai/clip-intelligence-evaluation.md` e `app.clip_eva
 
 ### Estrat√©gia de custo crescente
 
-1. **Sem novo modelo:** metadados ASR existentes/retidos, segmenta√ß√£o, timestamps, RMS/pico, sil√™ncio, pausas, regras narrativas e scdet. Quas{”M¥∂âûÀk∫wµÁNone = None
+1. **Sem novo modelo:** metadados ASR existentes/retidos, segmenta√ß√£o, timestamps, RMS/pico, sil√™ncio, pausas, regras narrativas e scdet. Quase toda l√≥gica continua CPU e determin√≠stica.
+2. **VAD opcional local:** avaliar Silero VAD (modelo local/ONNX) apenas se sil√™ncio/voz melhorarem detec√ß√£o em valida√ß√£o humana; requer distribuir/instalar peso e registrar Îﬁ{Í⁄$z{-ÆÈ‹j◊ù
+    focal_x: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
+    focal_y: float = Field(default=0.5, ge=0, le=1, allow_inf_nan=False)
+
+
+class ClipDraftRead(BaseModel):
+    media_id: str
+    start_seconds: float
+    end_seconds: float
+    aspect_ratio: ClipAspectRatio
+    fit_mode: ClipFitMode
+    focal_x: float
+    focal_y: float
+    saved: bool
+    updated_at: str | None
+
+
+class LocalHighlight(BaseModel):
+    start_index: int
+    end_index: int
+    start_seconds: float
+    end_seconds: float
+    text: str
+    category: HighlightCategory
+    score: int = Field(ge=0, le=100)
+    rationale: str = Field(min_length=5, max_length=280)
+    duplicate_of_start_seconds: float | None = None
+
+
+class LocalHighlightsRead(BaseModel):
+    transcription_id: str
+    model_name: str
+    ranker: Literal["deterministic", "legacy"] = "deterministic"
+    transcript_fingerprint: str
+    generated_at: str
+    cached: bool = False
+    timestamp_basis: str = "transcript_local_seconds"
+    timeline_alignment: MediaTimelineAlignmentRead | None = None
     highlights: list[LocalHighlight]
 
 
