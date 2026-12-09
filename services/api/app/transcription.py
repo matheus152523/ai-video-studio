@@ -15,6 +15,11 @@ from uuid import uuid4
 
 from .database import connect, data_directory
 from .media import INPUT_FORMATS
+from .asr_metadata import (
+    capture_segment_metadata,
+    capture_transcription_metadata,
+    validate_asr_metadata,
+)
 
 INFERENCE_LOCK = threading.Lock()
 
@@ -24,6 +29,16 @@ _WHISPER_MODEL_CACHE: Any | None = None
 _WHISPER_MODEL_CACHE_KEY: tuple[object, ...] | None = None
 _WHISPER_MODEL_CACHE_TIMER: threading.Timer | None = None
 _WHISPER_MODEL_CACHE_GENERATION = 0
+
+
+def _whisper_model_load_parameters() -> dict[str, object]:
+    return {
+        "device": "cpu",
+        "compute_type": "int8",
+        "cpu_threads": max(1, min(os.cpu_count() or 1, 8)),
+        "num_workers": 1,
+        "local_files_only": True,
+    }
 
 
 def _model_cache_key(model_path: Path) -> tuple[object, ...]:
@@ -90,14 +105,7 @@ def _get_cached_whisper_model(model_path: Path, model_factory: Callable[..., Any
         del old_model
         gc.collect()
 
-        model = model_factory(
-            key[0],
-            device="cpu",
-            compute_type="int8",
-            cpu_threads=max(1, min(os.cpu_count() or 1, 8)),
-            num_workers=1,
-            local_files_only=True,
-        )
+        model = model_factory(key[0], **_whisper_model_load_parameters())
         _WHISPER_MODEL_CACHE = model
         _WHISPER_MODEL_CACHE_KEY = key
         return model
@@ -329,28 +337,45 @@ def transcribe_media(
             audio_path,
             allow_path_fallback=not is_real_whisper,
         )
-        segments, info = model.transcribe(
-            audio_input,
-            beam_size=5,
-            vad_filter=True,
-            word_timestamps=True,
+        decode_parameters = {
+            "beam_size": 5,
+            "vad_filter": True,
+            "word_timestamps": True,
+        }
+        segments, info = model.transcribe(audio_input, **decode_parameters)
+
+        model_name = model_path.name
+        asr_metadata = capture_transcription_metadata(
+            model_name=model_name,
+            model_path=model_path,
+            transcribe_method=model.transcribe,
+            explicit_parameters=decode_parameters,
+            model_load_parameters=_whisper_model_load_parameters(),
+            info=info,
         )
+        asr_metadata["segments"] = []
 
         result_segments: list[dict[str, object]] = []
-        for segment in segments:
+        for segment_index, segment in enumerate(segments):
+            segment_text = str(segment.text).strip()
+            raw_words = list(segment.words or [])
+            segment_metadata = capture_segment_metadata(
+                segment, segment_text, raw_words, segment_index
+            )
+            asr_metadata["segments"].append(segment_metadata)
             words = [
                 {
                     "start": round(float(word.start), 3),
                     "end": round(float(word.end), 3),
                     "text": str(word.word),
                 }
-                for word in (segment.words or [])
+                for word in raw_words
             ]
             result_segments.append(
                 {
                     "start": round(float(segment.start), 3),
                     "end": round(float(segment.end), 3),
-                    "text": str(segment.text).strip(),
+                    "text": segment_text,
                     "words": words,
                 }
             )
@@ -361,11 +386,13 @@ def transcribe_media(
 
         if on_progress and on_progress(0):
             raise LocalTranscriptionCancelled("Transcription cancellation requested.")
+        asr_metadata = validate_asr_metadata(asr_metadata)
         return {
             "language": getattr(info, "language", None),
             "language_probability": getattr(info, "language_probability", None),
-            "model_name": model_path.name,
+            "model_name": model_name,
             "segments": result_segments,
+            "asr_metadata": asr_metadata,
         }
     finally:
         try:
@@ -461,6 +488,14 @@ def run_transcription_task(task_id: str) -> None:
             transcript["segments"],
             ensure_ascii=False,
             separators=(",", ":"),
+            allow_nan=False,
+        )
+        asr_metadata = transcript.get("asr_metadata")
+        if asr_metadata is not None:
+            asr_metadata = validate_asr_metadata(asr_metadata)
+        encoded_asr_metadata = (
+            json.dumps(asr_metadata, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+            if asr_metadata is not None else None
         )
         with connect() as connection:
             current = connection.execute(
@@ -482,8 +517,8 @@ def run_transcription_task(task_id: str) -> None:
                 """
                 INSERT INTO transcriptions (
                     id, media_id, language, language_probability, model_name,
-                    segments_json, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    segments_json, asr_metadata_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     transcript_id,
@@ -492,6 +527,7 @@ def run_transcription_task(task_id: str) -> None:
                     transcript["language_probability"],
                     transcript["model_name"],
                     encoded_segments,
+                    encoded_asr_metadata,
                     created_at,
                 ),
             )

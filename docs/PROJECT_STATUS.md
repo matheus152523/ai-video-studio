@@ -2,9 +2,16 @@
 
 **Atualizado:** 2026-12-09 (America/Sao_Paulo)
 **Repositório:** [matheus152523/ai-video-studio](https://github.com/matheus152523/ai-video-studio)
-**Main:** `c482448ea6fb0442f1faf4ba748b11c241fa4e61` — PR #30 (Windows First) integrado; inclui PRs #27 e #28.
-**Branch de trabalho:** `antigravity/creator-alpha-real-world-qa`, sincronizada com esse SHA.
-**Estado:** Windows First durante Creator Alpha/Beta; validação real concluída na branch independente; sem release público.
+**Main:** `84ea51134a5678fdaf7e67bdeb4db7bb342704ee` — PRs #31 e #33 integrados; CI pós-merge aprovada nos checks Windows ativos.
+**Branch de trabalho:** `codex/clip-intelligence-2-asr-metadata` (PR independente em preparação sobre a main acima).
+**Estado:** Windows First durante Creator Alpha/Beta; Antigravity conduz validação instalada independentemente; sem release público.
+
+## Persistência de metadados ASR — em revisão
+
+- Faster Whisper está fixado em `1.2.1` por `services/api/uv.lock`. A implementação atual captura sinais de segmentos/palavras, tempos brutos no domínio de áudio da transcrição e parâmetros efetivos; não altera o ranker, os scores ou os fingerprints dos caches existentes.
+- O envelope versionado fica em `transcriptions.asr_metadata_json`, coluna SQLite nullable aditiva; projetos e backups antigos restauram sem metadados. Edições mantêm a evidência ligada ao hash do texto ASR original; undo/redo recuperam palavras apenas quando o texto volta a corresponder.
+- CI main Quality #567: API, Desktop, shell Windows, visual analysis Windows, WebView2 E2E Windows e artifact-provenance aprovados; Linux/macOS ficaram skipped pela estratégia Windows First. SBOM #383 e Agent Context Packs #126 passaram no SHA `84ea51134a5678fdaf7e67bdeb4db7bb342704ee`.
+- Testes locais da branch, SHA/PR e checks serão registrados após a conclusão das verificações finais.
 
 ## Integrações confirmadas
 
