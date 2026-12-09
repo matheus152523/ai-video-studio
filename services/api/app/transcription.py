@@ -147,13 +147,8 @@ def setup_error() -> str | None:
 
 
 def _load_pcm16_mono_wav(audio_path: Path) -> Any:
-    """Load FFmpeg's 16 kHz mono PCM16 WAV as float32 samples to bypass PyAV open()."""
+    """Validate and load FFmpeg's 16 kHz mono PCM16 WAV as float32 samples without PyAV."""
     import wave
-
-    try:
-        import numpy as np
-    except ImportError:
-        return str(audio_path)
 
     try:
         with wave.open(str(audio_path), "rb") as wav_file:
@@ -162,13 +157,29 @@ def _load_pcm16_mono_wav(audio_path: Path) -> Any:
                 or wav_file.getsampwidth() != 2
                 or wav_file.getframerate() != 16000
             ):
-                return str(audio_path)
+                raise LocalTranscriptionError(
+                    "FFmpeg produced an unexpected temporary WAV format for transcription."
+                )
             raw_frames = wav_file.readframes(wav_file.getnframes())
-    except (wave.Error, EOFError, OSError):
+    except LocalTranscriptionError:
+        raise
+    except (wave.Error, EOFError, OSError) as error:
+        raise LocalTranscriptionError(
+            "FFmpeg produced an invalid or unreadable temporary audio file for transcription."
+        ) from error
+
+    if not raw_frames or len(raw_frames) % 2 != 0:
+        raise LocalTranscriptionError(
+            "FFmpeg produced an empty or truncated temporary audio file for transcription."
+        )
+
+    try:
+        import numpy as np
+    except ImportError:
+        # Only reachable in mocked unit tests without the optional transcription runtime;
+        # real faster-whisper imports numpy at module load.
         return str(audio_path)
 
-    if len(raw_frames) % 2 != 0:
-        return str(audio_path)
     return np.frombuffer(raw_frames, dtype="<i2").astype(np.float32) / 32768.0
 
 
