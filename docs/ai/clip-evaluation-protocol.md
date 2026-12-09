@@ -27,7 +27,9 @@ aos critérios; uma lista vazia é
 válida quando nenhum trecho se qualifica. Use segundos do player
 (player_presentation_seconds), intervalo semiaberto [início, fim) e duração física da
 fonte. IDs de anotador devem ser pseudônimos. Guarde qualquer mapa privado entre IDs
-e mídia fora do repositório.
+e mídia fora do repositório. Cada annotator_id deve aparecer só uma vez por caso;
+use outro ID para uma revisão separada. O validador compara sem diferenciar
+maiúsculas/minúsculas e remove espaços externos.
 
 ### Partições e prevenção de vazamento
 
@@ -42,8 +44,12 @@ rejeita um grupo declarado em mais de uma partição.
 - Precision@K divide correspondências únicas por K; Recall@K divide pelas referências.
 - IoU temporal mede sobreposição. Correspondência gulosa, em ordem do ranking,
   associa cada candidato a no máximo uma referência e cada referência uma vez.
+- Cada system_id é avaliado em uma fila independente, usando as mesmas referências
+  adjudicadas; rankings de sistemas diferentes não compartilham posições nem matching.
 - nDCG@K usa ganho 2^grade - 1 e desconto logarítmico; requer grau humano adjudicado
-  em relevance_grade. Notas individuais não são agregadas automaticamente.
+  em relevance_grade para todos os candidatos do sistema no caso. Se faltar qualquer
+  grau, ou se o ganho ideal for zero, nDCG@K é null. Notas individuais não são
+  agregadas automaticamente.
 - Erros absolutos de início, fim e duração são médias em segundos das correspondências.
 - Concordância é alfa de Krippendorff nominal (grau exato 0–3) e concordância bruta,
   por candidato avaliado por ao menos duas pessoas. Não mede concordância temporal.
@@ -91,14 +97,18 @@ private ID-to-media mapping outside the repository.
 Split by source_group_id, never by candidate or clip. Copies, edits, or segments
 derived from one recording share a group and partition. Use train, validation, and
 test; exploratory is excluded from confirmatory comparisons. Do not tune on test.
+Each annotator_id may appear once per case; validation trims surrounding spaces
+and compares IDs case-insensitively.
 The validator rejects a group assigned to multiple partitions.
 
 ### Metrics
 
 Precision@K divides unique matches by K; Recall@K divides by references. Temporal
 IoU measures overlap. Ranked greedy matching assigns each candidate and reference
-at most once. nDCG@K uses gain 2^grade - 1 and logarithmic discount; it requires
-an adjudicated human grade in relevance_grade; individual ratings are not aggregated
+at most once, independently for each system_id while sharing the case references.
+nDCG@K uses gain 2^grade - 1 and logarithmic discount; every candidate from that
+system in the case must have an adjudicated human relevance_grade. If any grade is
+missing, or ideal gain is zero, nDCG@K is null. Individual ratings are not aggregated
 automatically. Boundary metrics are mean absolute start, end, and duration
 errors in seconds over matched pairs. Agreement reports nominal exact-grade
 Krippendorff alpha and raw agreement for candidates rated by at least two people;

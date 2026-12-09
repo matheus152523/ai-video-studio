@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services" / "api"))
-from app.clip_evaluation import evaluate_ranked_case, nominal_agreement, validate_dataset
+from app.clip_evaluation import evaluate_case_by_system, nominal_agreement, validate_dataset
 
 TOOL_VERSION = "1.0.0"
 
@@ -25,10 +25,12 @@ def run(dataset: dict, *, k_values=(1, 3, 5), iou_threshold=0.5) -> dict:
         cases.append({
             "case_id": case["case_id"], "source_id": case["source_id"],
             "partition": next(s["partition"] for s in dataset["sources"] if s["source_id"] == case["source_id"]),
-            "metrics": evaluate_ranked_case(case["candidates"], case["references"], k_values=k_values, iou_threshold=iou_threshold),
+            "system_results": evaluate_case_by_system(
+                case["candidates"], case["references"], k_values=k_values, iou_threshold=iou_threshold
+            ),
             "agreement": nominal_agreement(case.get("annotations", [])),
         })
-    return {"report_version": 1, "tool_version": TOOL_VERSION, "python_version": platform.python_version(),
+    return {"report_version": 2, "tool_version": TOOL_VERSION, "python_version": platform.python_version(),
             "dataset_id": dataset["dataset_id"], "dataset_schema_version": dataset["schema_version"],
             "systems": dataset["systems"], "parameters": {"k_values": list(k_values), "iou_threshold": iou_threshold,
             "matching": "ranked greedy one-to-one", "timebase": dataset["timebase"]},
@@ -57,11 +59,12 @@ def main() -> int:
     if args.csv:
         with args.csv.open("w", newline="", encoding="utf-8-sig") as handle:
             writer = csv.writer(handle)
-            writer.writerow(["case_id", "source_id", "partition", "k", "precision_at_k", "recall_at_k", "ndcg_at_k", "mean_matched_iou", "start_mae_seconds", "end_mae_seconds"])
+            writer.writerow(["case_id", "source_id", "partition", "system_id", "k", "precision_at_k", "recall_at_k", "ndcg_at_k", "mean_matched_iou", "start_mae_seconds", "end_mae_seconds"])
             for case in report["cases"]:
-                for k, values in case["metrics"]["at_k"].items():
-                    bounds = values["boundary_errors"]
-                    writer.writerow([case["case_id"], case["source_id"], case["partition"], k, values["precision_at_k"], values["recall_at_k"], values["ndcg_at_k"], values["mean_matched_iou"], bounds["start_absolute_error_seconds"], bounds["end_absolute_error_seconds"]])
+                for system_id, metrics in case["system_results"].items():
+                    for k, values in metrics["at_k"].items():
+                        bounds = values["boundary_errors"]
+                        writer.writerow([case["case_id"], case["source_id"], case["partition"], system_id, k, values["precision_at_k"], values["recall_at_k"], values["ndcg_at_k"], values["mean_matched_iou"], bounds["start_absolute_error_seconds"], bounds["end_absolute_error_seconds"]])
     print(f"Wrote report for {len(report['cases'])} cases; dataset sha256={report['dataset_sha256']}")
     return 0
 

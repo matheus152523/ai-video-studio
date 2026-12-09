@@ -184,10 +184,16 @@ def validate_dataset(dataset: dict[str, Any]) -> list[str]:
         if not isinstance(annotations, list):
             errors.append(f"{prefix}.annotations must be an array")
             continue
+        annotator_ids: set[str] = set()
         for j, annotation in enumerate(annotations):
-            if not isinstance(annotation, dict) or not isinstance(annotation.get("annotator_id"), str):
-                errors.append(f"{prefix}.annotations[{j}] needs annotator_id")
+            if not isinstance(annotation, dict) or not isinstance(annotation.get("annotator_id"), str) or not annotation["annotator_id"].strip():
+                errors.append(f"{prefix}.annotations[{j}] needs a non-empty annotator_id")
                 continue
+            annotator_key = annotation["annotator_id"].strip().casefold()
+            if annotator_key in annotator_ids:
+                errors.append(f"{prefix}.annotations[{j}] duplicates annotator_id in this case")
+            else:
+                annotator_ids.add(annotator_key)
             ratings = annotation.get("candidate_ratings", {})
             if not isinstance(ratings, dict):
                 errors.append(f"{prefix}.annotations[{j}].candidate_ratings must be an object")
@@ -227,7 +233,18 @@ def validate_dataset(dataset: dict[str, Any]) -> list[str]:
 
 
 def evaluate_ranked_case(candidates: list[dict], references: list[dict], *, k_values=(1, 3, 5), iou_threshold=0.5) -> dict:
-    """Evaluate ranked proposals against adjudicated references with unique matching."""
+    """Evaluate one system's ranked proposals against adjudicated references.
+
+    Legacy candidate lists without system_id remain supported. A mixed-system
+    list is rejected so independent rankings cannot consume each other's slots.
+    """
+    declared_systems = [candidate.get("system_id") for candidate in candidates if "system_id" in candidate]
+    if declared_systems and (
+        len(declared_systems) != len(candidates)
+        or any(not isinstance(system_id, str) or not system_id for system_id in declared_systems)
+        or len(set(declared_systems)) > 1
+    ):
+        raise ValueError("evaluate_ranked_case accepts one system at a time")
     ordered = sorted(candidates, key=lambda c: (c.get("rank", 10**9), c["id"]))
     refs = sorted(references, key=lambda r: r["id"])
     result = evaluate_intervals(ordered, refs, k_values=tuple(k_values), iou_threshold=iou_threshold)
@@ -243,17 +260,30 @@ def evaluate_ranked_case(candidates: list[dict], references: list[dict], *, k_va
             if idx >= 0 and overlap >= iou_threshold:
                 remaining.remove(idx)
                 matches.append((candidate, refs[idx], overlap))
-            gain = 2 ** int(candidate.get("relevance_grade", 0)) - 1
-            dcg += gain / math.log2(rank + 1)
-        ideal = sorted((int(c.get("relevance_grade", 0)) for c in candidates), reverse=True)[:k]
-        idcg = sum((2**grade - 1) / math.log2(rank + 1) for rank, grade in enumerate(ideal, 1))
+        # A missing grade is unknown, not irrelevant. Full candidate-pool labels
+        # are required so the ideal ranking cannot be distorted by unlabeled items.
+        grades_complete = all(
+            isinstance(candidate.get("relevance_grade"), int)
+            and not isinstance(candidate.get("relevance_grade"), bool)
+            and candidate["relevance_grade"] in range(4)
+            for candidate in candidates
+        )
+        if grades_complete:
+            for rank, candidate in enumerate(selected, 1):
+                gain = 2 ** candidate["relevance_grade"] - 1
+                dcg += gain / math.log2(rank + 1)
+            ideal = sorted((c["relevance_grade"] for c in candidates), reverse=True)[:k]
+            idcg = sum((2**grade - 1) / math.log2(rank + 1) for rank, grade in enumerate(ideal, 1))
+            ndcg = dcg / idcg if idcg else None
+        else:
+            ndcg = None
         errors = [{
             "start_absolute_error_seconds": abs(c["start_seconds"] - r["start_seconds"]),
             "end_absolute_error_seconds": abs(c["end_seconds"] - r["end_seconds"]),
             "duration_absolute_error_seconds": abs((c["end_seconds"] - c["start_seconds"]) - (r["end_seconds"] - r["start_seconds"])),
         } for c, r, _ in matches]
         at_k[str(k)].update({
-            "ndcg_at_k": dcg / idcg if idcg else None,
+            "ndcg_at_k": ndcg,
             "boundary_errors": {
                 key: (sum(row[key] for row in errors) / len(errors) if errors else None)
                 for key in ("start_absolute_error_seconds", "end_absolute_error_seconds", "duration_absolute_error_seconds")
@@ -262,6 +292,26 @@ def evaluate_ranked_case(candidates: list[dict], references: list[dict], *, k_va
             "false_negatives": len(remaining),
         })
     return result
+
+
+def evaluate_case_by_system(
+    candidates: list[dict],
+    references: list[dict],
+    *,
+    k_values=(1, 3, 5),
+    iou_threshold=0.5,
+) -> dict[str, dict]:
+    """Return independent metric sets per declared system; references are shared."""
+    system_ids = sorted({candidate["system_id"] for candidate in candidates})
+    return {
+        system_id: evaluate_ranked_case(
+            [candidate for candidate in candidates if candidate["system_id"] == system_id],
+            references,
+            k_values=k_values,
+            iou_threshold=iou_threshold,
+        )
+        for system_id in system_ids
+    }
 
 
 def nominal_agreement(annotations: list[dict]) -> dict:

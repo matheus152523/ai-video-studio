@@ -1,15 +1,18 @@
 import copy
+import csv
 import json
+import tempfile
 import sys
 import unittest
 from pathlib import Path
 import subprocess
 
-from app.clip_evaluation import evaluate_ranked_case, nominal_agreement, validate_dataset
+from app.clip_evaluation import evaluate_case_by_system, evaluate_ranked_case, nominal_agreement, validate_dataset
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "clip_evaluation" / "synthetic-v1.json"
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "scripts"))
 
 
 class EvaluationFoundationTests(unittest.TestCase):
@@ -70,8 +73,6 @@ class EvaluationFoundationTests(unittest.TestCase):
         self.assertEqual(result["raw_agreement"], 1.0)
 
     def test_local_validator_and_report_cli(self):
-        import tempfile
-
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "report.json"
             csv_output = Path(temp) / "report.csv"
@@ -89,7 +90,9 @@ class EvaluationFoundationTests(unittest.TestCase):
             report = json.loads(output.read_text(encoding="utf-8"))
             self.assertEqual(len(report["dataset_sha256"]), 64)
             self.assertTrue(report["cases"])
-            self.assertTrue(csv_output.read_text(encoding="utf-8-sig").startswith("case_id,"))
+            csv_text = csv_output.read_text(encoding="utf-8-sig")
+            self.assertTrue(csv_text.startswith("case_id,source_id,partition,system_id,"))
+            self.assertIn(",baseline,", csv_text)
 
     def test_annotation_cli_records_ratings_rationales_and_proposed_reference(self):
         import tempfile
@@ -111,6 +114,103 @@ class EvaluationFoundationTests(unittest.TestCase):
             self.assertEqual(annotation["rationales"]["candidate-a"], "clear payoff")
             self.assertEqual(annotation["proposed_references"][0]["start_seconds"], 2.0)
             self.assertEqual(validate_dataset(annotated), [])
+
+    def test_multi_system_evaluation_keeps_rankings_and_matching_independent(self):
+        fixture = FIXTURE.parent / "synthetic-multi-system-v1.json"
+        data = json.loads(fixture.read_text(encoding="utf-8"))
+        self.assertEqual(validate_dataset(data), [])
+        case = data["cases"][0]
+        report = evaluate_case_by_system(case["candidates"], case["references"], k_values=(1,))
+        self.assertEqual(set(report), {"system-a", "system-b"})
+        self.assertEqual(report["system-a"]["at_k"]["1"]["matched"], 1)
+        self.assertEqual(report["system-b"]["at_k"]["1"]["matched"], 1)
+        with self.assertRaisesRegex(ValueError, "one system"):
+            evaluate_ranked_case(case["candidates"], case["references"], k_values=(1,))
+
+    def test_missing_adjudicated_grades_produce_null_ndcg_not_zero(self):
+        fixture = FIXTURE.parent / "synthetic-ungraded-v1.json"
+        data = json.loads(fixture.read_text(encoding="utf-8"))
+        self.assertEqual(validate_dataset(data), [])
+        case = data["cases"][0]
+        score = evaluate_case_by_system(case["candidates"], case["references"], k_values=(1,))["system-a"]["at_k"]["1"]
+        self.assertIsNone(score["ndcg_at_k"])
+        self.assertEqual(score["precision_at_k"], 1.0)
+        partially_graded = copy.deepcopy(data["cases"][0]["candidates"])
+        partially_graded.append({
+            "id": "candidate-b", "system_id": "system-a", "rank": 2,
+            "start_seconds": 5, "end_seconds": 8, "relevance_grade": 2,
+        })
+        partial_score = evaluate_case_by_system(
+            partially_graded, data["cases"][0]["references"], k_values=(1,)
+        )["system-a"]["at_k"]["1"]
+        self.assertIsNone(partial_score["ndcg_at_k"])
+        report = self._run_report(data)
+        system_result = report["cases"][0]["system_results"]["system-a"]["at_k"]["1"]
+        self.assertIsNone(system_result["ndcg_at_k"])
+        self.assertEqual(report["report_version"], 2)
+        with tempfile.TemporaryDirectory() as temp:
+            dataset_path = Path(temp) / "ungraded.json"
+            report_path = Path(temp) / "report.json"
+            csv_path = Path(temp) / "report.csv"
+            dataset_path.write_text(json.dumps(data), encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, "scripts/evaluate_clip_dataset.py", str(dataset_path),
+                 "--output", str(report_path), "--csv", str(csv_path), "--k", "1"],
+                cwd=ROOT, text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            cli_report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertIsNone(cli_report["cases"][0]["system_results"]["system-a"]["at_k"]["1"]["ndcg_at_k"])
+            with csv_path.open(encoding="utf-8-sig", newline="") as handle:
+                csv_row = next(csv.DictReader(handle))
+            self.assertEqual(csv_row["system_id"], "system-a")
+            self.assertEqual(csv_row["ndcg_at_k"], "")
+
+    def test_duplicate_annotator_id_is_invalid_but_distinct_annotators_are_valid(self):
+        invalid_path = FIXTURE.parent / "synthetic-duplicate-annotator-v1-invalid.json"
+        invalid = json.loads(invalid_path.read_text(encoding="utf-8"))
+        self.assertTrue(any("duplicates annotator_id" in error for error in validate_dataset(invalid)))
+        valid = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        self.assertEqual(validate_dataset(valid), [])
+        second_case = copy.deepcopy(valid["cases"][0])
+        second_case["case_id"] = "case-with-same-reviewer"
+        second_case["annotations"] = [{"annotator_id": "reviewer-a", "candidate_ratings": {"candidate-a": 2}}]
+        valid["cases"].append(second_case)
+        self.assertEqual(validate_dataset(valid), [])
+
+    def test_legacy_single_system_without_system_id_keeps_metrics_shape(self):
+        score = evaluate_ranked_case(
+            [{"id": "legacy-1", "start_seconds": 1, "end_seconds": 4}],
+            [{"id": "legacy-ref", "start_seconds": 1, "end_seconds": 4}],
+            k_values=(1,),
+        )
+        self.assertEqual(score["at_k"]["1"]["matched"], 1)
+        self.assertIsNone(score["at_k"]["1"]["ndcg_at_k"])
+
+    def test_report_and_csv_keep_systems_distinct(self):
+        fixture = FIXTURE.parent / "synthetic-multi-system-v1.json"
+        with tempfile.TemporaryDirectory() as temp:
+            output, csv_output = Path(temp) / "report.json", Path(temp) / "report.csv"
+            result = subprocess.run(
+                [sys.executable, "scripts/evaluate_clip_dataset.py", str(fixture),
+                 "--output", str(output), "--csv", str(csv_output), "--k", "1"],
+                cwd=ROOT, text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            report = json.loads(output.read_text(encoding="utf-8"))
+            system_results = report["cases"][0]["system_results"]
+            self.assertEqual(set(system_results), {"system-a", "system-b"})
+            self.assertEqual(system_results["system-a"]["at_k"]["1"]["matched"], 1)
+            self.assertEqual(system_results["system-b"]["at_k"]["1"]["matched"], 1)
+            rows = csv_output.read_text(encoding="utf-8-sig").splitlines()
+            self.assertIn("system_id", rows[0])
+            self.assertIn(",system-a,", rows[1])
+            self.assertIn(",system-b,", rows[2])
+
+    @staticmethod
+    def _run_report(dataset):
+        from evaluate_clip_dataset import run
+        return run(dataset, k_values=(1,))
 
 
 if __name__ == "__main__":

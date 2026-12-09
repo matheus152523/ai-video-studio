@@ -23,7 +23,7 @@
         "id": {"type": "string", "minLength": 1},
         "start_seconds": {"type": "number"},
         "end_seconds": {"type": "number"},
-        "relevance_grade": {"type": "integer", "minimum": 0, "maximum": 3},
+        "relevance_grade": {"type": "integer", "minimum": 0, "maximum": 3, "description": "Adjudicated human grade; omit when unknown."},
         "category": {"type": "string"},
         "rationale": {"type": "string"}
       },
@@ -65,7 +65,7 @@
         "rank": {"type": "integer", "minimum": 1},
         "start_seconds": {"type": "number"},
         "end_seconds": {"type": "number"},
-        "relevance_grade": {"type": "integer", "minimum": 0, "maximum": 3},
+        "relevance_grade": {"type": "integer", "minimum": 0, "maximum": 3, "description": "Adjudicated human grade; omit when unknown."},
         "category": {"type": "string"},
         "rationale": {"type": "string"}
       },
