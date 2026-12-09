@@ -55,7 +55,7 @@ jobs:
       - name: Test artifact manifest integrity checks
         run: python -m unittest discover -s ../../scripts/tests
   desktop-shell-linux:
-    if: github.event_name == 'workflow_dispatch' && inputs.run_cross_platform
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.run_cross_platform == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -335,7 +335,7 @@ jobs:
           }
 
   desktop-shell-macos:
-    if: github.event_name == 'workflow_dispatch' && inputs.run_cross_platform
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.run_cross_platform == 'true'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -401,12 +401,11 @@ jobs:
 
   visual-analysis-cross-platform:
     name: Visual analysis (${{ matrix.os }})
-    if: matrix.os == 'windows-2022' || (github.event_name == 'workflow_dispatch' && inputs.run_cross_platform)
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, macos-15]
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && github.event.inputs.run_cross_platform == 'true' && '["windows-2022","macos-15"]' || '["windows-2022"]') }}
     defaults:
       run:
         working-directory: services/api
